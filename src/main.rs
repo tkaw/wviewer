@@ -7,11 +7,14 @@ use std::path::PathBuf;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
-use app::{App, Key};
+use app::{App, Key, SearchInput};
 
 fn main() -> std::io::Result<()> {
     let arg = std::env::args_os().nth(1);
-    if matches!(arg.as_deref().and_then(|a| a.to_str()), Some("-h" | "--help")) {
+    if matches!(
+        arg.as_deref().and_then(|a| a.to_str()),
+        Some("-h" | "--help")
+    ) {
         println!("使い方: wviewer [ディレクトリ または ファイル]");
         return Ok(());
     }
@@ -32,7 +35,13 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
                 continue;
             }
             let height = ui::preview_height(terminal.get_frame().area());
-            if let Some(k) = map_key(key.code, key.modifiers) {
+            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                app.quit = true;
+            } else if app.search.input.is_some() {
+                if let Some(input) = map_search_input(key.code) {
+                    app.on_search_input(input, height);
+                }
+            } else if let Some(k) = map_key(key.code, key.modifiers) {
                 app.on_key(k, height);
             }
         }
@@ -40,9 +49,8 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
     Ok(())
 }
 
-fn map_key(code: KeyCode, mods: KeyModifiers) -> Option<Key> {
+fn map_key(code: KeyCode, _mods: KeyModifiers) -> Option<Key> {
     Some(match code {
-        KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => Key::Quit,
         KeyCode::Char('q') | KeyCode::Esc => Key::Quit,
         KeyCode::Up | KeyCode::Char('k') => Key::Up,
         KeyCode::Down | KeyCode::Char('j') => Key::Down,
@@ -54,6 +62,21 @@ fn map_key(code: KeyCode, mods: KeyModifiers) -> Option<Key> {
         KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h') => Key::Back,
         KeyCode::Tab => Key::SwitchFocus,
         KeyCode::Char('v') => Key::ToggleLayout,
+        KeyCode::Char('/') => Key::SearchStart,
+        KeyCode::Char('n') => Key::SearchNext,
+        KeyCode::Char('N') => Key::SearchPrev,
+        KeyCode::Char(']') => Key::NextPage,
+        KeyCode::Char('[') => Key::PrevPage,
+        _ => return None,
+    })
+}
+
+fn map_search_input(code: KeyCode) -> Option<SearchInput> {
+    Some(match code {
+        KeyCode::Char(c) => SearchInput::Char(c),
+        KeyCode::Backspace => SearchInput::Backspace,
+        KeyCode::Enter => SearchInput::Commit,
+        KeyCode::Esc => SearchInput::Cancel,
         _ => return None,
     })
 }

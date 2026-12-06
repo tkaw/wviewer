@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::loader;
+use crate::loader::{self, Format};
 
 /// どちらのペインを操作しているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,8 +27,13 @@ pub struct App {
     /// true なら2画面、false ならプレビューのみ
     pub dual: bool,
     pub preview_lines: Vec<String>,
+    /// 各ページ（シート、スライド）が始まる行番号
+    pub page_starts: Vec<usize>,
     pub preview_scroll: usize,
-    pub status: String,
+    pub format: Option<Format>,
+    pub search: Search,
+    /// 一時的なメッセージ（エラーなど）
+    pub message: String,
     pub quit: bool,
 }
 
@@ -51,14 +56,21 @@ impl App {
             focus: Focus::Files,
             dual: true,
             preview_lines: Vec::new(),
+            page_starts: Vec::new(),
             preview_scroll: 0,
-            status: String::new(),
+            format: None,
+            search: Search::default(),
+            message: String::new(),
             quit: false,
         };
         app.read_dir()?;
         if let Some(file) = file {
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
-            if let Some(i) = app.entries.iter().position(|e| Some(&e.name) == name.as_ref()) {
+            if let Some(i) = app
+                .entries
+                .iter()
+                .position(|e| Some(&e.name) == name.as_ref())
+            {
                 app.selected = i;
             }
             app.dual = false;
@@ -105,25 +117,65 @@ impl App {
     /// 選択中のファイルをプレビューに読み込む。
     pub fn update_preview(&mut self) {
         self.preview_scroll = 0;
-        let Some(entry) = self.selected_entry() else {
-            self.preview_lines.clear();
-            return;
-        };
-        if entry.is_dir {
-            self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
-            self.status.clear();
-            return;
-        }
-        match loader::load(&entry.path) {
-            Ok(doc) => {
-                self.preview_lines = doc.to_lines();
-                self.status = format!("{} 行", self.preview_lines.len());
+        self.page_starts.clear();
+        self.format = None;
+        self.message.clear();
+        match self.selected_entry() {
+            None => self.preview_lines.clear(),
+            Some(entry) if entry.is_dir => {
+                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
             }
-            Err(e) => {
-                self.preview_lines = vec![e.to_string()];
-                self.status.clear();
+            Some(entry) => match loader::load(&entry.path) {
+                Ok((format, doc)) => {
+                    let rendered = doc.render();
+                    self.preview_lines = rendered.lines;
+                    self.page_starts = rendered.page_starts;
+                    self.format = Some(format);
+                }
+                Err(e) => self.preview_lines = vec![e.to_string()],
+            },
+        }
+        // 検索語は残し、新しいファイルの中で一致箇所を探し直す
+        self.search.find_all(&self.preview_lines);
+    }
+
+    /// 表示中のページ番号（1始まり）とページ数。ページが1つなら None。
+    pub fn page_position(&self) -> Option<(usize, usize)> {
+        if self.page_starts.len() < 2 {
+            return None;
+        }
+        let current = self
+            .page_starts
+            .iter()
+            .filter(|&&start| start <= self.preview_scroll)
+            .count()
+            .max(1);
+        Some((current, self.page_starts.len()))
+    }
+
+    /// ステータス行に出す情報。
+    pub fn status_text(&self) -> String {
+        if let Some(input) = &self.search.input {
+            return format!("/{input}");
+        }
+        let mut parts = Vec::new();
+        if !self.message.is_empty() {
+            parts.push(self.message.clone());
+        }
+        if let Some(format) = self.format {
+            parts.push(format!("{} {}行", format.label(), self.preview_lines.len()));
+        }
+        if let Some((cur, total)) = self.page_position() {
+            parts.push(format!("ページ {cur}/{total}"));
+        }
+        if !self.search.query.is_empty() {
+            match (self.search.current, self.search.matches.len()) {
+                (_, 0) => parts.push(format!("「{}」なし", self.search.query)),
+                (Some(i), n) => parts.push(format!("「{}」{}/{n}", self.search.query, i + 1)),
+                (None, n) => parts.push(format!("「{}」{n}件", self.search.query)),
             }
         }
+        parts.join(" │ ")
     }
 
     fn enter(&mut self) {
@@ -139,9 +191,16 @@ impl App {
 
     fn go_up(&mut self) {
         if let Some(parent) = self.dir.parent().map(Path::to_path_buf) {
-            let from = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            let from = self
+                .dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned());
             self.change_dir(parent);
-            if let Some(i) = self.entries.iter().position(|e| Some(&e.name) == from.as_ref()) {
+            if let Some(i) = self
+                .entries
+                .iter()
+                .position(|e| Some(&e.name) == from.as_ref())
+            {
                 self.selected = i;
                 self.update_preview();
             }
@@ -151,7 +210,7 @@ impl App {
     fn change_dir(&mut self, dir: PathBuf) {
         let old = std::mem::replace(&mut self.dir, dir);
         if let Err(e) = self.read_dir() {
-            self.status = format!("開けません: {e}");
+            self.message = format!("開けません: {e}");
             self.dir = old;
             return;
         }
@@ -171,8 +230,60 @@ impl App {
     }
 
     fn scroll(&mut self, delta: isize, height: usize) {
+        self.scroll_to(self.preview_scroll as isize + delta, height);
+    }
+
+    fn scroll_to(&mut self, line: isize, height: usize) {
         let max = self.preview_lines.len().saturating_sub(height.max(1)) as isize;
-        self.preview_scroll = (self.preview_scroll as isize + delta).clamp(0, max.max(0)) as usize;
+        self.preview_scroll = line.clamp(0, max.max(0)) as usize;
+    }
+
+    fn jump_page(&mut self, forward: bool, height: usize) {
+        let target = if forward {
+            self.page_starts.iter().find(|&&s| s > self.preview_scroll)
+        } else {
+            self.page_starts
+                .iter()
+                .rev()
+                .find(|&&s| s < self.preview_scroll)
+        };
+        if let Some(&line) = target {
+            self.scroll_to(line as isize, height);
+        }
+    }
+
+    fn jump_match(&mut self, forward: bool, height: usize) {
+        if let Some(line) = self.search.step(forward, self.preview_scroll) {
+            self.focus = Focus::Preview;
+            self.scroll_to(line as isize, height);
+        }
+    }
+
+    /// 検索語の入力中に届いたキーを処理する。
+    pub fn on_search_input(&mut self, input: SearchInput, height: usize) {
+        let Some(text) = self.search.input.as_mut() else {
+            return;
+        };
+        match input {
+            SearchInput::Char(c) => text.push(c),
+            SearchInput::Backspace => {
+                if text.pop().is_none() {
+                    self.search.input = None;
+                }
+            }
+            SearchInput::Cancel => self.search.input = None,
+            SearchInput::Commit => {
+                let query = self.search.input.take().unwrap_or_default();
+                self.search.query = query;
+                self.search.find_all(&self.preview_lines);
+                // 表示位置から下で最初の一致へ
+                self.search.current = None;
+                if let Some(line) = self.search.first_from(self.preview_scroll) {
+                    self.focus = Focus::Preview;
+                    self.scroll_to(line as isize, height);
+                }
+            }
+        }
     }
 
     /// キー入力を処理する。`height` はプレビュー領域の行数。
@@ -207,6 +318,11 @@ impl App {
                     Focus::Preview => self.scroll(delta, height),
                 }
             }
+            Key::SearchStart => self.search.input = Some(String::new()),
+            Key::SearchNext => self.jump_match(true, height),
+            Key::SearchPrev => self.jump_match(false, height),
+            Key::NextPage => self.jump_page(true, height),
+            Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
             Key::Enter => {}
             Key::Back => {
@@ -234,6 +350,80 @@ pub enum Key {
     Back,
     SwitchFocus,
     ToggleLayout,
+    SearchStart,
+    SearchNext,
+    SearchPrev,
+    NextPage,
+    PrevPage,
+}
+
+/// 検索語の入力中のキー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchInput {
+    Char(char),
+    Backspace,
+    Commit,
+    Cancel,
+}
+
+/// プレビュー内の検索状態。
+#[derive(Debug, Clone, Default)]
+pub struct Search {
+    /// 入力中の検索語（入力していなければ None）
+    pub input: Option<String>,
+    /// 確定した検索語
+    pub query: String,
+    /// 一致した行番号
+    pub matches: Vec<usize>,
+    /// いま選んでいる一致（matches の添字）
+    pub current: Option<usize>,
+}
+
+impl Search {
+    /// 大文字小文字を区別せずに一致する行を集める。
+    pub fn find_all(&mut self, lines: &[String]) {
+        self.current = None;
+        self.matches.clear();
+        if self.query.is_empty() {
+            return;
+        }
+        let q = self.query.to_lowercase();
+        self.matches = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.to_lowercase().contains(&q))
+            .map(|(i, _)| i)
+            .collect();
+    }
+
+    fn first_from(&mut self, line: usize) -> Option<usize> {
+        if self.matches.is_empty() {
+            return None;
+        }
+        let i = self.matches.iter().position(|&m| m >= line).unwrap_or(0);
+        self.current = Some(i);
+        Some(self.matches[i])
+    }
+
+    /// 次（前）の一致へ進む。端まで来たら反対側に回る。
+    fn step(&mut self, forward: bool, line: usize) -> Option<usize> {
+        let n = self.matches.len();
+        if n == 0 {
+            return None;
+        }
+        let i = match self.current {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if forward => return self.first_from(line),
+            None => self
+                .matches
+                .iter()
+                .rposition(|&m| m < line)
+                .unwrap_or(n - 1),
+        };
+        self.current = Some(i);
+        Some(self.matches[i])
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +435,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("a.txt"), "1\n2\n3\n4\n5\n").unwrap();
-        std::fs::write(dir.join("b.pdf"), "dummy").unwrap();
+        std::fs::write(dir.join("b.pdf"), b"\x7fELF\x00").unwrap();
         let app = App::new(&dir).unwrap();
         (dir, app)
     }
@@ -261,7 +451,7 @@ mod tests {
         assert_eq!(app.preview_lines, vec!["1", "2", "3", "4", "5"]);
 
         app.on_key(Key::Down, 10);
-        assert_eq!(app.preview_lines, vec!["未対応の形式です: pdf"]);
+        assert_eq!(app.preview_lines, vec!["バイナリ は表示できません"]);
 
         // サブディレクトリに入って戻ると、元の位置が選ばれている
         app.on_key(Key::Top, 10);
@@ -291,6 +481,85 @@ mod tests {
         app.on_key(Key::SwitchFocus, 2);
         assert_eq!(app.focus, Focus::Preview);
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn type_search(app: &mut App, q: &str, height: usize) {
+        app.on_key(Key::SearchStart, height);
+        for c in q.chars() {
+            app.on_search_input(SearchInput::Char(c), height);
+        }
+        app.on_search_input(SearchInput::Commit, height);
+    }
+
+    #[test]
+    fn search_jumps_and_wraps() {
+        let dir = std::env::temp_dir().join(format!("wviewer-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text: String = (0..20)
+            .map(|i| {
+                if i % 7 == 3 {
+                    format!("Apple {i}\n")
+                } else {
+                    format!("line {i}\n")
+                }
+            })
+            .collect();
+        std::fs::write(dir.join("f.txt"), text).unwrap();
+        let mut app = App::new(&dir.join("f.txt")).unwrap();
+
+        type_search(&mut app, "apple", 5);
+        assert_eq!(app.search.matches, vec![3, 10, 17]);
+        assert_eq!(app.preview_scroll, 3);
+        assert_eq!(app.status_text(), "テキスト 20行 │ 「apple」1/3");
+
+        app.on_key(Key::SearchNext, 5);
+        assert_eq!(app.preview_scroll, 10);
+        app.on_key(Key::SearchNext, 5);
+        // 17行目は末尾に近いので、最後の画面（20-5=15）で止まる
+        assert_eq!(app.preview_scroll, 15);
+        app.on_key(Key::SearchNext, 5);
+        assert_eq!(app.preview_scroll, 3);
+        app.on_key(Key::SearchPrev, 5);
+        assert_eq!(app.search.current, Some(2));
+
+        // 入力の取り消しでは確定済みの検索語が残る
+        app.on_key(Key::SearchStart, 5);
+        app.on_search_input(SearchInput::Char('x'), 5);
+        assert_eq!(app.status_text(), "/x");
+        app.on_search_input(SearchInput::Cancel, 5);
+        assert_eq!(app.search.query, "apple");
+
+        type_search(&mut app, "zzz", 5);
+        assert!(app.status_text().ends_with("「zzz」なし"));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn page_jumps() {
+        let dir = std::env::temp_dir().join(format!("wviewer-page-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("p.txt"), "").unwrap();
+        let mut app = App::new(&dir.join("p.txt")).unwrap();
+        // 複数ページのローダーはまだないので、ページ情報を直接与える
+        app.preview_lines = (0..30).map(|i| i.to_string()).collect();
+        app.page_starts = vec![0, 10, 20];
+        assert_eq!(app.page_position(), Some((1, 3)));
+        app.on_key(Key::NextPage, 5);
+        assert_eq!(
+            (app.preview_scroll, app.page_position()),
+            (10, Some((2, 3)))
+        );
+        app.on_key(Key::NextPage, 5);
+        app.on_key(Key::NextPage, 5);
+        assert_eq!(app.preview_scroll, 20);
+        app.on_key(Key::Down, 5);
+        app.on_key(Key::PrevPage, 5);
+        assert_eq!(app.preview_scroll, 20);
+        app.on_key(Key::PrevPage, 5);
+        assert_eq!(app.preview_scroll, 10);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

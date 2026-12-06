@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 ratatui = "0.30"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 unicode-width = "0.2"

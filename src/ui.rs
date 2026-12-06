@@ -4,13 +4,13 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
 
 use crate::app::{App, Focus};
 
-const HELP: &str = " q:終了  Tab:左右切替  v:1画面/2画面  Enter:開く  BS:戻る  j/k:移動  Space/b:ページ  g/G:先頭/末尾 ";
+const HELP: &str = "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ";
 
 /// プレビュー領域の内側の高さを返す（スクロール計算用）。
 pub fn preview_height(area: Rect) -> usize {
@@ -32,10 +32,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
         draw_preview(frame, app, main);
     }
 
-    let text = if app.status.is_empty() {
-        HELP.to_owned()
+    let info = app.status_text();
+    let text = if app.search.input.is_some() {
+        format!(" {info}")
+    } else if info.is_empty() {
+        format!(" {HELP}")
     } else {
-        format!(" {} │{HELP}", app.status)
+        format!(" {info} │ {HELP}")
     };
     frame.render_widget(
         Paragraph::new(text).style(Style::default().fg(Color::Black).bg(Color::Gray)),
@@ -53,6 +56,29 @@ fn pane_block(title: String, focused: bool) -> Block<'static> {
         .borders(Borders::ALL)
         .border_style(style)
         .title(title)
+}
+
+/// 検索語に一致する部分を強調した行を作る（大文字小文字は区別しない）。
+fn highlight<'a>(line: &'a str, query: &str) -> Line<'a> {
+    let lower = line.to_lowercase();
+    let q = query.to_lowercase();
+    // 小文字化でバイト長が変わる行は位置がずれるので強調しない
+    if q.is_empty() || lower.len() != line.len() {
+        return Line::raw(line);
+    }
+    let style = Style::default().fg(Color::Black).bg(Color::Yellow);
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for (start, _) in lower.match_indices(&q) {
+        if start < pos {
+            continue;
+        }
+        spans.push(Span::raw(&line[pos..start]));
+        spans.push(Span::styled(&line[start..start + q.len()], style));
+        pos = start + q.len();
+    }
+    spans.push(Span::raw(&line[pos..]));
+    Line::from(spans)
 }
 
 fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
@@ -88,7 +114,7 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
         .iter()
         .skip(app.preview_scroll)
         .take(height)
-        .map(|l| Line::raw(l.as_str()))
+        .map(|l| highlight(l, &app.search.query))
         .collect();
     frame.render_widget(
         Paragraph::new(lines).block(pane_block(title, app.focus == Focus::Preview)),
@@ -142,5 +168,14 @@ mod tests {
         assert!(screen.contains("日本語のテキスト"));
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn highlight_marks_matches_case_insensitively() {
+        let line = highlight("Foo bar foo", "FOO");
+        let texts: Vec<_> = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(texts, vec!["", "Foo", " bar ", "foo", ""]);
+        assert_eq!(line.spans[1].style.bg, Some(Color::Yellow));
+        assert_eq!(highlight("日本語の検索", "検索").spans[1].content, "検索");
     }
 }

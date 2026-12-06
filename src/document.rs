@@ -28,15 +28,31 @@ pub struct Document {
     pub pages: Vec<Page>,
 }
 
+/// 表示用に展開した結果。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rendered {
+    pub lines: Vec<String>,
+    /// 各ページが始まる行番号
+    pub page_starts: Vec<usize>,
+}
+
 impl Document {
     /// 表示用のテキスト行に展開する。
+    #[cfg(test)]
     pub fn to_lines(&self) -> Vec<String> {
+        self.render().lines
+    }
+
+    /// 表示用のテキスト行とページの開始位置に展開する。
+    pub fn render(&self) -> Rendered {
         let mut lines = Vec::new();
+        let mut page_starts = Vec::new();
         for (i, page) in self.pages.iter().enumerate() {
+            if self.pages.len() > 1 && i > 0 {
+                lines.push(String::new());
+            }
+            page_starts.push(lines.len());
             if self.pages.len() > 1 {
-                if i > 0 {
-                    lines.push(String::new());
-                }
                 let title = page
                     .title
                     .clone()
@@ -55,7 +71,7 @@ impl Document {
                 }
             }
         }
-        lines
+        Rendered { lines, page_starts }
     }
 }
 
@@ -92,5 +108,6 @@ mod tests {
             doc.to_lines(),
             vec!["── Sheet1 ──", "a │ b", "", "── Page 2 ──"]
         );
+        assert_eq!(doc.render().page_starts, vec![0, 3]);
     }
 }
