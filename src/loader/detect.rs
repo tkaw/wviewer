@@ -63,6 +63,10 @@ pub fn detect(path: &Path) -> io::Result<Format> {
         file.rewind()?;
         return Ok(detect_zip(file));
     }
+    // UTF-16 は NUL を含むので、BOM を先に見る
+    if head.starts_with(b"\xFF\xFE") || head.starts_with(b"\xFE\xFF") {
+        return Ok(text_format(path));
+    }
     if head.contains(&0) {
         return Ok(Format::Binary);
     }
@@ -161,5 +165,6 @@ mod tests {
             Format::Binary
         );
         assert_eq!(detect_bytes("empty", b""), Format::Text);
+        assert_eq!(detect_bytes("u16.txt", b"\xFF\xFEa\x00b\x00"), Format::Text);
     }
 }

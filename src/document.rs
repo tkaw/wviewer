@@ -26,6 +26,8 @@ pub struct Page {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Document {
     pub pages: Vec<Page>,
+    /// テキスト系の形式で判定した文字コード名
+    pub encoding: Option<&'static str>,
 }
 
 /// 表示用に展開した結果。
@@ -89,6 +91,7 @@ mod tests {
                     Block::Paragraph("一行目\n二行目".into()),
                 ],
             }],
+            encoding: None,
         };
         assert_eq!(doc.to_lines(), vec!["# 題名", "一行目", "二行目"]);
     }
@@ -103,6 +106,7 @@ mod tests {
                 },
                 Page::default(),
             ],
+            encoding: None,
         };
         assert_eq!(
             doc.to_lines(),

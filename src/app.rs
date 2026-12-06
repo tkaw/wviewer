@@ -31,6 +31,7 @@ pub struct App {
     pub page_starts: Vec<usize>,
     pub preview_scroll: usize,
     pub format: Option<Format>,
+    pub encoding: Option<&'static str>,
     pub search: Search,
     /// 一時的なメッセージ（エラーなど）
     pub message: String,
@@ -59,6 +60,7 @@ impl App {
             page_starts: Vec::new(),
             preview_scroll: 0,
             format: None,
+            encoding: None,
             search: Search::default(),
             message: String::new(),
             quit: false,
@@ -119,6 +121,7 @@ impl App {
         self.preview_scroll = 0;
         self.page_starts.clear();
         self.format = None;
+        self.encoding = None;
         self.message.clear();
         match self.selected_entry() {
             None => self.preview_lines.clear(),
@@ -131,6 +134,7 @@ impl App {
                     self.preview_lines = rendered.lines;
                     self.page_starts = rendered.page_starts;
                     self.format = Some(format);
+                    self.encoding = doc.encoding;
                 }
                 Err(e) => self.preview_lines = vec![e.to_string()],
             },
@@ -163,7 +167,16 @@ impl App {
             parts.push(self.message.clone());
         }
         if let Some(format) = self.format {
-            parts.push(format!("{} {}行", format.label(), self.preview_lines.len()));
+            let encoding = match self.encoding {
+                // UTF-8 は当たり前なので、それ以外の時だけ出す
+                Some(enc) if enc != "UTF-8" => format!(" {enc}"),
+                _ => String::new(),
+            };
+            parts.push(format!(
+                "{}{encoding} {}行",
+                format.label(),
+                self.preview_lines.len()
+            ));
         }
         if let Some((cur, total)) = self.page_position() {
             parts.push(format!("ページ {cur}/{total}"));
@@ -560,6 +573,18 @@ mod tests {
         assert_eq!(app.preview_scroll, 20);
         app.on_key(Key::PrevPage, 5);
         assert_eq!(app.preview_scroll, 10);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shift_jis_file_is_readable() {
+        let dir = std::env::temp_dir().join(format!("wviewer-sjis-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode("見積書\r\n合計：１２０円\r\n");
+        std::fs::write(dir.join("old.txt"), &bytes).unwrap();
+        let app = App::new(&dir.join("old.txt")).unwrap();
+        assert_eq!(app.preview_lines, vec!["見積書", "合計：１２０円"]);
+        assert_eq!(app.status_text(), "テキスト Shift_JIS 2行");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
