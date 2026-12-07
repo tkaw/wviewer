@@ -7,8 +7,11 @@ use calamine::{Data, Reader};
 
 use crate::document::{Block, Document, Page};
 
-use super::LoadError;
 use super::text::decode;
+use super::{LoadError, Progress};
+
+/// 大きなシートを先に見せる時に読む行数。
+const HEAD_ROWS: u32 = 200;
 
 /// CSV / TSV を表として読む。文字コードはテキストと同じく自動判定する。
 pub fn load_delimited(path: &Path, delimiter: u8) -> Result<Document, LoadError> {
@@ -49,38 +52,107 @@ pub enum Workbook {
 }
 
 /// ワークブックを読み、シートごとに1ページにする。
-pub fn load_workbook(path: &Path, kind: Workbook) -> Result<Document, LoadError> {
+///
+/// シートを読み終えるごとに `progress` に渡す。.xlsx は最初のシートの先頭だけを先に読んで見せる。
+pub fn load_workbook(
+    path: &Path,
+    kind: Workbook,
+    progress: Progress,
+) -> Result<Document, LoadError> {
     let file = std::io::BufReader::new(std::fs::File::open(path)?);
     match kind {
-        Workbook::Xlsx => sheets::<calamine::Xlsx<_>, _>(file),
-        Workbook::Xls => sheets::<calamine::Xls<_>, _>(file),
+        Workbook::Xlsx => {
+            let broken = |e: calamine::XlsxError| LoadError::Broken(e.to_string());
+            let mut workbook: calamine::Xlsx<_> =
+                calamine::open_workbook_from_rs(file).map_err(broken)?;
+            if let Some(name) = workbook.sheet_names().first().cloned() {
+                let rows = xlsx_head(&mut workbook, &name).map_err(broken)?;
+                let page = table_page(name, rows);
+                if !progress(&[page], None) {
+                    return Err(LoadError::Cancelled);
+                }
+            }
+            sheets(workbook, progress)
+        }
+        Workbook::Xls => {
+            let workbook: calamine::Xls<_> = calamine::open_workbook_from_rs(file)
+                .map_err(|e: calamine::XlsError| LoadError::Broken(e.to_string()))?;
+            sheets(workbook, progress)
+        }
     }
 }
 
-fn sheets<W, RS>(reader: RS) -> Result<Document, LoadError>
+/// .xlsx のシートの先頭 `HEAD_ROWS` 行だけを読む。シート全体を展開しないので速い。
+fn xlsx_head<RS: Read + Seek>(
+    workbook: &mut calamine::Xlsx<RS>,
+    name: &str,
+) -> Result<Vec<Vec<String>>, calamine::XlsxError> {
+    let mut cells = workbook.worksheet_cells_reader(name)?;
+    let mut found = Vec::new();
+    while let Some(cell) = cells.next_cell()? {
+        let (row, col) = cell.get_position();
+        // 先頭の行から HEAD_ROWS 行まで（行の順に並んでいる）
+        if found
+            .first()
+            .is_some_and(|&(r0, _, _): &(u32, u32, String)| row >= r0 + HEAD_ROWS)
+        {
+            break;
+        }
+        let data: Data = cell.get_value().clone().into();
+        found.push((row, col, cell_text(&data)));
+    }
+    // 空でない最初の行・列を左上にそろえる（シート全体を読んだ時と同じ）
+    let Some(r0) = found.iter().map(|c| c.0).min() else {
+        return Ok(Vec::new());
+    };
+    let c0 = found.iter().map(|c| c.1).min().unwrap_or(0);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (row, col, text) in found {
+        let (r, c) = ((row - r0) as usize, (col - c0) as usize);
+        if rows.len() <= r {
+            rows.resize(r + 1, Vec::new());
+        }
+        let cells = &mut rows[r];
+        if cells.len() <= c {
+            cells.resize(c + 1, String::new());
+        }
+        cells[c] = text;
+    }
+    Ok(rows)
+}
+
+/// シートの中身を1ページにする。
+fn table_page(name: String, rows: Vec<Vec<String>>) -> Page {
+    let blocks = if rows.is_empty() {
+        vec![Block::Paragraph("（空のシート）".into())]
+    } else {
+        vec![Block::Table(rows)]
+    };
+    Page {
+        title: Some(name),
+        blocks,
+    }
+}
+
+fn sheets<W, RS>(mut workbook: W, progress: Progress) -> Result<Document, LoadError>
 where
     RS: Read + Seek,
     W: Reader<RS>,
     W::Error: std::fmt::Display,
 {
     let broken = |e: W::Error| LoadError::Broken(e.to_string());
-    let mut workbook: W = calamine::open_workbook_from_rs(reader).map_err(broken)?;
+    let names = workbook.sheet_names();
     let mut pages = Vec::new();
-    for name in workbook.sheet_names() {
+    for name in names.iter().cloned() {
         let range = workbook.worksheet_range(&name).map_err(broken)?;
         let rows: Vec<Vec<String>> = range
             .rows()
             .map(|row| row.iter().map(cell_text).collect())
             .collect();
-        let blocks = if rows.is_empty() {
-            vec![Block::Paragraph("（空のシート）".into())]
-        } else {
-            vec![Block::Table(rows)]
-        };
-        pages.push(Page {
-            title: Some(name),
-            blocks,
-        });
+        pages.push(table_page(name, rows));
+        if !progress(&pages, Some((pages.len(), names.len()))) {
+            return Err(LoadError::Cancelled);
+        }
     }
     Ok(Document {
         pages,
@@ -181,7 +253,19 @@ mod tests {
             super::super::detect::detect(&path).unwrap(),
             super::super::Format::Xlsx
         );
-        let doc = load_workbook(&path, Workbook::Xlsx).unwrap();
+        let mut seen = Vec::new();
+        let doc = load_workbook(&path, Workbook::Xlsx, &mut |pages, progress| {
+            seen.push((pages.to_vec(), progress));
+            true
+        })
+        .unwrap();
+        // 最初のシートの先頭を先に見せ、その後シートごとに進み具合を知らせる
+        let progress: Vec<_> = seen.iter().map(|s| s.1).collect();
+        assert_eq!(
+            progress,
+            vec![None, Some((1, 3)), Some((2, 3)), Some((3, 3))]
+        );
+        assert_eq!(seen[0].0, vec![doc.pages[0].clone()]);
         let titles: Vec<_> = doc
             .pages
             .iter()

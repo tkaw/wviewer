@@ -185,9 +185,9 @@ impl App {
             };
             changed = true;
             match update {
-                Update::Partial(loaded, done, total) => {
+                Update::Partial(loaded, pages) => {
                     self.show(loaded);
-                    self.loading = Some(Some((done, total)));
+                    self.loading = Some(pages);
                 }
                 Update::Done(result) => {
                     self.loading = None;
@@ -248,11 +248,12 @@ impl App {
                 Some(enc) if enc != "UTF-8" => format!(" {enc}"),
                 _ => String::new(),
             };
-            parts.push(format!(
-                "{}{encoding} {}行{image_mode}",
-                format.label(),
-                self.preview_lines.len()
-            ));
+            // 読み込み中の行数は途中までのものなので出さない
+            let lines = match self.loading {
+                Some(_) => String::new(),
+                None => format!(" {}行", self.preview_lines.len()),
+            };
+            parts.push(format!("{}{encoding}{lines}{image_mode}", format.label()));
         }
         match self.loading {
             Some(Some((done, total))) => parts.push(format!("読み込み中 {done}/{total}ページ")),

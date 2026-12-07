@@ -38,7 +38,7 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
             title: Some(format!("ページ {}/{count}", i + 1)),
             blocks,
         });
-        if !progress(&pages, count) {
+        if !progress(&pages, Some((i + 1, count))) {
             return Err(LoadError::Cancelled);
         }
     }
@@ -108,7 +108,7 @@ mod tests {
             true
         })
         .unwrap();
-        assert_eq!(seen, vec![(1, 2), (2, 2)]);
+        assert_eq!(seen, vec![(1, Some((1, 2))), (2, Some((2, 2)))]);
 
         let stopped = load(&fixture("sample.pdf"), &mut |_, _| false);
         assert!(matches!(stopped, Err(LoadError::Cancelled)));

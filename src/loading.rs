@@ -26,8 +26,8 @@ pub struct Loaded {
 
 /// 読み込みスレッドから届く知らせ。
 pub enum Update {
-    /// 途中まで読めた（読めたページ数と全ページ数つき）
-    Partial(Loaded, usize, usize),
+    /// 途中まで読めた（ページ単位なら、読めたページ数と全ページ数つき）
+    Partial(Loaded, Option<(usize, usize)>),
     /// 読み終えた、または失敗した
     Done(Result<Loaded, String>),
 }
@@ -100,8 +100,8 @@ fn worker(
         if !is_current() {
             continue;
         }
-        let result = load(&path, &is_current, &mut |partial, done, total| {
-            let _ = updates.send((id, Update::Partial(partial, done, total)));
+        let result = load(&path, &is_current, &mut |partial, pages| {
+            let _ = updates.send((id, Update::Partial(partial, pages)));
         });
         let result = match result {
             Err(LoadError::Cancelled) => continue,
@@ -117,20 +117,21 @@ fn worker(
 fn load(
     path: &std::path::Path,
     is_current: &dyn Fn() -> bool,
-    partial: &mut dyn FnMut(Loaded, usize, usize),
+    partial: &mut dyn FnMut(Loaded, Option<(usize, usize)>),
 ) -> Result<Loaded, LoadError> {
     let format = loader::detect(path)?;
-    let mut last = Instant::now();
-    let doc = loader::load_as(path, format, &mut |pages, total| {
+    let mut last: Option<Instant> = None;
+    let doc = loader::load_as(path, format, &mut |pages, progress| {
         if !is_current() {
             return false;
         }
-        // 最初のページはすぐ、その後は一定の間隔で見せる。最後のページは完成版で見せる
-        let due = pages.len() == 1 || last.elapsed() >= PARTIAL_INTERVAL;
-        if !due || pages.len() == total {
+        // 最初の途中経過はすぐ、その後は一定の間隔で見せる。最後のページは完成版で見せる
+        let due = last.is_none_or(|t| t.elapsed() >= PARTIAL_INTERVAL);
+        let finished = progress.is_some_and(|(done, total)| done == total);
+        if !due || finished {
             return true;
         }
-        last = Instant::now();
+        last = Some(Instant::now());
         let doc = Document {
             pages: pages.to_vec(),
             ..Document::default()
@@ -142,8 +143,7 @@ fn load(
                 encoding: None,
                 images: Vec::new(),
             },
-            pages.len(),
-            total,
+            progress,
         );
         true
     })?;
