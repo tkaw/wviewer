@@ -7,7 +7,11 @@ use std::collections::HashMap;
 
 use image::DynamicImage;
 use ratatui::layout::Size;
-use ratatui_image::{Resize, picker::Picker, sliced::SlicedProtocol};
+use ratatui_image::{
+    FilterType, Resize,
+    picker::{Picker, ProtocolType},
+    sliced::SlicedProtocol,
+};
 
 enum Decoded {
     NotYet,
@@ -46,6 +50,22 @@ impl Images {
         self.cache.clear();
     }
 
+    /// いま使っている表示方式の名前。
+    pub fn protocol_name(&self) -> Option<&'static str> {
+        self.picker
+            .as_ref()
+            .map(|p| protocol_label(p.protocol_type()))
+    }
+
+    /// 表示方式を次のものに切り替える（端末の判定が外れた時のため）。
+    pub fn cycle_protocol(&mut self) {
+        if let Some(picker) = self.picker.as_mut() {
+            let next = picker.protocol_type().next();
+            picker.set_protocol_type(next);
+            self.cache.clear();
+        }
+    }
+
     /// 端末で描けるかどうか。
     pub fn enabled(&self) -> bool {
         self.picker.is_some()
@@ -72,12 +92,39 @@ impl Images {
             let natural = Resize::natural_size(img, picker.font_size());
             let fit = fit_within(natural, max);
             let protocol =
-                SlicedProtocol::new_with_resize(picker, img.clone(), fit, Resize::Fit(None))
-                    .ok()?;
+                // 縮小時のギザギザを抑えるため、最近傍ではなく三角フィルタで縮める
+                SlicedProtocol::new_with_resize(
+                    picker,
+                    img.clone(),
+                    fit,
+                    Resize::Fit(Some(FilterType::Triangle)),
+                )
+                .ok()?;
             self.cache.insert(index, (max, protocol));
         }
         self.cache.get(&index).map(|(_, p)| p)
     }
+}
+
+pub fn protocol_label(p: ProtocolType) -> &'static str {
+    match p {
+        ProtocolType::Kitty => "Kitty",
+        ProtocolType::Sixel => "Sixel",
+        ProtocolType::Iterm2 => "iTerm2",
+        ProtocolType::Halfblocks => "文字ブロック",
+    }
+}
+
+/// 環境変数 `WVIEWER_IMAGE` で表示方式を指定する（kitty / sixel / iterm2 / blocks）。
+pub fn protocol_from_env() -> Option<ProtocolType> {
+    let v = std::env::var("WVIEWER_IMAGE").ok()?;
+    Some(match v.to_ascii_lowercase().as_str() {
+        "kitty" => ProtocolType::Kitty,
+        "sixel" => ProtocolType::Sixel,
+        "iterm2" | "iterm" => ProtocolType::Iterm2,
+        "blocks" | "halfblocks" => ProtocolType::Halfblocks,
+        _ => return None,
+    })
 }
 
 /// 縦横比を保ったまま `max` に収まる大きさ。

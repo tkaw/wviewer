@@ -26,8 +26,11 @@ fn main() -> std::io::Result<()> {
 
     let mut terminal = ratatui::init();
     // 端末が対応する画像表示方式を問い合わせる。分からなければ文字ブロックで描く
-    let picker = ratatui_image::picker::Picker::from_query_stdio()
+    let mut picker = ratatui_image::picker::Picker::from_query_stdio()
         .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
+    if let Some(forced) = images::protocol_from_env() {
+        picker.set_protocol_type(forced);
+    }
     app.images.set_picker(picker);
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
@@ -97,6 +100,7 @@ fn map_key(code: KeyCode, _mods: KeyModifiers) -> Option<Key> {
         KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h') => Key::Back,
         KeyCode::Tab => Key::SwitchFocus,
         KeyCode::Char('v') => Key::ToggleLayout,
+        KeyCode::Char('i') => Key::CycleImageProtocol,
         KeyCode::Char('/') => Key::SearchStart,
         KeyCode::Char('n') => Key::SearchNext,
         KeyCode::Char('N') => Key::SearchPrev,

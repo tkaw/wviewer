@@ -181,8 +181,13 @@ impl App {
         if !self.message.is_empty() {
             parts.push(self.message.clone());
         }
+        let has_images = self.format == Some(Format::Image) || !self.image_slots.is_empty();
+        let image_mode = match self.images.protocol_name() {
+            Some(name) if has_images => format!("（画像: {name}、i で切替）"),
+            _ => String::new(),
+        };
         if self.format == Some(Format::Image) {
-            parts.push(Format::Image.label().to_owned());
+            parts.push(format!("{}{image_mode}", Format::Image.label()));
         } else if let Some(format) = self.format {
             let encoding = match self.encoding {
                 // UTF-8 は当たり前なので、それ以外の時だけ出す
@@ -190,7 +195,7 @@ impl App {
                 _ => String::new(),
             };
             parts.push(format!(
-                "{}{encoding} {}行",
+                "{}{encoding} {}行{image_mode}",
                 format.label(),
                 self.preview_lines.len()
             ));
@@ -355,6 +360,7 @@ impl App {
             Key::ScrollLeft => {
                 self.preview_hscroll = self.preview_hscroll.saturating_sub(HSCROLL_STEP)
             }
+            Key::CycleImageProtocol => self.images.cycle_protocol(),
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
@@ -391,6 +397,7 @@ pub enum Key {
     PrevPage,
     ScrollLeft,
     ScrollRight,
+    CycleImageProtocol,
 }
 
 /// 横スクロール1回で動かす桁数。
