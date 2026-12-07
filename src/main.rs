@@ -3,6 +3,7 @@ mod config;
 mod document;
 mod images;
 mod loader;
+mod loading;
 mod ui;
 mod width;
 
@@ -98,9 +99,17 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     }
 }
 
+/// 読み込み中に結果を確かめる間隔。
+const LOADING_POLL: std::time::Duration = std::time::Duration::from_millis(30);
+
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     while !app.quit {
+        app.poll_loading();
         terminal.draw(|f| ui::draw(f, &mut *app))?;
+        // 読み込み中はキー入力を待ちながら、結果が届いたら描き直す
+        if app.loading.is_some() && !event::poll(LOADING_POLL)? {
+            continue;
+        }
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
                 continue;

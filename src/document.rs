@@ -2,6 +2,8 @@
 //!
 //! 各形式のローダーはファイルをこのモデルに変換し、ビューアはこのモデルだけを表示する。
 
+use std::borrow::Cow;
+
 use crate::config;
 use crate::width;
 
@@ -134,11 +136,16 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
     if cols == 0 {
         return Vec::new();
     }
-    let cells: Vec<Vec<String>> = rows
+    // セルごとの文字と表示幅。幅は列幅決めと埋め草の両方で使うので一度だけ数える
+    let cells: Vec<Vec<(Cow<str>, usize)>> = rows
         .iter()
         .map(|row| {
             (0..cols)
-                .map(|c| row.get(c).map(|s| flatten(s)).unwrap_or_default())
+                .map(|c| {
+                    let text = row.get(c).map(|s| flatten(s)).unwrap_or_default();
+                    let w = width::width(&text);
+                    (text, w)
+                })
                 .collect()
         })
         .collect();
@@ -146,7 +153,7 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
         .map(|c| {
             cells
                 .iter()
-                .map(|row| width::width(&row[c]))
+                .map(|row| row[c].1)
                 .max()
                 .unwrap_or(0)
                 .min(MAX_COLUMN_WIDTH)
@@ -154,14 +161,17 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
         .collect();
 
     let g = config::get().glyphs();
+    let sep_col = format!(" {} ", g.vbar);
     let mut lines = Vec::with_capacity(cells.len() + 1);
     for (i, row) in cells.iter().enumerate() {
         let line: Vec<String> = row
             .iter()
             .zip(&widths)
-            .map(|(cell, &w)| width::pad(cell, w, g.ellipsis))
+            .map(|((cell, cw), &w)| width::pad_measured(cell, *cw, w, g.ellipsis))
             .collect();
-        lines.push(line.join(&format!(" {} ", g.vbar)).trim_end().to_owned());
+        let mut line = line.join(&sep_col);
+        line.truncate(line.trim_end().len());
+        lines.push(line);
         if i == 0 && cells.len() > 1 {
             let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
             lines.push(sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar)));
@@ -171,12 +181,19 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
 }
 
 /// セル内の改行やタブを空白にする。
-fn flatten(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_owned()
+fn flatten(s: &str) -> Cow<'_, str> {
+    let trimmed = s.trim();
+    if !trimmed.chars().any(char::is_control) {
+        return Cow::Borrowed(trimmed);
+    }
+    Cow::Owned(
+        trimmed
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+            .trim()
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]

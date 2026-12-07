@@ -16,7 +16,12 @@ pub fn load(path: &Path) -> Result<Document, LoadError> {
 
 pub fn from_bytes(bytes: &[u8]) -> Document {
     let (text, encoding) = decode(bytes);
-    let text = text.replace("\r\n", "\n");
+    // 改行コードの変換は CR がある時だけ（大きなファイルを無駄に複製しない）
+    let text = if text.contains('\r') {
+        text.replace("\r\n", "\n")
+    } else {
+        text.into_owned()
+    };
     Document {
         pages: vec![Page {
             title: None,

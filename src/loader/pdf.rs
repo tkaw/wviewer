@@ -5,20 +5,20 @@ use std::path::Path;
 
 use crate::document::{Block, Document, Page};
 
-use super::LoadError;
+use super::{LoadError, Progress};
 
-pub fn load(path: &Path) -> Result<Document, LoadError> {
+pub fn load(path: &Path, progress: Progress) -> Result<Document, LoadError> {
     let bytes = std::fs::read(path)?;
     // 壊れた PDF でライブラリが panic しても、ビューアごと落ちないようにする。
     // ratatui の panic フックが端末を元に戻してしまうので、読み込みの間だけフックを外す。
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let result = catch_unwind(AssertUnwindSafe(|| extract(bytes)));
+    let result = catch_unwind(AssertUnwindSafe(|| extract(bytes, progress)));
     std::panic::set_hook(hook);
     result.unwrap_or_else(|_| Err(LoadError::Broken("PDF の解析中にエラーが起きました".into())))
 }
 
-fn extract(bytes: Vec<u8>) -> Result<Document, LoadError> {
+fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
     let broken = |e: pdf_oxide::Error| LoadError::Broken(e.to_string());
     let doc = pdf_oxide::PdfDocument::from_bytes(bytes).map_err(broken)?;
     let count = doc.page_count().map_err(broken)?;
@@ -38,6 +38,9 @@ fn extract(bytes: Vec<u8>) -> Result<Document, LoadError> {
             title: Some(format!("ページ {}/{count}", i + 1)),
             blocks,
         });
+        if !progress(&pages, count) {
+            return Err(LoadError::Cancelled);
+        }
     }
     Ok(Document {
         pages,
@@ -82,7 +85,7 @@ mod tests {
     #[test]
     fn japanese_cid_font_pages() {
         // tests/fixtures/make_pdf.py で作った、ToUnicode のない日本語 PDF
-        let doc = load(&fixture("sample.pdf")).unwrap();
+        let doc = load(&fixture("sample.pdf"), &mut |_, _| true).unwrap();
         assert_eq!(doc.pages.len(), 2);
         assert_eq!(doc.pages[0].title.as_deref(), Some("ページ 1/2"));
         assert_eq!(
@@ -98,8 +101,22 @@ mod tests {
     }
 
     #[test]
+    fn reports_progress_and_can_be_cancelled() {
+        let mut seen = Vec::new();
+        load(&fixture("sample.pdf"), &mut |pages, total| {
+            seen.push((pages.len(), total));
+            true
+        })
+        .unwrap();
+        assert_eq!(seen, vec![(1, 2), (2, 2)]);
+
+        let stopped = load(&fixture("sample.pdf"), &mut |_, _| false);
+        assert!(matches!(stopped, Err(LoadError::Cancelled)));
+    }
+
+    #[test]
     fn libreoffice_pdf_with_bullets() {
-        let doc = load(&fixture("sample_lo.pdf")).unwrap();
+        let doc = load(&fixture("sample_lo.pdf"), &mut |_, _| true).unwrap();
         let text = doc.to_lines().join("\n");
         assert!(text.contains("これは一段落目です。"));
         assert!(text.contains("・ 箇条書き一"));
@@ -112,7 +129,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("broken.pdf");
         std::fs::write(&path, b"%PDF-1.7\n1 0 obj << /Type /Catalog >>\ntrailer\n").unwrap();
-        assert!(load(&path).is_err());
+        assert!(load(&path, &mut |_, _| true).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

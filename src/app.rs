@@ -1,10 +1,19 @@
 //! アプリの状態とキー操作。
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::document::ImageSlot;
 use crate::images::Images;
-use crate::loader::{self, Format};
+use crate::loader::Format;
+use crate::loading::{Loaded, Loader, Update};
+
+/// ファイルを選んだ後、読み込みが終わるのを待つ時間。これより速く読めるファイルは
+/// 「読み込み中」を挟まずに表示する。テストでは読み終わるまで待つ。
+#[cfg(not(test))]
+const LOAD_WAIT: Duration = Duration::from_millis(50);
+#[cfg(test)]
+const LOAD_WAIT: Duration = Duration::from_secs(30);
 
 /// どちらのペインを操作しているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +52,9 @@ pub struct App {
     /// 一時的なメッセージ（エラーなど）
     pub message: String,
     pub quit: bool,
+    loader: Loader,
+    /// 読み込み中なら Some。PDF などは読めたページ数と全ページ数を持つ
+    pub loading: Option<Option<(usize, usize)>>,
 }
 
 impl App {
@@ -74,6 +86,8 @@ impl App {
             image_slots: Vec::new(),
             message: String::new(),
             quit: false,
+            loader: Loader::new(),
+            loading: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -136,26 +150,66 @@ impl App {
         self.message.clear();
         self.image_slots.clear();
         self.images.set(Vec::new());
+        self.loading = None;
+        self.loader.cancel();
         match self.selected_entry() {
             None => self.preview_lines.clear(),
             Some(entry) if entry.is_dir => {
                 self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
             }
-            Some(entry) => match loader::load(&entry.path) {
-                Ok((format, doc)) => {
-                    let rendered = doc.render();
-                    self.preview_lines = rendered.lines;
-                    self.page_starts = rendered.page_starts;
-                    self.image_slots = rendered.images;
-                    self.images.set(doc.images);
-                    self.format = Some(format);
-                    self.encoding = doc.encoding;
-                }
-                Err(e) => self.preview_lines = vec![e.to_string()],
-            },
+            Some(entry) => {
+                // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける
+                self.loader.request(entry.path.clone());
+                self.loading = Some(None);
+                self.preview_lines = vec!["読み込み中…".into()];
+                self.wait_loading(LOAD_WAIT);
+            }
         }
         // 検索語は残し、新しいファイルの中で一致箇所を探し直す
         self.search.find_all(&self.preview_lines);
+    }
+
+    /// 届いている読み込み結果を取り込む。表示が変わったら true。
+    pub fn poll_loading(&mut self) -> bool {
+        self.wait_loading(Duration::ZERO)
+    }
+
+    /// 読み込みが終わるまで、最大 `timeout` 待つ。途中経過も取り込む。表示が変わったら true。
+    fn wait_loading(&mut self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut changed = false;
+        while self.loading.is_some() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let Some(update) = self.loader.recv(left) else {
+                break;
+            };
+            changed = true;
+            match update {
+                Update::Partial(loaded, done, total) => {
+                    self.show(loaded);
+                    self.loading = Some(Some((done, total)));
+                }
+                Update::Done(result) => {
+                    self.loading = None;
+                    match result {
+                        Ok(loaded) => self.show(loaded),
+                        Err(e) => self.preview_lines = vec![e],
+                    }
+                }
+            }
+            self.search.find_all(&self.preview_lines);
+        }
+        changed
+    }
+
+    /// 読み込んだ文書を表示する。途中経過の後で呼ばれても、スクロール位置はそのまま。
+    fn show(&mut self, loaded: Loaded) {
+        self.preview_lines = loaded.rendered.lines;
+        self.page_starts = loaded.rendered.page_starts;
+        self.image_slots = loaded.rendered.images;
+        self.images.set(loaded.images);
+        self.format = Some(loaded.format);
+        self.encoding = loaded.encoding;
     }
 
     /// 表示中のページ番号（1始まり）とページ数。ページが1つなら None。
@@ -199,6 +253,11 @@ impl App {
                 format.label(),
                 self.preview_lines.len()
             ));
+        }
+        match self.loading {
+            Some(Some((done, total))) => parts.push(format!("読み込み中 {done}/{total}ページ")),
+            Some(None) => parts.push("読み込み中…".into()),
+            None => {}
         }
         if let Some((cur, total)) = self.page_position() {
             parts.push(format!("ページ {cur}/{total}"));
@@ -434,10 +493,15 @@ impl Search {
             return;
         }
         let q = self.query.to_lowercase();
+        let hit: fn(&str, &str) -> bool = if q.is_ascii() {
+            contains_ascii_ignore_case
+        } else {
+            |line, q| line.to_lowercase().contains(q)
+        };
         self.matches = lines
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.to_lowercase().contains(&q))
+            .filter(|(_, l)| hit(l, &q))
             .map(|(i, _)| i)
             .collect();
     }
@@ -472,9 +536,34 @@ impl Search {
     }
 }
 
+/// 小文字の ASCII 検索語 `needle` が `line` に含まれるか、大文字小文字を区別せずに調べる。
+/// 行ごとに小文字の複製を作らないので、大きなファイルでも速い。
+fn contains_ascii_ignore_case(line: &str, needle: &str) -> bool {
+    let (hay, n) = (line.as_bytes(), needle.as_bytes());
+    let Some((&first, rest)) = n.split_first() else {
+        return true;
+    };
+    let upper = first.to_ascii_uppercase();
+    hay.iter().enumerate().any(|(i, &b)| {
+        (b == first || b == upper)
+            && hay
+                .get(i + 1..i + n.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(rest))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ascii_search_ignores_case() {
+        assert!(contains_ascii_ignore_case("Hello World", "world"));
+        assert!(contains_ascii_ignore_case("日本語 APPLE です", "apple"));
+        assert!(contains_ascii_ignore_case("abc", ""));
+        assert!(!contains_ascii_ignore_case("wor", "world"));
+        assert!(!contains_ascii_ignore_case("日本語", "a"));
+    }
 
     fn setup(name: &str) -> (PathBuf, App) {
         let dir = std::env::temp_dir().join(format!("wviewer-{name}-{}", std::process::id()));

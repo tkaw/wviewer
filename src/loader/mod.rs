@@ -9,7 +9,7 @@ mod text;
 
 use std::path::Path;
 
-use crate::document::Document;
+use crate::document::{Document, Page};
 
 pub use detect::Format;
 
@@ -22,6 +22,8 @@ pub enum LoadError {
     Io(std::io::Error),
     /// ファイルの中身が壊れている、または読めない
     Broken(String),
+    /// 途中で読み込みをやめた（別のファイルが選ばれたなど）
+    Cancelled,
 }
 
 impl std::fmt::Display for LoadError {
@@ -35,6 +37,7 @@ impl std::fmt::Display for LoadError {
             LoadError::Unsupported(fmt) => write!(f, "{} は表示できません", fmt.label()),
             LoadError::Io(e) => write!(f, "読み込みに失敗しました: {e}"),
             LoadError::Broken(e) => write!(f, "ファイルを読めませんでした: {e}"),
+            LoadError::Cancelled => write!(f, "読み込みを中止しました"),
         }
     }
 }
@@ -45,16 +48,31 @@ impl From<std::io::Error> for LoadError {
     }
 }
 
+/// ページごとに読み進める形式で、読み終えたページを受け取る関数。
+///
+/// 引数は読み終えたページと全ページ数。false を返すと読み込みをやめる。
+pub type Progress<'a> = &'a mut dyn FnMut(&[Page], usize) -> bool;
+
 /// 中身から形式を判定し、対応するローダーで読み込む。
 pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
-    let format = detect::detect(path)?;
+    let format = detect(path)?;
+    Ok((format, load_as(path, format, &mut |_, _| true)?))
+}
+
+/// 中身から形式を判定する。
+pub fn detect(path: &Path) -> Result<Format, LoadError> {
+    Ok(detect::detect(path)?)
+}
+
+/// 判定済みの形式で読み込む。ページの多い形式（PDF）は途中経過を `progress` に渡す。
+pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Document, LoadError> {
     let doc = match format {
         Format::Text => text::load(path)?,
         Format::Markdown => markdown::load(path)?,
         Format::Csv => table::load_delimited(path, b',')?,
         Format::Tsv => table::load_delimited(path, b'\t')?,
         Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,
-        Format::Pdf => pdf::load(path)?,
+        Format::Pdf => pdf::load(path, progress)?,
         Format::Image => image_file(path)?,
         Format::Docx => ooxml::load_docx(path)?,
         Format::Pptx => ooxml::load_pptx(path)?,
@@ -64,7 +82,7 @@ pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
         }
         other => return Err(LoadError::Unsupported(other)),
     };
-    Ok((format, doc))
+    Ok(doc)
 }
 
 /// 画像ファイルを、画像1枚だけの文書にする。

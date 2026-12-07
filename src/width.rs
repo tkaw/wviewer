@@ -9,6 +9,10 @@ use unicode_width::UnicodeWidthStr;
 
 /// 文字列の表示幅。
 pub fn width(s: &str) -> usize {
+    // 表示できる ASCII だけなら1文字1桁（大きな表で何百万回も呼ばれるので速くしておく）
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return s.len();
+    }
     s.graphemes(true).map(grapheme_width).sum()
 }
 
@@ -42,10 +46,16 @@ pub fn sanitize(line: &str, tab_width: usize) -> String {
 }
 
 /// 表示幅が `max` を超えるなら末尾を `ellipsis` にして切り詰める。
+#[cfg(test)]
 pub fn truncate(s: &str, max: usize, ellipsis: &str) -> String {
     if width(s) <= max {
         return s.to_owned();
     }
+    cut(s, max, ellipsis)
+}
+
+/// `s` を表示幅 `max` に収まるよう切り、末尾を `ellipsis` にする。
+fn cut(s: &str, max: usize, ellipsis: &str) -> String {
     let room = max.saturating_sub(width(ellipsis));
     let mut out = String::new();
     let mut used = 0;
@@ -62,9 +72,22 @@ pub fn truncate(s: &str, max: usize, ellipsis: &str) -> String {
 }
 
 /// 表示幅 `width` に合わせて切り詰め、足りない分を空白で埋める。
+#[cfg(test)]
 pub fn pad(s: &str, w: usize, ellipsis: &str) -> String {
-    let mut out = truncate(s, w, ellipsis);
-    let used = width(&out);
+    pad_measured(s, width(s), w, ellipsis)
+}
+
+/// 表示幅 `s_width` が分かっている `s` を `pad` する。
+pub fn pad_measured(s: &str, s_width: usize, w: usize, ellipsis: &str) -> String {
+    let (mut out, used) = if s_width <= w {
+        let mut out = String::with_capacity(s.len() + w - s_width);
+        out.push_str(s);
+        (out, s_width)
+    } else {
+        let out = cut(s, w, ellipsis);
+        let used = width(&out);
+        (out, used)
+    };
     out.extend(std::iter::repeat_n(' ', w.saturating_sub(used)));
     out
 }
@@ -108,6 +131,8 @@ mod tests {
         assert_eq!(width("ｱｲｳ"), 3); // 半角カナ
         assert_eq!(width("が"), 2); // か + 濁点（結合文字）
         assert_eq!(width("Ｗｉｄｅ"), 8);
+        assert_eq!(width(""), 0);
+        assert_eq!(width("a\u{301}"), 1); // 結合文字つきの ASCII
     }
 
     #[test]
