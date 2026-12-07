@@ -345,6 +345,7 @@ const ACTIONS: &[(&str, Key)] = &[
     ("search", Key::SearchStart),
     ("search_next", Key::SearchNext),
     ("search_prev", Key::SearchPrev),
+    ("grep", Key::Grep),
     ("next_page", Key::NextPage),
     ("prev_page", Key::PrevPage),
     ("scroll_left", Key::ScrollLeft),
@@ -488,6 +489,7 @@ impl Default for KeyMap {
             (Key::SearchStart, &["/"]),
             (Key::SearchNext, &["n"]),
             (Key::SearchPrev, &["N"]),
+            (Key::Grep, &["F"]),
             (Key::NextPage, &["]"]),
             (Key::PrevPage, &["["]),
             (Key::ScrollLeft, &["<", "H"]),
@@ -548,6 +550,7 @@ impl KeyMap {
             (&[Key::ToggleLayout], "1/2画面"),
             (&[Key::SearchStart], "検索"),
             (&[Key::SearchNext, Key::SearchPrev], "次/前"),
+            (&[Key::Grep], "全体検索"),
             (&[Key::PrevPage, Key::NextPage], "ページ"),
             (&[Key::ScrollLeft, Key::ScrollRight], "横"),
         ];
@@ -597,7 +600,7 @@ mod tests {
     fn default_help_text() {
         assert_eq!(
             KeyMap::default().help(),
-            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ </>:横"
+            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 [/]:ページ </>:横"
         );
     }
 

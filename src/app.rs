@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::document::ImageSlot;
+use crate::grep::Grep;
 use crate::images::Images;
 use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
@@ -20,6 +21,8 @@ const LOAD_WAIT: Duration = Duration::from_secs(30);
 pub enum Focus {
     Files,
     Preview,
+    /// 横断検索の結果一覧
+    Results,
 }
 
 /// ファイル一覧の1項目。
@@ -46,6 +49,14 @@ pub struct App {
     pub format: Option<Format>,
     pub encoding: Option<&'static str>,
     pub search: Search,
+    /// 複数ファイルの横断検索
+    pub grep: Grep,
+    /// プレビューに出しているファイル
+    pub preview_path: Option<PathBuf>,
+    /// 読み込みが進んだら表示したい行（横断検索の一致した行）
+    jump_line: Option<usize>,
+    /// 最後に知らされたプレビューの高さ
+    height: usize,
     /// 表示中の文書の画像
     pub images: Images,
     pub image_slots: Vec<ImageSlot>,
@@ -82,6 +93,10 @@ impl App {
             format: None,
             encoding: None,
             search: Search::default(),
+            grep: Grep::default(),
+            preview_path: None,
+            jump_line: None,
+            height: 0,
             images: Images::new(None),
             image_slots: Vec::new(),
             message: String::new(),
@@ -142,6 +157,19 @@ impl App {
 
     /// 選択中のファイルをプレビューに読み込む。
     pub fn update_preview(&mut self) {
+        match self.selected_entry().cloned() {
+            Some(entry) if !entry.is_dir => self.open_preview(Some(entry.path)),
+            Some(entry) => {
+                self.open_preview(None);
+                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
+            }
+            None => self.open_preview(None),
+        }
+    }
+
+    /// `path` をプレビューに読み込む。None ならプレビューを空にする。
+    fn open_preview(&mut self, path: Option<PathBuf>) {
+        self.jump_line = None;
         self.preview_scroll = 0;
         self.preview_hscroll = 0;
         self.page_starts.clear();
@@ -152,14 +180,12 @@ impl App {
         self.images.set(Vec::new());
         self.loading = None;
         self.loader.cancel();
-        match self.selected_entry() {
+        self.preview_path = path.clone();
+        match path {
             None => self.preview_lines.clear(),
-            Some(entry) if entry.is_dir => {
-                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
-            }
-            Some(entry) => {
+            Some(path) => {
                 // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける
-                self.loader.request(entry.path.clone());
+                self.loader.request(path);
                 self.loading = Some(None);
                 self.preview_lines = vec!["読み込み中…".into()];
                 self.wait_loading(LOAD_WAIT);
@@ -169,9 +195,23 @@ impl App {
         self.search.find_all(&self.preview_lines);
     }
 
-    /// 届いている読み込み結果を取り込む。表示が変わったら true。
+    /// 届いている読み込み結果と横断検索の結果を取り込む。表示が変わったら true。
     pub fn poll_loading(&mut self) -> bool {
-        self.wait_loading(Duration::ZERO)
+        let mut changed = self.wait_loading(Duration::ZERO);
+        let had_hits = !self.grep.hits.is_empty();
+        if self.grep.poll(Duration::ZERO) {
+            changed = true;
+            // 最初の一致が届いたら、すぐプレビューに出す
+            if !had_hits && self.grep.active {
+                self.show_hit();
+            }
+        }
+        changed
+    }
+
+    /// 裏で何か進めているか（読み込み中か、横断検索中か）。
+    pub fn busy(&self) -> bool {
+        self.loading.is_some() || self.grep.searching()
     }
 
     /// 読み込みが終わるまで、最大 `timeout` 待つ。途中経過も取り込む。表示が変わったら true。
@@ -198,8 +238,72 @@ impl App {
                 }
             }
             self.search.find_all(&self.preview_lines);
+            self.apply_jump();
         }
         changed
+    }
+
+    /// 横断検索で選んだ行がもう読めていれば、そこへスクロールする。全体を読み終えたら終わり。
+    fn apply_jump(&mut self) {
+        let Some(line) = self.jump_line else {
+            return;
+        };
+        if line < self.preview_lines.len() {
+            self.scroll_to(line as isize, self.height);
+            self.search.current = self.search.matches.iter().position(|&m| m == line);
+        }
+        if self.loading.is_none() {
+            self.jump_line = None;
+        }
+    }
+
+    /// 横断検索の結果で選んでいる一致を、プレビューに出す。
+    fn show_hit(&mut self) {
+        let Some(hit) = self.grep.selected_hit() else {
+            return;
+        };
+        let (path, line) = (self.grep.files[hit.file].clone(), hit.line);
+        // プレビュー内の強調と n / N にも同じ語を使う
+        if self.search.query != self.grep.query {
+            self.search.query = self.grep.query.clone();
+            self.search.find_all(&self.preview_lines);
+        }
+        if self.preview_path.as_ref() != Some(&path) {
+            self.open_preview(Some(path));
+        }
+        self.jump_line = Some(line);
+        self.apply_jump();
+    }
+
+    /// 横断検索の結果一覧を閉じ、ファイル一覧に戻る。
+    fn close_results(&mut self) {
+        self.grep.active = false;
+        self.focus = Focus::Files;
+        self.update_preview();
+    }
+
+    /// 左ペイン（1画面表示ではプレビューの代わり）に出す一覧。
+    fn list_focus(&self) -> Focus {
+        if self.grep.active {
+            Focus::Results
+        } else {
+            Focus::Files
+        }
+    }
+
+    /// プレビューの枠に出す名前。
+    pub fn preview_title(&self) -> String {
+        match &self.preview_path {
+            Some(path) if self.grep.active => path
+                .strip_prefix(&self.grep.root)
+                .unwrap_or(path)
+                .display()
+                .to_string(),
+            _ => self
+                .selected_entry()
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+        }
     }
 
     /// 読み込んだ文書を表示する。途中経過の後で呼ばれても、スクロール位置はそのまま。
@@ -231,7 +335,13 @@ impl App {
         if let Some(input) = &self.search.input {
             return format!("/{input}");
         }
+        if let Some(input) = &self.grep.input {
+            return format!("全体検索: {input}");
+        }
         let mut parts = Vec::new();
+        if self.grep.active {
+            parts.push(self.grep_status());
+        }
         if !self.message.is_empty() {
             parts.push(self.message.clone());
         }
@@ -271,6 +381,29 @@ impl App {
             }
         }
         parts.join(&format!(" {} ", crate::config::get().glyphs().vbar))
+    }
+
+    /// 横断検索の状況。
+    fn grep_status(&self) -> String {
+        let g = &self.grep;
+        let mut s = match g.hits.len() {
+            0 if g.searching() => format!("全体「{}」検索中", g.query),
+            0 => format!("全体「{}」なし", g.query),
+            n => format!(
+                "全体「{}」{}/{n}件（{}ファイル）",
+                g.query,
+                g.selected + 1,
+                g.files.len()
+            ),
+        };
+        match g.progress {
+            Some((done, total)) if total > 0 => s.push_str(&format!(" 検索中 {done}/{total}")),
+            _ => {}
+        }
+        if g.truncated {
+            s.push_str(&format!(" {}件で打ち切り", crate::grep::MAX_HITS));
+        }
+        s
     }
 
     fn enter(&mut self) {
@@ -381,21 +514,52 @@ impl App {
         }
     }
 
+    /// 横断検索の検索語の入力中に届いたキーを処理する。
+    pub fn on_grep_input(&mut self, input: SearchInput, height: usize) {
+        self.height = height;
+        let Some(text) = self.grep.input.as_mut() else {
+            return;
+        };
+        match input {
+            SearchInput::Char(c) => text.push(c),
+            SearchInput::Backspace => {
+                if text.pop().is_none() {
+                    self.grep.input = None;
+                }
+            }
+            SearchInput::Cancel => self.grep.input = None,
+            SearchInput::Commit => {
+                let query = self.grep.input.take().unwrap_or_default();
+                if !query.is_empty() {
+                    self.grep.start(self.dir.clone(), query);
+                } else if self.grep.query.is_empty() {
+                    return;
+                }
+                // 空のまま確定したら、前回の結果をもう一度開く
+                self.grep.active = true;
+                self.focus = Focus::Results;
+                self.poll_loading();
+                self.show_hit();
+            }
+        }
+    }
+
     /// キー入力を処理する。`height` はプレビュー領域の行数。
     pub fn on_key(&mut self, key: Key, height: usize) {
+        self.height = height;
         let page = height.max(1) as isize;
         match key {
             Key::Quit => self.quit = true,
             Key::ToggleLayout => {
                 self.dual = !self.dual;
-                if !self.dual {
+                if !self.dual && self.focus == Focus::Files {
                     self.focus = Focus::Preview;
                 }
             }
             Key::SwitchFocus if self.dual => {
                 self.focus = match self.focus {
-                    Focus::Files => Focus::Preview,
-                    Focus::Preview => Focus::Files,
+                    Focus::Files | Focus::Results => Focus::Preview,
+                    Focus::Preview => self.list_focus(),
                 };
             }
             Key::SwitchFocus => {}
@@ -410,10 +574,16 @@ impl App {
                 };
                 match self.focus {
                     Focus::Files => self.move_selection(delta),
+                    Focus::Results => {
+                        if self.grep.move_selection(delta) {
+                            self.show_hit();
+                        }
+                    }
                     Focus::Preview => self.scroll(delta, height),
                 }
             }
             Key::SearchStart => self.search.input = Some(String::new()),
+            Key::Grep => self.grep.input = Some(String::new()),
             Key::SearchNext => self.jump_match(true, height),
             Key::SearchPrev => self.jump_match(false, height),
             Key::ScrollRight => self.preview_hscroll += HSCROLL_STEP,
@@ -424,14 +594,15 @@ impl App {
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
+            Key::Enter if self.focus == Focus::Results => self.focus = Focus::Preview,
             Key::Enter => {}
-            Key::Back => {
-                if self.focus == Focus::Preview && self.dual {
-                    self.focus = Focus::Files;
-                } else if self.focus == Focus::Files {
-                    self.go_up();
-                }
-            }
+            Key::Back => match self.focus {
+                // 1画面表示でも、結果一覧には戻れる
+                Focus::Preview if self.dual || self.grep.active => self.focus = self.list_focus(),
+                Focus::Preview => {}
+                Focus::Results => self.close_results(),
+                Focus::Files => self.go_up(),
+            },
         }
     }
 }
@@ -453,6 +624,7 @@ pub enum Key {
     SearchStart,
     SearchNext,
     SearchPrev,
+    Grep,
     NextPage,
     PrevPage,
     ScrollLeft,
@@ -489,22 +661,7 @@ impl Search {
     /// 大文字小文字を区別せずに一致する行を集める。
     pub fn find_all(&mut self, lines: &[String]) {
         self.current = None;
-        self.matches.clear();
-        if self.query.is_empty() {
-            return;
-        }
-        let q = self.query.to_lowercase();
-        let hit: fn(&str, &str) -> bool = if q.is_ascii() {
-            contains_ascii_ignore_case
-        } else {
-            |line, q| line.to_lowercase().contains(q)
-        };
-        self.matches = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| hit(l, &q))
-            .map(|(i, _)| i)
-            .collect();
+        self.matches = crate::grep::matching_lines(lines, &self.query);
     }
 
     fn first_from(&mut self, line: usize) -> Option<usize> {
@@ -537,34 +694,9 @@ impl Search {
     }
 }
 
-/// 小文字の ASCII 検索語 `needle` が `line` に含まれるか、大文字小文字を区別せずに調べる。
-/// 行ごとに小文字の複製を作らないので、大きなファイルでも速い。
-fn contains_ascii_ignore_case(line: &str, needle: &str) -> bool {
-    let (hay, n) = (line.as_bytes(), needle.as_bytes());
-    let Some((&first, rest)) = n.split_first() else {
-        return true;
-    };
-    let upper = first.to_ascii_uppercase();
-    hay.iter().enumerate().any(|(i, &b)| {
-        (b == first || b == upper)
-            && hay
-                .get(i + 1..i + n.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(rest))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ascii_search_ignores_case() {
-        assert!(contains_ascii_ignore_case("Hello World", "world"));
-        assert!(contains_ascii_ignore_case("日本語 APPLE です", "apple"));
-        assert!(contains_ascii_ignore_case("abc", ""));
-        assert!(!contains_ascii_ignore_case("wor", "world"));
-        assert!(!contains_ascii_ignore_case("日本語", "a"));
-    }
 
     fn setup(name: &str) -> (PathBuf, App) {
         let dir = std::env::temp_dir().join(format!("wviewer-{name}-{}", std::process::id()));
@@ -669,6 +801,84 @@ mod tests {
 
         type_search(&mut app, "zzz", 5);
         assert!(app.status_text().ends_with("「zzz」なし"));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 横断検索を最後まで進める。
+    fn finish_grep(app: &mut App) {
+        while app.grep.searching() {
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_loading();
+        }
+    }
+
+    #[test]
+    fn grep_across_files_and_jump_into_preview() {
+        let dir = std::env::temp_dir().join(format!("wviewer-grepui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        std::fs::copy(fixtures.join("sample.docx"), dir.join("docs/report.docx")).unwrap();
+        let text: String = (0..40).map(|i| format!("行 {i}\n")).collect();
+        std::fs::write(dir.join("memo.txt"), text + "最後の段落ではない\n").unwrap();
+        let mut app = App::new(&dir).unwrap();
+
+        app.on_key(Key::Grep, 5);
+        assert_eq!(app.status_text(), "全体検索: ");
+        for c in "段落".chars() {
+            app.on_grep_input(SearchInput::Char(c), 5);
+        }
+        app.on_grep_input(SearchInput::Commit, 5);
+        finish_grep(&mut app);
+        assert_eq!(app.focus, Focus::Results);
+        let names: Vec<_> = (0..app.grep.files.len())
+            .map(|i| app.grep.display_path(i))
+            .collect();
+        assert_eq!(names, vec!["memo.txt", "docs/report.docx"]);
+        assert_eq!(app.grep.hits.len(), 3);
+
+        // 最初の一致がプレビューに出ていて、その行までスクロールしている
+        assert_eq!(app.preview_title(), "memo.txt");
+        assert_eq!(app.preview_scroll, 36); // 41行を高さ5で見る時の末尾
+        assert_eq!(app.search.query, "段落");
+        assert_eq!(app.search.matches, vec![40]);
+
+        // 次の一致は別のファイル
+        app.on_key(Key::Down, 5);
+        assert_eq!(app.preview_title(), "docs/report.docx");
+        let line = app.grep.hits[1].line;
+        let visible =
+            |app: &App, line| (app.preview_scroll..app.preview_scroll + 5).contains(&line);
+        assert!(visible(&app, line));
+        assert!(app.preview_lines[line].contains("段落"));
+        assert_eq!(app.search.current, Some(0));
+        assert!(
+            app.status_text()
+                .starts_with("全体「段落」2/3件（2ファイル）")
+        );
+
+        // 同じファイルの次の一致へは読み直さずに動く
+        app.on_key(Key::Down, 5);
+        assert!(visible(&app, app.grep.hits[2].line));
+        assert_eq!(app.search.current, Some(1));
+
+        // Enter でプレビューへ、戻ると結果一覧、もう一度戻るとファイル一覧
+        app.on_key(Key::Enter, 5);
+        assert_eq!(app.focus, Focus::Preview);
+        app.on_key(Key::Back, 5);
+        assert_eq!(app.focus, Focus::Results);
+        app.on_key(Key::Back, 5);
+        assert_eq!(app.focus, Focus::Files);
+        assert!(!app.grep.active);
+        assert_eq!(app.preview_title(), "..");
+
+        // 空のまま確定すると前回の結果に戻る
+        app.on_key(Key::Grep, 5);
+        app.on_grep_input(SearchInput::Commit, 5);
+        assert_eq!(app.focus, Focus::Results);
+        assert_eq!(app.grep.selected, 2);
+        assert_eq!(app.preview_title(), "docs/report.docx");
 
         std::fs::remove_dir_all(dir).unwrap();
     }

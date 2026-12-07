@@ -1,12 +1,14 @@
 mod app;
 mod config;
 mod document;
+mod grep;
 mod images;
 mod loader;
 mod loading;
 mod ui;
 mod width;
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -19,6 +21,9 @@ fn main() -> std::io::Result<()> {
         Some("-h" | "--help") => {
             println!("使い方: wviewer [ディレクトリ または ファイル]");
             println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
+            println!(
+                "        wviewer --grep 語 [ディレクトリ]   （中身を横断して検索し、一致した行を書き出す）"
+            );
             println!("        wviewer --print-config   （既定の設定ファイルを書き出す）");
             println!("        wviewer --version");
             println!();
@@ -45,6 +50,9 @@ fn main() -> std::io::Result<()> {
             eprintln!("{w}");
         }
         return dump(std::env::args_os().nth(2));
+    }
+    if arg.as_deref().and_then(|a| a.to_str()) == Some("--grep") {
+        return grep_cli(std::env::args_os().nth(2), std::env::args_os().nth(3));
     }
     let start = arg.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let mut app = App::new(&start)?;
@@ -99,6 +107,54 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     }
 }
 
+/// TUI を開かずに横断検索し、「パス:行番号: 一致した行」の形で書き出す。
+/// 行番号はプレビューでの行番号（1始まり）。
+fn grep_cli(
+    query: Option<std::ffi::OsString>,
+    dir: Option<std::ffi::OsString>,
+) -> std::io::Result<()> {
+    let Some(query) = query
+        .and_then(|q| q.into_string().ok())
+        .filter(|q| !q.is_empty())
+    else {
+        eprintln!("--grep には検索語を指定してください");
+        std::process::exit(2);
+    };
+    let root = dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let mut g = grep::Grep::default();
+    g.start(root, query);
+    let mut printed = 0;
+    let mut out = std::io::stdout().lock();
+    loop {
+        let searching = g.searching();
+        g.poll(std::time::Duration::from_millis(100));
+        for hit in &g.hits[printed..] {
+            let line = format!(
+                "{}:{}: {}",
+                g.display_path(hit.file),
+                hit.line + 1,
+                hit.text
+            );
+            // head などで出力先が閉じられたら、黙って終える
+            if writeln!(out, "{line}").is_err() {
+                return Ok(());
+            }
+        }
+        out.flush()?;
+        printed = g.hits.len();
+        if !searching {
+            break;
+        }
+    }
+    if g.truncated {
+        eprintln!("一致が {} 件を超えたので打ち切りました", grep::MAX_HITS);
+    }
+    if printed == 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 /// 読み込み中に結果を確かめる間隔。
 const LOADING_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 
@@ -107,7 +163,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
         app.poll_loading();
         terminal.draw(|f| ui::draw(f, &mut *app))?;
         // 読み込み中はキー入力を待ちながら、結果が届いたら描き直す
-        if app.loading.is_some() && !event::poll(LOADING_POLL)? {
+        if app.busy() && !event::poll(LOADING_POLL)? {
             continue;
         }
         if let Event::Key(key) = event::read()? {
@@ -120,6 +176,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
             } else if app.search.input.is_some() {
                 if let Some(input) = map_search_input(key.code) {
                     app.on_search_input(input, height);
+                }
+            } else if app.grep.input.is_some() {
+                if let Some(input) = map_search_input(key.code) {
+                    app.on_grep_input(input, height);
                 }
             } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
                 app.on_key(k, height);

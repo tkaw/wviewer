@@ -32,15 +32,21 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let [left, right] =
             Layout::horizontal([Constraint::Percentage(p), Constraint::Percentage(100 - p)])
                 .areas(main);
-        draw_files(frame, app, left);
+        if app.grep.active {
+            draw_results(frame, app, left);
+        } else {
+            draw_files(frame, app, left);
+        }
         draw_preview(frame, app, right);
+    } else if app.focus == Focus::Results {
+        draw_results(frame, app, main);
     } else {
         draw_preview(frame, app, main);
     }
 
     let info = app.status_text();
     let help = cfg.keys.help();
-    let text = if app.search.input.is_some() {
+    let text = if app.search.input.is_some() || app.grep.input.is_some() {
         format!(" {info}")
     } else if info.is_empty() {
         format!(" {help}")
@@ -119,6 +125,48 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
+/// 横断検索の結果一覧。ファイル名の見出しの下に、一致した行を並べる。
+fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
+    let colors = &config::get().colors;
+    let g = &app.grep;
+    let mut items = Vec::new();
+    let mut selected_row = None;
+    let mut last_file = None;
+    for (i, hit) in g.hits.iter().enumerate() {
+        if last_file != Some(hit.file) {
+            last_file = Some(hit.file);
+            items.push(
+                ListItem::new(width::sanitize(&g.display_path(hit.file), 1)).style(
+                    Style::default()
+                        .fg(colors.directory)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            );
+        }
+        if i == g.selected {
+            selected_row = Some(items.len());
+        }
+        let mut line = highlight(&hit.text, &g.query);
+        line.spans
+            .insert(0, Span::raw(format!("{:>5}: ", hit.line + 1)));
+        items.push(ListItem::new(line));
+    }
+    if items.is_empty() {
+        let text = if g.searching() {
+            "検索中…"
+        } else {
+            "見つかりません"
+        };
+        items.push(ListItem::new(text));
+    }
+    let title = format!("全体検索「{}」 {}", g.query, g.root.display());
+    let list = List::new(items)
+        .block(pane_block(title, app.focus == Focus::Results))
+        .highlight_style(selection_style(colors));
+    let mut state = ListState::default().with_selected(selected_row);
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
 fn selection_style(colors: &config::Colors) -> Style {
     match (colors.selection_fg, colors.selection_bg) {
         (None, None) => Style::default().add_modifier(Modifier::REVERSED),
@@ -136,10 +184,7 @@ fn selection_style(colors: &config::Colors) -> Style {
 }
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    let title = app
-        .selected_entry()
-        .map(|e| e.name.clone())
-        .unwrap_or_default();
+    let title = app.preview_title();
     let block = pane_block(title, app.focus == Focus::Preview);
     let inner = block.inner(area);
     let height = inner.height as usize;
@@ -275,6 +320,44 @@ mod tests {
         let col = |l: &str| width::width(&l[..l.find('|').unwrap()]);
         assert_eq!(col(lines[1]), col(lines[2]));
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn renders_grep_results_grouped_by_file() {
+        let dir = std::env::temp_dir().join(format!("wviewer-uigrep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "りんご\nみかん\nりんご飴\n").unwrap();
+        std::fs::write(dir.join("b.md"), "# 果物\n\nりんごの話\n").unwrap();
+        let mut app = App::new(&dir).unwrap();
+        app.on_key(Key::Grep, 8);
+        for c in "りんご".chars() {
+            app.on_grep_input(crate::app::SearchInput::Char(c), 8);
+        }
+        app.on_grep_input(crate::app::SearchInput::Commit, 8);
+        while app.grep.searching() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_loading();
+        }
+        let screen = render(&mut app, 70, 10);
+        println!("{screen}");
+        assert!(screen.contains("│a.txt"));
+        assert!(screen.contains("│    1: りんご"));
+        assert!(screen.contains("│    3: りんご飴"));
+        assert!(screen.contains("│b.md"));
+        assert!(screen.contains("全体「りんご」1/3件（2ファイル）"));
+
+        // 1画面表示でも結果一覧を出せる
+        app.on_key(Key::ToggleLayout, 8);
+        let screen = render(&mut app, 70, 10);
+        println!("{screen}");
+        assert!(screen.contains("│b.md"));
+        app.on_key(Key::Enter, 8);
+        let screen = render(&mut app, 70, 10);
+        println!("{screen}");
+        assert!(!screen.contains("│b.md"));
+        assert!(screen.contains("a.txt"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
