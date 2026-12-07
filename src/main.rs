@@ -11,12 +11,14 @@ use app::{App, Key, SearchInput};
 
 fn main() -> std::io::Result<()> {
     let arg = std::env::args_os().nth(1);
-    if matches!(
-        arg.as_deref().and_then(|a| a.to_str()),
-        Some("-h" | "--help")
-    ) {
-        println!("使い方: wviewer [ディレクトリ または ファイル]");
-        return Ok(());
+    match arg.as_deref().and_then(|a| a.to_str()) {
+        Some("-h" | "--help") => {
+            println!("使い方: wviewer [ディレクトリ または ファイル]");
+            println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
+            return Ok(());
+        }
+        Some("--dump") => return dump(std::env::args_os().nth(2)),
+        _ => {}
     }
     let start = arg.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let mut app = App::new(&start)?;
@@ -25,6 +27,26 @@ fn main() -> std::io::Result<()> {
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
     result
+}
+
+/// TUI を開かずに、表示内容をそのまま標準出力に書き出す。
+fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
+    let Some(path) = path else {
+        eprintln!("--dump にはファイルを指定してください");
+        std::process::exit(2);
+    };
+    match loader::load(std::path::Path::new(&path)) {
+        Ok((_, doc)) => {
+            for line in doc.render().lines {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {

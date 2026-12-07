@@ -2,6 +2,7 @@
 
 mod detect;
 mod markdown;
+mod ooxml;
 mod table;
 mod text;
 
@@ -52,6 +53,8 @@ pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
         Format::Csv => table::load_delimited(path, b',')?,
         Format::Tsv => table::load_delimited(path, b'\t')?,
         Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,
+        Format::Docx => ooxml::load_docx(path)?,
+        Format::Pptx => ooxml::load_pptx(path)?,
         // 旧形式のうち、Excel（.xls）だけは読める
         Format::LegacyOffice if has_extension(path, "xls") => {
             table::load_workbook(path, table::Workbook::Xls)?

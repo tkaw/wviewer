@@ -1,0 +1,617 @@
+//! Word（.docx）と PowerPoint（.pptx）のローダー。
+//!
+//! どちらも ZIP の中の XML なので、XML を簡単なイベント列にしてから読む。
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufReader, Read, Seek};
+use std::path::Path;
+
+use quick_xml::events::{BytesStart, Event};
+
+use crate::document::{Block, Document, Page};
+
+use super::LoadError;
+
+// ---------------------------------------------------------------------------
+// 共通部分
+
+/// XML を読みやすくしたイベント。要素名は名前空間を外した名前。
+enum Node<'a> {
+    Start(&'a str, &'a Attrs),
+    End(&'a str),
+    Text(&'a str),
+}
+
+/// 属性。キーは名前空間付きのまま（例: `w:val`, `r:id`）。
+type Attrs = HashMap<String, String>;
+
+fn local(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+fn attrs_of(e: &BytesStart) -> Attrs {
+    e.attributes()
+        .with_checks(false)
+        .flatten()
+        .map(|a| {
+            let value = a
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .map(|v| v.into_owned());
+            (
+                a.key.as_ref().to_owned(),
+                value.unwrap_or_else(|_| a.value.into_owned()),
+            )
+        })
+        .collect()
+}
+
+/// XML を先頭から読み、ノードごとに `f` を呼ぶ。空要素は開始と終了の両方を呼ぶ。
+fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|e| LoadError::Broken(e.to_string()))?;
+        match event {
+            Event::Start(e) => {
+                let name = e.name();
+                let name = local(name.as_ref());
+                f(Node::Start(name, &attrs_of(&e)));
+            }
+            Event::Empty(e) => {
+                let name = e.name();
+                let name = local(name.as_ref());
+                f(Node::Start(name, &attrs_of(&e)));
+                f(Node::End(name));
+            }
+            Event::End(e) => {
+                let name = e.name();
+                f(Node::End(local(name.as_ref())));
+            }
+            Event::Text(t) => f(Node::Text(&t.xml10_content())),
+            Event::CData(t) => f(Node::Text(&t.xml10_content())),
+            Event::GeneralRef(r) => {
+                let text = match r.resolve_char_ref() {
+                    Ok(Some(c)) => c.to_string(),
+                    _ => match r.xml10_content().as_ref() {
+                        "amp" => "&".into(),
+                        "lt" => "<".into(),
+                        "gt" => ">".into(),
+                        "quot" => "\"".into(),
+                        "apos" => "'".into(),
+                        _ => String::new(),
+                    },
+                };
+                f(Node::Text(&text));
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+struct Package<R> {
+    zip: zip::ZipArchive<R>,
+}
+
+impl<R: Read + Seek> Package<R> {
+    fn new(reader: R) -> Result<Self, LoadError> {
+        let zip = zip::ZipArchive::new(reader).map_err(|e| LoadError::Broken(e.to_string()))?;
+        Ok(Package { zip })
+    }
+
+    /// ZIP の中のファイルを文字列で読む。なければ None。
+    fn read(&mut self, name: &str) -> Result<Option<String>, LoadError> {
+        let mut file = match self.zip.by_name(name) {
+            Ok(f) => f,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(LoadError::Broken(e.to_string())),
+        };
+        let mut s = String::new();
+        file.read_to_string(&mut s)
+            .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
+        Ok(Some(s))
+    }
+
+    /// `.rels` ファイルから Id → 参照先パス（パッケージ内の絶対パス）を作る。
+    fn relationships(
+        &mut self,
+        part: &str,
+    ) -> Result<HashMap<String, (String, String)>, LoadError> {
+        let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+        let rels_path = if dir.is_empty() {
+            format!("_rels/{file}.rels")
+        } else {
+            format!("{dir}/_rels/{file}.rels")
+        };
+        let mut map = HashMap::new();
+        let Some(xml) = self.read(&rels_path)? else {
+            return Ok(map);
+        };
+        walk(&xml, |node| {
+            if let Node::Start("Relationship", a) = node
+                && let (Some(id), Some(target)) = (a.get("Id"), a.get("Target"))
+            {
+                let kind = a.get("Type").cloned().unwrap_or_default();
+                map.insert(id.clone(), (resolve(dir, target), kind));
+            }
+        })?;
+        Ok(map)
+    }
+}
+
+/// 相対パスをパッケージ内のパスにする（`../` も解決する）。
+fn resolve(base_dir: &str, target: &str) -> String {
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_owned();
+    }
+    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in target.split('/') {
+        match seg {
+            ".." => {
+                parts.pop();
+            }
+            "." | "" => {}
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+/// 表を作るための状態。入れ子の表は外側のセルに文字として入れる。
+#[derive(Default)]
+struct TableBuilder {
+    depth: usize,
+    rows: Vec<Vec<String>>,
+    row: Vec<String>,
+    cell: Vec<String>,
+}
+
+impl TableBuilder {
+    fn active(&self) -> bool {
+        self.depth > 0
+    }
+
+    /// 表の開始・終了などを処理する。表が閉じたら行を返す。
+    fn node(&mut self, name: &str, start: bool) -> Option<Vec<Vec<String>>> {
+        match (name, start) {
+            ("tbl", true) => self.depth += 1,
+            ("tbl", false) => {
+                self.depth -= 1;
+                if self.depth == 0 {
+                    return Some(std::mem::take(&mut self.rows));
+                }
+            }
+            ("tr", false) if self.depth == 1 => {
+                let row = std::mem::take(&mut self.row);
+                self.rows.push(row);
+            }
+            ("tc", false) if self.depth == 1 => {
+                let cell = std::mem::take(&mut self.cell);
+                self.row.push(cell.join(" "));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn push_paragraph(&mut self, text: String) {
+        if !text.trim().is_empty() {
+            self.cell.push(text.trim().to_owned());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Word
+
+pub fn load_docx(path: &Path) -> Result<Document, LoadError> {
+    docx_from_reader(BufReader::new(File::open(path)?))
+}
+
+pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError> {
+    let mut pkg = Package::new(reader)?;
+    let styles = match pkg.read("word/styles.xml")? {
+        Some(xml) => style_names(&xml)?,
+        None => HashMap::new(),
+    };
+    let xml = pkg
+        .read("word/document.xml")?
+        .ok_or_else(|| LoadError::Broken("word/document.xml がありません".into()))?;
+
+    let mut out = DocxOut::default();
+    let mut table = TableBuilder::default();
+    // 段落の入れ子（テキストボックスなど）の深さ
+    let mut p_depth = 0;
+    let mut para = Para::default();
+    let mut in_text = false;
+
+    walk(&xml, |node| match node {
+        Node::Start(name, a) => match name {
+            "p" => {
+                p_depth += 1;
+                if p_depth == 1 {
+                    para = Para::default();
+                } else {
+                    para.text.push('\n');
+                }
+            }
+            "pStyle" if p_depth == 1 => para.style = a.get("w:val").cloned(),
+            "numPr" => para.list_level = Some(para.list_level.unwrap_or(0)),
+            "ilvl" => para.list_level = a.get("w:val").and_then(|v| v.parse().ok()),
+            "t" => in_text = true,
+            "tab" if p_depth > 0 => para.text.push('\t'),
+            "br" | "cr" if p_depth > 0 => para.text.push('\n'),
+            "drawing" | "pict" => para.text.push_str("[画像]"),
+            "tbl" | "tr" | "tc" => {
+                if name == "tbl" && !table.active() {
+                    out.flush();
+                }
+                table.node(name, true);
+            }
+            _ => {}
+        },
+        Node::End(name) => match name {
+            "t" => in_text = false,
+            "p" => {
+                p_depth -= 1;
+                if p_depth == 0 {
+                    let p = std::mem::take(&mut para);
+                    if table.active() {
+                        table.push_paragraph(p.text);
+                    } else {
+                        out.paragraph(p, &styles);
+                    }
+                }
+            }
+            "tbl" | "tr" | "tc" => {
+                if let Some(rows) = table.node(name, false) {
+                    out.blocks.push(Block::Table(rows));
+                }
+            }
+            _ => {}
+        },
+        Node::Text(t) if in_text => para.text.push_str(t),
+        Node::Text(_) => {}
+    })?;
+    out.flush();
+
+    Ok(Document {
+        pages: vec![Page {
+            title: None,
+            blocks: out.blocks,
+        }],
+        encoding: None,
+    })
+}
+
+#[derive(Default)]
+struct Para {
+    style: Option<String>,
+    list_level: Option<usize>,
+    text: String,
+}
+
+/// 段落をブロックにまとめる。続く普通の段落は1つのブロックにして、間に空行を入れない。
+#[derive(Default)]
+struct DocxOut {
+    blocks: Vec<Block>,
+    lines: Vec<String>,
+}
+
+impl DocxOut {
+    fn flush(&mut self) {
+        // 末尾の空行は捨てる
+        while self.lines.last().is_some_and(|l| l.trim().is_empty()) {
+            self.lines.pop();
+        }
+        if !self.lines.is_empty() {
+            let lines = std::mem::take(&mut self.lines);
+            self.blocks.push(Block::Paragraph(lines.join("\n")));
+        }
+    }
+
+    fn paragraph(&mut self, p: Para, styles: &HashMap<String, String>) {
+        let style_name = p
+            .style
+            .as_ref()
+            .map(|id| styles.get(id).cloned().unwrap_or_else(|| id.to_lowercase()))
+            .unwrap_or_default();
+        let text = p.text.trim_end().to_owned();
+
+        if let Some(level) = heading_level(&style_name)
+            && !text.trim().is_empty()
+        {
+            self.flush();
+            self.blocks
+                .push(Block::Heading(level, text.replace('\n', " ")));
+            return;
+        }
+        // 先頭の空段落は出さない
+        if text.trim().is_empty() && self.lines.is_empty() {
+            return;
+        }
+        let list_level = p.list_level.or_else(|| list_level_from_style(&style_name));
+        match list_level {
+            Some(level) => self.lines.push(format!("{}・ {text}", "  ".repeat(level))),
+            None => self.lines.push(text),
+        }
+    }
+}
+
+/// スタイル名から見出しの深さを決める。
+fn heading_level(style_name: &str) -> Option<u8> {
+    let name = style_name.to_lowercase();
+    if name == "title" {
+        return Some(1);
+    }
+    let n = name.strip_prefix("heading ")?.trim().parse::<u8>().ok()?;
+    Some(n.clamp(1, 6))
+}
+
+/// 「List Bullet 2」のような箇条書きスタイルから深さを決める（0始まり）。
+fn list_level_from_style(style_name: &str) -> Option<usize> {
+    let name = style_name.to_lowercase();
+    if !(name.starts_with("list bullet") || name.starts_with("list number")) {
+        return None;
+    }
+    let n = name
+        .rsplit(' ')
+        .next()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1);
+    Some(n.saturating_sub(1))
+}
+
+/// styles.xml からスタイルID → スタイル名（小文字）の表を作る。
+fn style_names(xml: &str) -> Result<HashMap<String, String>, LoadError> {
+    let mut map = HashMap::new();
+    let mut current: Option<String> = None;
+    walk(xml, |node| match node {
+        Node::Start("style", a) => current = a.get("w:styleId").cloned(),
+        Node::Start("name", a) => {
+            if let (Some(id), Some(name)) = (current.take(), a.get("w:val")) {
+                map.insert(id, name.to_lowercase());
+            }
+        }
+        _ => {}
+    })?;
+    Ok(map)
+}
+
+// ---------------------------------------------------------------------------
+// PowerPoint
+
+pub fn load_pptx(path: &Path) -> Result<Document, LoadError> {
+    pptx_from_reader(BufReader::new(File::open(path)?))
+}
+
+pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError> {
+    let mut pkg = Package::new(reader)?;
+    let presentation = pkg
+        .read("ppt/presentation.xml")?
+        .ok_or_else(|| LoadError::Broken("ppt/presentation.xml がありません".into()))?;
+    let rels = pkg.relationships("ppt/presentation.xml")?;
+
+    // スライドの順番は sldIdLst の並び順
+    let mut slide_ids = Vec::new();
+    walk(&presentation, |node| {
+        if let Node::Start("sldId", a) = node
+            && let Some(id) = a.get("r:id")
+        {
+            slide_ids.push(id.clone());
+        }
+    })?;
+
+    let mut pages = Vec::new();
+    for (i, id) in slide_ids.iter().enumerate() {
+        let Some((part, _)) = rels.get(id) else {
+            continue;
+        };
+        let Some(xml) = pkg.read(part)? else {
+            continue;
+        };
+        let mut slide = parse_slide(&xml, false)?;
+
+        // 発表者ノート
+        let slide_rels = pkg.relationships(part)?;
+        let notes_part = slide_rels
+            .values()
+            .find(|(_, kind)| kind.ends_with("/notesSlide"))
+            .map(|(p, _)| p.clone());
+        if let Some(notes_part) = notes_part
+            && let Some(notes_xml) = pkg.read(&notes_part)?
+        {
+            let notes = parse_slide(&notes_xml, true)?;
+            let text: Vec<String> = notes
+                .blocks
+                .into_iter()
+                .filter_map(|b| match b {
+                    Block::Paragraph(t) => Some(t),
+                    _ => None,
+                })
+                .collect();
+            if !text.is_empty() {
+                slide
+                    .blocks
+                    .push(Block::Paragraph(format!("ノート: {}", text.join("\n"))));
+            }
+        }
+
+        let title = match &slide.title {
+            Some(t) => format!("スライド {} {t}", i + 1),
+            None => format!("スライド {}", i + 1),
+        };
+        if slide.blocks.is_empty() {
+            slide
+                .blocks
+                .push(Block::Paragraph("（文字のないスライド）".into()));
+        }
+        pages.push(Page {
+            title: Some(title),
+            blocks: slide.blocks,
+        });
+    }
+    Ok(Document {
+        pages,
+        encoding: None,
+    })
+}
+
+#[derive(Default)]
+struct Slide {
+    title: Option<String>,
+    blocks: Vec<Block>,
+}
+
+/// スライド（またはノート）の XML から文字と表を取り出す。
+///
+/// `notes` が true なら、ノートの本文欄だけを箇条書きにせず取り出す
+/// （ノートにはスライド番号などの欄もあるため）。
+fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
+    let mut slide = Slide::default();
+    let mut table = TableBuilder::default();
+    // 図形ごとの状態
+    let mut placeholder: Option<String> = None;
+    let mut is_placeholder = false;
+    let mut shape_lines: Vec<String> = Vec::new();
+    let mut para = String::new();
+    let mut level = 0usize;
+    let mut in_text = false;
+
+    walk(xml, |node| match node {
+        Node::Start(name, a) => match name {
+            "sp" => {
+                placeholder = None;
+                is_placeholder = false;
+                shape_lines.clear();
+            }
+            "ph" => {
+                is_placeholder = true;
+                placeholder = a.get("type").cloned();
+            }
+            "p" => {
+                para.clear();
+                level = 0;
+            }
+            "pPr" => level = a.get("lvl").and_then(|v| v.parse().ok()).unwrap_or(0),
+            "t" => in_text = true,
+            "br" => para.push('\n'),
+            "pic" => slide.blocks.push(Block::Paragraph("[画像]".into())),
+            "tbl" | "tr" | "tc" => {
+                table.node(name, true);
+            }
+            _ => {}
+        },
+        Node::End(name) => match name {
+            "t" => in_text = false,
+            "p" => {
+                let text = std::mem::take(&mut para);
+                if table.active() {
+                    table.push_paragraph(text);
+                } else if !text.trim().is_empty() {
+                    // 本文の欄は箇条書きとして出す
+                    let body = !notes
+                        && is_placeholder
+                        && !matches!(placeholder.as_deref(), Some("title" | "ctrTitle"));
+                    let line = if body {
+                        format!("{}・ {}", "  ".repeat(level), text.trim())
+                    } else {
+                        format!("{}{}", "  ".repeat(level), text.trim())
+                    };
+                    shape_lines.push(line);
+                }
+            }
+            "sp" => {
+                let lines = std::mem::take(&mut shape_lines);
+                if lines.is_empty() || notes && placeholder.as_deref() != Some("body") {
+                    return;
+                }
+                let is_title = matches!(placeholder.as_deref(), Some("title" | "ctrTitle"));
+                if is_title && slide.title.is_none() {
+                    slide.title = Some(lines.join(" "));
+                } else {
+                    slide.blocks.push(Block::Paragraph(lines.join("\n")));
+                }
+            }
+            "tbl" | "tr" | "tc" => {
+                if let Some(rows) = table.node(name, false) {
+                    slide.blocks.push(Block::Table(rows));
+                }
+            }
+            _ => {}
+        },
+        Node::Text(t) if in_text => para.push_str(t),
+        Node::Text(_) => {}
+    })?;
+    Ok(slide)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        // tests/fixtures/make_office.py で作ったファイル
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn docx_headings_lists_and_tables() {
+        let doc = load_docx(&fixture("sample.docx")).unwrap();
+        assert_eq!(
+            doc.pages[0].blocks,
+            vec![
+                Block::Heading(1, "報告書".into()),
+                Block::Heading(1, "概要".into()),
+                Block::Paragraph(
+                    "これは一段落目です。\n太字と普通\n\n・ 箇条書き一\n  ・ 箇条書き二".into()
+                ),
+                Block::Heading(2, "数字".into()),
+                Block::Table(vec![
+                    vec!["項目".into(), "値".into()],
+                    vec!["売上".into(), "100".into()],
+                ]),
+                Block::Paragraph("最後の段落".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn pptx_slides_titles_tables_and_notes() {
+        let doc = load_pptx(&fixture("sample.pptx")).unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        assert_eq!(doc.pages[0].title.as_deref(), Some("スライド 1 はじめに"));
+        assert_eq!(
+            doc.pages[0].blocks,
+            vec![
+                Block::Paragraph("・ 一つ目の要点\n  ・ 詳細".into()),
+                Block::Paragraph("ノート: 話すこと".into()),
+            ]
+        );
+        assert_eq!(
+            doc.pages[1].title.as_deref(),
+            Some("スライド 2 表のスライド")
+        );
+        assert_eq!(
+            doc.pages[1].blocks,
+            vec![Block::Table(vec![
+                vec!["A".into(), "B".into()],
+                vec!["1".into(), "2".into()],
+            ])]
+        );
+    }
+
+    #[test]
+    fn resolves_relative_targets() {
+        assert_eq!(resolve("ppt", "slides/slide1.xml"), "ppt/slides/slide1.xml");
+        assert_eq!(
+            resolve("ppt/slides", "../notesSlides/notesSlide1.xml"),
+            "ppt/notesSlides/notesSlide1.xml"
+        );
+        assert_eq!(resolve("ppt", "/ppt/media/a.png"), "ppt/media/a.png");
+    }
+}

@@ -3,14 +3,17 @@
 PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する、軽量なTUIドキュメントビューア。
 左にファイル一覧、右にプレビューを並べる2画面UIで、1画面表示にも切り替えられます。
 
-> 開発中です。現在はテキスト、CSV・TSV、Excel（.xlsx / .xls）を表示できます。
+> 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）を表示できます。
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
-> 形式は拡張子ではなくファイルの中身で判定します（PDF・Word・PowerPoint は判定のみ対応、表示は今後）。
+> 形式は拡張子ではなくファイルの中身で判定します（PDF は判定のみ対応、表示は今後）。
 
 ## 使い方
 
 ```sh
 cargo run --release -- [ディレクトリ または ファイル]
+
+# TUI を開かずに表示内容を標準出力に書き出す
+cargo run --release -- --dump ファイル
 ```
 
 | キー | 操作 |
