@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::app::{App, Focus};
 
-const HELP: &str = "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ";
+const HELP: &str = "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ </>:横";
 
 /// プレビュー領域の内側の高さを返す（スクロール計算用）。
 pub fn preview_height(area: Rect) -> usize {
@@ -117,7 +117,9 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
         .map(|l| highlight(l, &app.search.query))
         .collect();
     frame.render_widget(
-        Paragraph::new(lines).block(pane_block(title, app.focus == Focus::Preview)),
+        Paragraph::new(lines)
+            .scroll((0, app.preview_hscroll.min(u16::MAX as usize) as u16))
+            .block(pane_block(title, app.focus == Focus::Preview)),
         area,
     );
 }
@@ -177,5 +179,23 @@ mod tests {
         assert_eq!(texts, vec!["", "Foo", " bar ", "foo", ""]);
         assert_eq!(line.spans[1].style.bg, Some(Color::Yellow));
         assert_eq!(highlight("日本語の検索", "検索").spans[1].content, "検索");
+    }
+
+    #[test]
+    fn renders_excel_sheet_with_horizontal_scroll() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.xlsx");
+        let mut app = App::new(&path).unwrap();
+        let screen = render(&app, 60, 9);
+        println!("{screen}");
+        assert!(screen.contains("── 売上 ──"));
+        assert!(screen.contains("2025-01-01          │ りんご │ 3    │ 120.5"));
+        assert!(screen.contains("Excel 13行 │ ページ 1/3"));
+
+        app.on_key(Key::ScrollRight, 6);
+        let screen = render(&app, 60, 9);
+        println!("{screen}");
+        assert!(screen.contains("│ 3    │ 120.5"));
+        assert!(!screen.contains("2025-01-01"));
     }
 }

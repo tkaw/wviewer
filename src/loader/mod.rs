@@ -1,6 +1,7 @@
 //! ファイル形式ごとのローダー。拡張子で振り分ける。
 
 mod detect;
+mod table;
 mod text;
 
 use std::path::Path;
@@ -16,6 +17,8 @@ pub enum LoadError {
     Unsupported(Format),
     /// 読み込み中のエラー
     Io(std::io::Error),
+    /// ファイルの中身が壊れている、または読めない
+    Broken(String),
 }
 
 impl std::fmt::Display for LoadError {
@@ -28,6 +31,7 @@ impl std::fmt::Display for LoadError {
             }
             LoadError::Unsupported(fmt) => write!(f, "{} は表示できません", fmt.label()),
             LoadError::Io(e) => write!(f, "読み込みに失敗しました: {e}"),
+            LoadError::Broken(e) => write!(f, "ファイルを読めませんでした: {e}"),
         }
     }
 }
@@ -42,9 +46,22 @@ impl From<std::io::Error> for LoadError {
 pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
     let format = detect::detect(path)?;
     let doc = match format {
-        // CSV・Markdownは専用ローダーができるまでプレーンテキストとして表示する
-        Format::Text | Format::Markdown | Format::Csv | Format::Tsv => text::load(path)?,
+        // Markdownは専用ローダーができるまでプレーンテキストとして表示する
+        Format::Text | Format::Markdown => text::load(path)?,
+        Format::Csv => table::load_delimited(path, b',')?,
+        Format::Tsv => table::load_delimited(path, b'\t')?,
+        Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,
+        // 旧形式のうち、Excel（.xls）だけは読める
+        Format::LegacyOffice if has_extension(path, "xls") => {
+            table::load_workbook(path, table::Workbook::Xls)?
+        }
         other => return Err(LoadError::Unsupported(other)),
     };
     Ok((format, doc))
+}
+
+fn has_extension(path: &Path, ext: &str) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }

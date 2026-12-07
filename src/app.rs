@@ -30,6 +30,8 @@ pub struct App {
     /// 各ページ（シート、スライド）が始まる行番号
     pub page_starts: Vec<usize>,
     pub preview_scroll: usize,
+    /// 横スクロール量（表示幅の桁数）
+    pub preview_hscroll: usize,
     pub format: Option<Format>,
     pub encoding: Option<&'static str>,
     pub search: Search,
@@ -59,6 +61,7 @@ impl App {
             preview_lines: Vec::new(),
             page_starts: Vec::new(),
             preview_scroll: 0,
+            preview_hscroll: 0,
             format: None,
             encoding: None,
             search: Search::default(),
@@ -119,6 +122,7 @@ impl App {
     /// 選択中のファイルをプレビューに読み込む。
     pub fn update_preview(&mut self) {
         self.preview_scroll = 0;
+        self.preview_hscroll = 0;
         self.page_starts.clear();
         self.format = None;
         self.encoding = None;
@@ -334,6 +338,10 @@ impl App {
             Key::SearchStart => self.search.input = Some(String::new()),
             Key::SearchNext => self.jump_match(true, height),
             Key::SearchPrev => self.jump_match(false, height),
+            Key::ScrollRight => self.preview_hscroll += HSCROLL_STEP,
+            Key::ScrollLeft => {
+                self.preview_hscroll = self.preview_hscroll.saturating_sub(HSCROLL_STEP)
+            }
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
@@ -368,7 +376,12 @@ pub enum Key {
     SearchPrev,
     NextPage,
     PrevPage,
+    ScrollLeft,
+    ScrollRight,
 }
+
+/// 横スクロール1回で動かす桁数。
+const HSCROLL_STEP: usize = 8;
 
 /// 検索語の入力中のキー。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

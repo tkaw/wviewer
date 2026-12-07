@@ -65,6 +65,8 @@ fn map_key(code: KeyCode, _mods: KeyModifiers) -> Option<Key> {
         KeyCode::Char('/') => Key::SearchStart,
         KeyCode::Char('n') => Key::SearchNext,
         KeyCode::Char('N') => Key::SearchPrev,
+        KeyCode::Char('>') | KeyCode::Char('L') => Key::ScrollRight,
+        KeyCode::Char('<') | KeyCode::Char('H') => Key::ScrollLeft,
         KeyCode::Char(']') => Key::NextPage,
         KeyCode::Char('[') => Key::PrevPage,
         _ => return None,

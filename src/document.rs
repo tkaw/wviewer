@@ -2,6 +2,8 @@
 //!
 //! 各形式のローダーはファイルをこのモデルに変換し、ビューアはこのモデルだけを表示する。
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 /// ドキュメントを構成する要素。
 // Heading・Table はステップ3の各形式ローダーで使う
 #[allow(dead_code)]
@@ -67,14 +69,88 @@ impl Document {
                         lines.push(format!("{} {text}", "#".repeat(*level as usize)));
                     }
                     Block::Paragraph(text) => lines.extend(text.lines().map(str::to_owned)),
-                    Block::Table(rows) => {
-                        lines.extend(rows.iter().map(|row| row.join(" │ ")));
-                    }
+                    Block::Table(rows) => lines.extend(render_table(rows)),
                 }
             }
         }
         Rendered { lines, page_starts }
     }
+}
+
+/// 表の1列の最大表示幅。これを超えるセルは「…」で切る。
+const MAX_COLUMN_WIDTH: usize = 40;
+
+/// 列幅をそろえた表の行を作る。1行目は見出しとして下に区切り線を引く。
+fn render_table(rows: &[Vec<String>]) -> Vec<String> {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if cols == 0 {
+        return Vec::new();
+    }
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            (0..cols)
+                .map(|c| row.get(c).map(|s| flatten(s)).unwrap_or_default())
+                .collect()
+        })
+        .collect();
+    let widths: Vec<usize> = (0..cols)
+        .map(|c| {
+            cells
+                .iter()
+                .map(|row| row[c].width())
+                .max()
+                .unwrap_or(0)
+                .min(MAX_COLUMN_WIDTH)
+        })
+        .collect();
+
+    let mut lines = Vec::with_capacity(cells.len() + 1);
+    for (i, row) in cells.iter().enumerate() {
+        let line: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, &w)| pad(cell, w))
+            .collect();
+        lines.push(line.join(" │ ").trim_end().to_owned());
+        if i == 0 && cells.len() > 1 {
+            let sep: Vec<String> = widths.iter().map(|&w| "─".repeat(w)).collect();
+            lines.push(sep.join("─┼─"));
+        }
+    }
+    lines
+}
+
+/// セル内の改行やタブを空白にする。
+fn flatten(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// 表示幅 `width` に合わせて切り詰め、足りない分を空白で埋める。
+fn pad(s: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    if s.width() > width {
+        for c in s.chars() {
+            let w = c.width().unwrap_or(0);
+            if used + w + 1 > width {
+                break;
+            }
+            out.push(c);
+            used += w;
+        }
+        out.push('…');
+        used += 1;
+    } else {
+        out.push_str(s);
+        used = s.width();
+    }
+    out.extend(std::iter::repeat_n(' ', width.saturating_sub(used)));
+    out
 }
 
 #[cfg(test)]
@@ -113,5 +189,31 @@ mod tests {
             vec!["── Sheet1 ──", "a │ b", "", "── Page 2 ──"]
         );
         assert_eq!(doc.render().page_starts, vec![0, 3]);
+    }
+
+    #[test]
+    fn table_columns_are_aligned_by_display_width() {
+        let rows = vec![
+            vec!["名前".into(), "年齢".into()],
+            vec!["Alice".into(), "30".into()],
+            vec!["山田\n太郎".into()],
+        ];
+        assert_eq!(
+            render_table(&rows),
+            vec![
+                "名前      │ 年齢",
+                "──────────┼─────",
+                "Alice     │ 30",
+                "山田 太郎 │",
+            ]
+        );
+    }
+
+    #[test]
+    fn long_cells_are_truncated() {
+        let long = "あ".repeat(30);
+        let line = &render_table(&[vec![long, "x".into()]])[0];
+        assert_eq!(line.width(), MAX_COLUMN_WIDTH + 4);
+        assert!(line.contains("…"));
     }
 }
