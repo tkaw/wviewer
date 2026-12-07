@@ -1,6 +1,7 @@
 //! ファイル形式ごとのローダー。拡張子で振り分ける。
 
 mod detect;
+mod markdown;
 mod table;
 mod text;
 
@@ -46,8 +47,8 @@ impl From<std::io::Error> for LoadError {
 pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
     let format = detect::detect(path)?;
     let doc = match format {
-        // Markdownは専用ローダーができるまでプレーンテキストとして表示する
-        Format::Text | Format::Markdown => text::load(path)?,
+        Format::Text => text::load(path)?,
+        Format::Markdown => markdown::load(path)?,
         Format::Csv => table::load_delimited(path, b',')?,
         Format::Tsv => table::load_delimited(path, b'\t')?,
         Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,

@@ -63,7 +63,11 @@ impl Document {
                     .unwrap_or_else(|| format!("Page {}", i + 1));
                 lines.push(format!("── {title} ──"));
             }
-            for block in &page.blocks {
+            for (j, block) in page.blocks.iter().enumerate() {
+                // ブロックの間は1行空ける
+                if j > 0 {
+                    lines.push(String::new());
+                }
                 match block {
                     Block::Heading(level, text) => {
                         lines.push(format!("{} {text}", "#".repeat(*level as usize)));
@@ -169,7 +173,7 @@ mod tests {
             }],
             encoding: None,
         };
-        assert_eq!(doc.to_lines(), vec!["# 題名", "一行目", "二行目"]);
+        assert_eq!(doc.to_lines(), vec!["# 題名", "", "一行目", "二行目"]);
     }
 
     #[test]
