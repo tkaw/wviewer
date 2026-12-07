@@ -3,6 +3,7 @@
 mod detect;
 mod markdown;
 mod ooxml;
+mod pdf;
 mod table;
 mod text;
 
@@ -53,6 +54,7 @@ pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
         Format::Csv => table::load_delimited(path, b',')?,
         Format::Tsv => table::load_delimited(path, b'\t')?,
         Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,
+        Format::Pdf => pdf::load(path)?,
         Format::Docx => ooxml::load_docx(path)?,
         Format::Pptx => ooxml::load_pptx(path)?,
         // 旧形式のうち、Excel（.xls）だけは読める
