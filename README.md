@@ -3,7 +3,8 @@
 PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する、軽量なTUIドキュメントビューア。
 左にファイル一覧、右にプレビューを並べる2画面UIで、1画面表示にも切り替えられます。
 
-> 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF を表示できます。
+> 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF、画像（PNG・JPEG・GIF・BMP・WebP）を表示できます。
+> Word・PowerPoint に埋め込まれた図も表示します。Kitty・WezTerm・iTerm2・Sixel 対応端末ではそのまま、それ以外の端末では文字ブロックで描きます。
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
 > 形式は拡張子ではなくファイルの中身で判定します。
 
@@ -35,5 +36,5 @@ cargo run --release -- --dump ファイル
 
 1. 技術選定と雛形づくり（Rust + ratatui）✓
 2. 共通ビューアの土台（中身による形式判定、検索、ページ移動、画面分割）✓
-3. 形式ごとの対応：CSV・Excel → Markdown → Word → PowerPoint → PDF、画像表示
+3. 形式ごとの対応：CSV・Excel → Markdown → Word → PowerPoint → PDF、画像表示 ✓
 4. 仕上げ（設定ファイル、日本語の表示幅、配布用ビルド）

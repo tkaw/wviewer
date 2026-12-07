@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::document::ImageSlot;
+use crate::images::Images;
 use crate::loader::{self, Format};
 
 /// どちらのペインを操作しているか。
@@ -35,6 +37,9 @@ pub struct App {
     pub format: Option<Format>,
     pub encoding: Option<&'static str>,
     pub search: Search,
+    /// 表示中の文書の画像
+    pub images: Images,
+    pub image_slots: Vec<ImageSlot>,
     /// 一時的なメッセージ（エラーなど）
     pub message: String,
     pub quit: bool,
@@ -65,6 +70,8 @@ impl App {
             format: None,
             encoding: None,
             search: Search::default(),
+            images: Images::new(None),
+            image_slots: Vec::new(),
             message: String::new(),
             quit: false,
         };
@@ -127,6 +134,8 @@ impl App {
         self.format = None;
         self.encoding = None;
         self.message.clear();
+        self.image_slots.clear();
+        self.images.set(Vec::new());
         match self.selected_entry() {
             None => self.preview_lines.clear(),
             Some(entry) if entry.is_dir => {
@@ -137,6 +146,8 @@ impl App {
                     let rendered = doc.render();
                     self.preview_lines = rendered.lines;
                     self.page_starts = rendered.page_starts;
+                    self.image_slots = rendered.images;
+                    self.images.set(doc.images);
                     self.format = Some(format);
                     self.encoding = doc.encoding;
                 }
@@ -170,7 +181,9 @@ impl App {
         if !self.message.is_empty() {
             parts.push(self.message.clone());
         }
-        if let Some(format) = self.format {
+        if self.format == Some(Format::Image) {
+            parts.push(Format::Image.label().to_owned());
+        } else if let Some(format) = self.format {
             let encoding = match self.encoding {
                 // UTF-8 は当たり前なので、それ以外の時だけ出す
                 Some(enc) if enc != "UTF-8" => format!(" {enc}"),

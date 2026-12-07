@@ -5,8 +5,6 @@
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// ドキュメントを構成する要素。
-// Heading・Table はステップ3の各形式ローダーで使う
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
     /// 見出し（レベル1〜6）
@@ -15,6 +13,8 @@ pub enum Block {
     Paragraph(String),
     /// 表（行の配列、各行はセルの配列）
     Table(Vec<Vec<String>>),
+    /// 画像（`Document::images` の添字）
+    Image(usize),
 }
 
 /// ページ、シート、スライドなどの区切り。
@@ -30,7 +30,26 @@ pub struct Document {
     pub pages: Vec<Page>,
     /// テキスト系の形式で判定した文字コード名
     pub encoding: Option<&'static str>,
+    /// 埋め込み画像のデータ（PNG や JPEG などのファイルの中身そのまま）
+    pub images: Vec<Vec<u8>>,
 }
+
+/// 文書内の画像1つ分の表示位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageSlot {
+    /// 画像を描き始める行
+    pub line: usize,
+    /// 画像のために空けた行数
+    pub rows: usize,
+    /// `Document::images` の添字
+    pub image: usize,
+}
+
+/// 文中の画像のために空ける行数。
+pub const IMAGE_ROWS: usize = 16;
+
+/// 画像を表示できないときに出す文字。
+pub const IMAGE_PLACEHOLDER: &str = "[画像]";
 
 /// 表示用に展開した結果。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -38,6 +57,8 @@ pub struct Rendered {
     pub lines: Vec<String>,
     /// 各ページが始まる行番号
     pub page_starts: Vec<usize>,
+    /// 画像の位置
+    pub images: Vec<ImageSlot>,
 }
 
 impl Document {
@@ -51,6 +72,7 @@ impl Document {
     pub fn render(&self) -> Rendered {
         let mut lines = Vec::new();
         let mut page_starts = Vec::new();
+        let mut images = Vec::new();
         for (i, page) in self.pages.iter().enumerate() {
             if self.pages.len() > 1 && i > 0 {
                 lines.push(String::new());
@@ -74,10 +96,23 @@ impl Document {
                     }
                     Block::Paragraph(text) => lines.extend(text.lines().map(str::to_owned)),
                     Block::Table(rows) => lines.extend(render_table(rows)),
+                    Block::Image(i) => {
+                        images.push(ImageSlot {
+                            line: lines.len(),
+                            rows: IMAGE_ROWS,
+                            image: *i,
+                        });
+                        lines.push(IMAGE_PLACEHOLDER.to_owned());
+                        lines.extend(std::iter::repeat_n(String::new(), IMAGE_ROWS - 1));
+                    }
                 }
             }
         }
-        Rendered { lines, page_starts }
+        Rendered {
+            lines,
+            page_starts,
+            images,
+        }
     }
 }
 
@@ -172,6 +207,7 @@ mod tests {
                 ],
             }],
             encoding: None,
+            images: Vec::new(),
         };
         assert_eq!(doc.to_lines(), vec!["# 題名", "", "一行目", "二行目"]);
     }
@@ -187,6 +223,7 @@ mod tests {
                 Page::default(),
             ],
             encoding: None,
+            images: Vec::new(),
         };
         assert_eq!(
             doc.to_lines(),

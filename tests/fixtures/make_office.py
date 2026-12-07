@@ -11,6 +11,13 @@ from pptx.util import Inches
 
 out = Path(sys.argv[1])
 
+# 図として埋め込む小さな画像（青い四角に白い線）
+from PIL import Image, ImageDraw
+
+img = Image.new("RGB", (64, 32), (40, 90, 200))
+ImageDraw.Draw(img).line((0, 16, 63, 16), fill=(255, 255, 255), width=3)
+img.save(out / "sample.png")
+
 d = docx.Document()
 d.add_heading("報告書", level=0)
 d.add_heading("概要", level=1)
@@ -26,6 +33,7 @@ t.cell(0, 0).text = "項目"
 t.cell(0, 1).text = "値"
 t.cell(1, 0).text = "売上"
 t.cell(1, 1).text = "100"
+d.add_picture(str(out / "sample.png"))
 d.add_paragraph("最後の段落")
 d.save(out / "sample.docx")
 
@@ -38,6 +46,7 @@ para = body.add_paragraph()
 para.text = "詳細"
 para.level = 1
 slide.notes_slide.notes_text_frame.text = "話すこと"
+slide.shapes.add_picture(str(out / "sample.png"), Inches(6), Inches(5))
 slide2 = s.slides.add_slide(s.slide_layouts[5])
 slide2.shapes.title.text = "表のスライド"
 tbl = slide2.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(4), Inches(1)).table

@@ -23,6 +23,7 @@ pub fn from_bytes(bytes: &[u8]) -> Document {
             blocks: vec![Block::Paragraph(text)],
         }],
         encoding: Some(encoding.name()),
+        images: Vec::new(),
     }
 }
 

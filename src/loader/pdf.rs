@@ -42,6 +42,7 @@ fn extract(bytes: Vec<u8>) -> Result<Document, LoadError> {
     Ok(Document {
         pages,
         encoding: None,
+        images: Vec::new(),
     })
 }
 

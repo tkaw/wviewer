@@ -35,6 +35,7 @@ pub fn parse(src: &str) -> Document {
             blocks: b.blocks,
         }],
         encoding: None,
+        images: Vec::new(),
     }
 }
 

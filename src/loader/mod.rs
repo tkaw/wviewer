@@ -55,6 +55,7 @@ pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
         Format::Tsv => table::load_delimited(path, b'\t')?,
         Format::Xlsx => table::load_workbook(path, table::Workbook::Xlsx)?,
         Format::Pdf => pdf::load(path)?,
+        Format::Image => image_file(path)?,
         Format::Docx => ooxml::load_docx(path)?,
         Format::Pptx => ooxml::load_pptx(path)?,
         // 旧形式のうち、Excel（.xls）だけは読める
@@ -64,6 +65,18 @@ pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
         other => return Err(LoadError::Unsupported(other)),
     };
     Ok((format, doc))
+}
+
+/// 画像ファイルを、画像1枚だけの文書にする。
+fn image_file(path: &Path) -> Result<Document, LoadError> {
+    Ok(Document {
+        pages: vec![crate::document::Page {
+            title: None,
+            blocks: vec![crate::document::Block::Image(0)],
+        }],
+        encoding: None,
+        images: vec![std::fs::read(path)?],
+    })
 }
 
 fn has_extension(path: &Path, ext: &str) -> bool {

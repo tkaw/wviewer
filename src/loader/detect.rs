@@ -18,6 +18,8 @@ pub enum Format {
     Csv,
     Tsv,
     Markdown,
+    /// PNG・JPEG・GIF・BMP・WebP
+    Image,
     Text,
     Binary,
 }
@@ -35,6 +37,7 @@ impl Format {
             Format::Csv => "CSV",
             Format::Tsv => "TSV",
             Format::Markdown => "Markdown",
+            Format::Image => "画像",
             Format::Text => "テキスト",
             Format::Binary => "バイナリ",
         }
@@ -53,6 +56,9 @@ pub fn detect(path: &Path) -> io::Result<Format> {
     let mut head = Vec::with_capacity(SNIFF_LEN);
     (&mut file).take(SNIFF_LEN as u64).read_to_end(&mut head)?;
 
+    if is_image(&head) {
+        return Ok(Format::Image);
+    }
     if head.starts_with(PDF_MAGIC) {
         return Ok(Format::Pdf);
     }
@@ -71,6 +77,15 @@ pub fn detect(path: &Path) -> io::Result<Format> {
         return Ok(Format::Binary);
     }
     Ok(text_format(path))
+}
+
+fn is_image(head: &[u8]) -> bool {
+    head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(b"\xFF\xD8\xFF")
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || head.starts_with(b"BM") && head.len() > 14
+        || head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP"
 }
 
 /// Office Open XML は ZIP の中の決まったファイル名で見分ける。
@@ -165,6 +180,11 @@ mod tests {
             Format::Binary
         );
         assert_eq!(detect_bytes("empty", b""), Format::Text);
+        assert_eq!(detect_bytes("pic", b"\x89PNG\r\n\x1a\n\0\0"), Format::Image);
+        assert_eq!(
+            detect_bytes("pic.dat", b"\xFF\xD8\xFF\xE0\0\x10JFIF"),
+            Format::Image
+        );
         assert_eq!(detect_bytes("u16.txt", b"\xFF\xFEa\x00b\x00"), Format::Text);
     }
 }

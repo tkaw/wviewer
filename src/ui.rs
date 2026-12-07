@@ -8,7 +8,11 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
 
+use ratatui::layout::Size;
+use ratatui_image::sliced::{SignedPosition, SlicedImage};
+
 use crate::app::{App, Focus};
+use crate::loader::Format;
 
 const HELP: &str = "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ </>:横";
 
@@ -18,7 +22,7 @@ pub fn preview_height(area: Rect) -> usize {
     area.height.saturating_sub(3) as usize
 }
 
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame, app: &mut App) {
     let [main, status] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
 
@@ -103,25 +107,70 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let title = app
         .selected_entry()
         .map(|e| e.name.clone())
         .unwrap_or_default();
-    let height = area.height.saturating_sub(2) as usize;
+    let block = pane_block(title, app.focus == Focus::Preview);
+    let inner = block.inner(area);
+    let height = inner.height as usize;
+    let top = app.preview_scroll;
+
+    // 画像ファイルはプレビュー全体に1枚だけ描く
+    if app.format == Some(Format::Image) && app.images.enabled() {
+        frame.render_widget(block, area);
+        let size = Size::new(inner.width, inner.height);
+        match app.images.protocol(0, size) {
+            Some(p) => {
+                frame.render_widget(SlicedImage::new(p, SignedPosition::from((0, 0))), inner)
+            }
+            None => frame.render_widget(Paragraph::new("画像を表示できませんでした"), inner),
+        }
+        return;
+    }
+
+    // 見えている画像ごとに描画データを用意し、描けるものはその行の文字を消す
+    let mut drawn = Vec::new();
+    for slot in app.image_slots.clone() {
+        let visible = slot.line < top + height && slot.line + slot.rows > top;
+        if !visible {
+            continue;
+        }
+        let size = Size::new(inner.width, slot.rows as u16);
+        if app.images.protocol(slot.image, size).is_some() {
+            drawn.push(slot);
+        }
+    }
     let lines: Vec<Line> = app
         .preview_lines
         .iter()
-        .skip(app.preview_scroll)
+        .enumerate()
+        .skip(top)
         .take(height)
-        .map(|l| highlight(l, &app.search.query))
+        .map(|(i, l)| {
+            if drawn.iter().any(|s| i >= s.line && i < s.line + s.rows) {
+                Line::default()
+            } else {
+                highlight(l, &app.search.query)
+            }
+        })
         .collect();
     frame.render_widget(
         Paragraph::new(lines)
             .scroll((0, app.preview_hscroll.min(u16::MAX as usize) as u16))
-            .block(pane_block(title, app.focus == Focus::Preview)),
+            .block(block),
         area,
     );
+
+    for slot in drawn {
+        let size = Size::new(inner.width, slot.rows as u16);
+        if let Some(p) = app.images.protocol(slot.image, size) {
+            // 上にはみ出す画像は負の位置から描き、見えている部分だけが出る
+            let y = (slot.line as i64 - top as i64).clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+            frame.render_widget(SlicedImage::new(p, SignedPosition::from((0, y))), inner);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -130,9 +179,9 @@ mod tests {
     use crate::app::Key;
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn render(app: &App, w: u16, h: u16) -> String {
+    fn render(app: &mut App, w: u16, h: u16) -> String {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-        term.draw(|f| draw(f, app)).unwrap();
+        term.draw(|f| draw(f, &mut *app)).unwrap();
         let buf = term.backend().buffer().clone();
         let mut out = Vec::new();
         for y in 0..h {
@@ -158,13 +207,13 @@ mod tests {
         let mut app = App::new(&dir).unwrap();
         app.on_key(Key::Down, 5);
 
-        let screen = render(&app, 80, 8);
+        let screen = render(&mut app, 80, 8);
         println!("{screen}");
         assert!(screen.contains("memo.md"));
         assert!(screen.contains("# メモ"));
 
         app.on_key(Key::ToggleLayout, 5);
-        let screen = render(&app, 80, 8);
+        let screen = render(&mut app, 80, 8);
         println!("{screen}");
         assert!(!screen.contains(".."));
         assert!(screen.contains("日本語のテキスト"));
@@ -186,16 +235,46 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.xlsx");
         let mut app = App::new(&path).unwrap();
-        let screen = render(&app, 60, 9);
+        let screen = render(&mut app, 60, 9);
         println!("{screen}");
         assert!(screen.contains("── 売上 ──"));
         assert!(screen.contains("2025-01-01          │ りんご │ 3    │ 120.5"));
         assert!(screen.contains("Excel 13行 │ ページ 1/3"));
 
         app.on_key(Key::ScrollRight, 6);
-        let screen = render(&app, 60, 9);
+        let screen = render(&mut app, 60, 9);
         println!("{screen}");
         assert!(screen.contains("│ 3    │ 120.5"));
         assert!(!screen.contains("2025-01-01"));
+    }
+
+    #[test]
+    fn draws_images_with_halfblocks() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+
+        // 画像ファイル: プレビュー全体に描き、「[画像]」の文字は出さない
+        let mut app = App::new(&fixtures.join("sample.png")).unwrap();
+        app.images
+            .set_picker(ratatui_image::picker::Picker::halfblocks());
+        let screen = render(&mut app, 40, 12);
+        println!("{screen}");
+        assert!(screen.contains('▀') || screen.contains('▄'));
+        assert!(!screen.contains("[画像]"));
+        assert_eq!(app.status_text(), "画像");
+
+        // Word の中の画像: 画像の位置までスクロールすると描かれる
+        let mut app = App::new(&fixtures.join("sample.docx")).unwrap();
+        app.images
+            .set_picker(ratatui_image::picker::Picker::halfblocks());
+        let line = app.image_slots[0].line;
+        app.preview_scroll = line - 2;
+        let screen = render(&mut app, 40, 14);
+        println!("{screen}");
+        assert!(screen.contains('▀') || screen.contains('▄'));
+        assert!(!screen.contains("[画像]"));
+
+        // 画像の途中までスクロールしても落ちない
+        app.preview_scroll = line + 3;
+        render(&mut app, 40, 14);
     }
 }

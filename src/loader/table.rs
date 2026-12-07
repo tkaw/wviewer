@@ -35,6 +35,7 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
             blocks: vec![Block::Table(rows)],
         }],
         encoding: Some(encoding.name()),
+        images: Vec::new(),
     }
 }
 
@@ -84,6 +85,7 @@ where
     Ok(Document {
         pages,
         encoding: None,
+        images: Vec::new(),
     })
 }
 

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use quick_xml::events::{BytesStart, Event};
 
-use crate::document::{Block, Document, Page};
+use crate::document::{Block, Document, IMAGE_PLACEHOLDER, Page};
 
 use super::LoadError;
 
@@ -114,6 +114,19 @@ impl<R: Read + Seek> Package<R> {
         Ok(Some(s))
     }
 
+    /// ZIP の中のファイルをバイト列で読む。なければ None。
+    fn read_bytes(&mut self, name: &str) -> Result<Option<Vec<u8>>, LoadError> {
+        let mut file = match self.zip.by_name(name) {
+            Ok(f) => f,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(LoadError::Broken(e.to_string())),
+        };
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)
+            .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
+        Ok(Some(buf))
+    }
+
     /// `.rels` ファイルから Id → 参照先パス（パッケージ内の絶対パス）を作る。
     fn relationships(
         &mut self,
@@ -139,6 +152,23 @@ impl<R: Read + Seek> Package<R> {
         })?;
         Ok(map)
     }
+}
+
+/// 関係IDの並びから画像データを読む。読めないものは空にして、表示側で「[画像]」にする。
+fn read_images<R: Read + Seek>(
+    pkg: &mut Package<R>,
+    rels: &HashMap<String, (String, String)>,
+    ids: &[String],
+) -> Result<Vec<Vec<u8>>, LoadError> {
+    let mut images = Vec::with_capacity(ids.len());
+    for id in ids {
+        let data = match rels.get(id) {
+            Some((part, _)) => pkg.read_bytes(part)?.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        images.push(data);
+    }
+    Ok(images)
 }
 
 /// 相対パスをパッケージ内のパスにする（`../` も解決する）。
@@ -222,6 +252,8 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
 
     let mut out = DocxOut::default();
     let mut table = TableBuilder::default();
+    // 画像の関係ID（Document::images と同じ並び）
+    let mut image_ids: Vec<String> = Vec::new();
     // 段落の入れ子（テキストボックスなど）の深さ
     let mut p_depth = 0;
     let mut para = Para::default();
@@ -243,7 +275,12 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             "t" => in_text = true,
             "tab" if p_depth > 0 => para.text.push('\t'),
             "br" | "cr" if p_depth > 0 => para.text.push('\n'),
-            "drawing" | "pict" => para.text.push_str("[画像]"),
+            // DrawingML の画像（blip）と、古い VML の画像（imagedata）
+            "blip" | "imagedata" => {
+                if let Some(id) = a.get("r:embed").or_else(|| a.get("r:id")) {
+                    para.images.push(id.clone());
+                }
+            }
             "tbl" | "tr" | "tc" => {
                 if name == "tbl" && !table.active() {
                     out.flush();
@@ -257,11 +294,21 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             "p" => {
                 p_depth -= 1;
                 if p_depth == 0 {
-                    let p = std::mem::take(&mut para);
+                    let mut p = std::mem::take(&mut para);
+                    let images = std::mem::take(&mut p.images);
                     if table.active() {
-                        table.push_paragraph(p.text);
+                        // 表の中の画像は文字で示す
+                        let marks = IMAGE_PLACEHOLDER.repeat(images.len());
+                        table.push_paragraph(format!("{}{marks}", p.text));
                     } else {
                         out.paragraph(p, &styles);
+                        if !images.is_empty() {
+                            out.flush();
+                        }
+                        for id in images {
+                            out.blocks.push(Block::Image(image_ids.len()));
+                            image_ids.push(id);
+                        }
                     }
                 }
             }
@@ -277,12 +324,15 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
     })?;
     out.flush();
 
+    let rels = pkg.relationships("word/document.xml")?;
+    let images = read_images(&mut pkg, &rels, &image_ids)?;
     Ok(Document {
         pages: vec![Page {
             title: None,
             blocks: out.blocks,
         }],
         encoding: None,
+        images,
     })
 }
 
@@ -291,6 +341,8 @@ struct Para {
     style: Option<String>,
     list_level: Option<usize>,
     text: String,
+    /// 段落の中の画像の関係ID
+    images: Vec<String>,
 }
 
 /// 段落をブロックにまとめる。続く普通の段落は1つのブロックにして、間に空行を入れない。
@@ -405,6 +457,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
     })?;
 
     let mut pages = Vec::new();
+    let mut images = Vec::new();
     for (i, id) in slide_ids.iter().enumerate() {
         let Some((part, _)) = rels.get(id) else {
             continue;
@@ -413,9 +466,18 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             continue;
         };
         let mut slide = parse_slide(&xml, false)?;
+        let slide_rels = pkg.relationships(part)?;
+
+        // スライドの画像を文書全体の並びに移す
+        let offset = images.len();
+        images.extend(read_images(&mut pkg, &slide_rels, &slide.image_ids)?);
+        for block in &mut slide.blocks {
+            if let Block::Image(i) = block {
+                *i += offset;
+            }
+        }
 
         // 発表者ノート
-        let slide_rels = pkg.relationships(part)?;
         let notes_part = slide_rels
             .values()
             .find(|(_, kind)| kind.ends_with("/notesSlide"))
@@ -456,6 +518,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
     Ok(Document {
         pages,
         encoding: None,
+        images,
     })
 }
 
@@ -463,6 +526,8 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
 struct Slide {
     title: Option<String>,
     blocks: Vec<Block>,
+    /// 画像の関係ID。`Block::Image(i)` の i はこの並びの添字
+    image_ids: Vec<String>,
 }
 
 /// スライド（またはノート）の XML から文字と表を取り出す。
@@ -479,6 +544,7 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
     let mut para = String::new();
     let mut level = 0usize;
     let mut in_text = false;
+    let mut in_pic = false;
 
     walk(xml, |node| match node {
         Node::Start(name, a) => match name {
@@ -498,7 +564,13 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
             "pPr" => level = a.get("lvl").and_then(|v| v.parse().ok()).unwrap_or(0),
             "t" => in_text = true,
             "br" => para.push('\n'),
-            "pic" => slide.blocks.push(Block::Paragraph("[画像]".into())),
+            "pic" => in_pic = true,
+            "blip" if in_pic => {
+                if let Some(id) = a.get("r:embed") {
+                    slide.blocks.push(Block::Image(slide.image_ids.len()));
+                    slide.image_ids.push(id.clone());
+                }
+            }
             "tbl" | "tr" | "tc" => {
                 table.node(name, true);
             }
@@ -506,6 +578,7 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
         },
         Node::End(name) => match name {
             "t" => in_text = false,
+            "pic" => in_pic = false,
             "p" => {
                 let text = std::mem::take(&mut para);
                 if table.active() {
@@ -575,9 +648,11 @@ mod tests {
                     vec!["項目".into(), "値".into()],
                     vec!["売上".into(), "100".into()],
                 ]),
+                Block::Image(0),
                 Block::Paragraph("最後の段落".into()),
             ]
         );
+        assert!(doc.images[0].starts_with(b"\x89PNG"));
     }
 
     #[test]
@@ -589,9 +664,12 @@ mod tests {
             doc.pages[0].blocks,
             vec![
                 Block::Paragraph("・ 一つ目の要点\n  ・ 詳細".into()),
+                Block::Image(0),
                 Block::Paragraph("ノート: 話すこと".into()),
             ]
         );
+        assert_eq!(doc.images.len(), 1);
+        assert!(doc.images[0].starts_with(b"\x89PNG"));
         assert_eq!(
             doc.pages[1].title.as_deref(),
             Some("スライド 2 表のスライド")

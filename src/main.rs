@@ -1,5 +1,6 @@
 mod app;
 mod document;
+mod images;
 mod loader;
 mod ui;
 
@@ -24,6 +25,10 @@ fn main() -> std::io::Result<()> {
     let mut app = App::new(&start)?;
 
     let mut terminal = ratatui::init();
+    // 端末が対応する画像表示方式を問い合わせる。分からなければ文字ブロックで描く
+    let picker = ratatui_image::picker::Picker::from_query_stdio()
+        .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
+    app.images.set_picker(picker);
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
     result
@@ -37,8 +42,16 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     };
     match loader::load(std::path::Path::new(&path)) {
         Ok((_, doc)) => {
-            for line in doc.render().lines {
-                println!("{line}");
+            let rendered = doc.render();
+            for (i, line) in rendered.lines.iter().enumerate() {
+                // 画像のために空けた行は、先頭の「[画像]」だけを出す
+                let in_image_gap = rendered
+                    .images
+                    .iter()
+                    .any(|s| i > s.line && i < s.line + s.rows);
+                if !in_image_gap {
+                    println!("{line}");
+                }
             }
             Ok(())
         }
@@ -51,7 +64,7 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     while !app.quit {
-        terminal.draw(|f| ui::draw(f, app))?;
+        terminal.draw(|f| ui::draw(f, &mut *app))?;
         if let Event::Key(key) = event::read()? {
             if key.kind != KeyEventKind::Press {
                 continue;
