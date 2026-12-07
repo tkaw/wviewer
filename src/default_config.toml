@@ -1,0 +1,63 @@
+# wviewer の設定ファイル
+#
+# 置き場所: Linux・macOS は ~/.config/wviewer/config.toml（$XDG_CONFIG_HOME があればその下）、
+#           Windows は %APPDATA%\wviewer\config.toml。
+#           環境変数 WVIEWER_CONFIG でファイルを直接指定することもできます。
+# このファイルの中身は `wviewer --print-config` で書き出せます。
+# 書かなかった項目は既定値のままです。変えたい行だけを残してもかまいません。
+
+[display]
+# 起動時の画面: "dual"（2画面）または "single"（プレビューのみ）
+layout = "dual"
+# 2画面の時のファイル一覧の幅（%）
+file_pane_percent = 30
+# . で始まるファイルを一覧に出す
+show_hidden = false
+# タブをそろえる桁数
+tab_width = 8
+# 「○」「※」「─」など幅が曖昧な文字を全角で表示する端末（日本語向けの設定をした
+# iTerm2・Windows Terminal など）では true にすると、罫線や枠を ASCII で描いてずれを防ぎます
+ambiguous_wide = false
+# 画像の表示方式: "auto"（端末に問い合わせる）、"kitty"、"sixel"、"iterm2"、"blocks"、"off"
+# 環境変数 WVIEWER_IMAGE があればそちらが優先されます
+image = "auto"
+
+[colors]
+# 色は "red"、"light blue"、"dark gray" などの名前、"#rrggbb"、0〜255 の番号で書けます
+border = "dark gray"
+border_focused = "cyan"
+directory = "blue"
+# 選択行の色。"reverse" は反転表示
+selection_fg = "reverse"
+selection_bg = "reverse"
+status_fg = "black"
+status_bg = "gray"
+# 検索で一致した部分
+match_fg = "black"
+match_bg = "yellow"
+
+[keys]
+# 1つの操作に複数のキーを割り当てられます。書いた操作は既定のキーを置き換えます。
+# 書き方: "q"、"G"、"Space"、"Enter"、"Esc"、"Tab"、"S-Tab"、"Backspace"、
+#         "Up"、"Down"、"Left"、"Right"、"PageUp"、"PageDown"、"Home"、"End"、"F1"、
+#         "C-f"（Ctrl+F）、"A-x"（Alt+X）
+# Ctrl+C は常に終了です。
+quit = ["q", "Esc"]
+up = ["k", "Up"]
+down = ["j", "Down"]
+page_up = ["b", "PageUp"]
+page_down = ["Space", "PageDown"]
+top = ["g", "Home"]
+bottom = ["G", "End"]
+enter = ["Enter", "l", "Right"]
+back = ["Backspace", "h", "Left"]
+switch_focus = ["Tab"]
+toggle_layout = ["v"]
+search = ["/"]
+search_next = ["n"]
+search_prev = ["N"]
+next_page = ["]"]
+prev_page = ["["]
+scroll_left = ["<", "H"]
+scroll_right = [">", "L"]
+image_protocol = ["i"]

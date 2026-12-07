@@ -68,7 +68,9 @@ impl Builder {
             Event::SoftBreak | Event::HardBreak => self.text.push('\n'),
             Event::Rule => {
                 self.flush();
-                self.push(Block::Paragraph("─".repeat(20)));
+                self.push(Block::Paragraph(
+                    crate::config::get().glyphs().hbar.repeat(20),
+                ));
             }
             Event::TaskListMarker(done) => self.text.push_str(if done { "☑ " } else { "☐ " }),
             Event::FootnoteReference(name) => self.text.push_str(&format!("[^{name}]")),
@@ -197,7 +199,8 @@ impl Builder {
     fn push(&mut self, block: Block) {
         let block = match block {
             Block::Paragraph(text) if self.quote_depth > 0 => {
-                let bar = "│ ".repeat(self.quote_depth);
+                let bar =
+                    format!("{} ", crate::config::get().glyphs().vbar).repeat(self.quote_depth);
                 let lines: Vec<String> = text.lines().map(|l| format!("{bar}{l}")).collect();
                 Block::Paragraph(lines.join("\n"))
             }

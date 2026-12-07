@@ -62,7 +62,7 @@ impl App {
             entries: Vec::new(),
             selected: 0,
             focus: Focus::Files,
-            dual: true,
+            dual: crate::config::get().dual,
             preview_lines: Vec::new(),
             page_starts: Vec::new(),
             preview_scroll: 0,
@@ -103,7 +103,7 @@ impl App {
                     path,
                 }
             })
-            .filter(|e| !e.name.starts_with('.'))
+            .filter(|e| crate::config::get().show_hidden || !e.name.starts_with('.'))
             .collect();
         // ディレクトリを先に、それぞれ名前順
         entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
@@ -210,7 +210,7 @@ impl App {
                 (None, n) => parts.push(format!("「{}」{n}件", self.search.query)),
             }
         }
-        parts.join(" │ ")
+        parts.join(&format!(" {} ", crate::config::get().glyphs().vbar))
     }
 
     fn enter(&mut self) {

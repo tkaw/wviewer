@@ -3,7 +3,7 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
@@ -12,9 +12,9 @@ use ratatui::layout::Size;
 use ratatui_image::sliced::{SignedPosition, SlicedImage};
 
 use crate::app::{App, Focus};
+use crate::config;
 use crate::loader::Format;
-
-const HELP: &str = "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ </>:横";
+use crate::width;
 
 /// プレビュー領域の内側の高さを返す（スクロール計算用）。
 pub fn preview_height(area: Rect) -> usize {
@@ -26,9 +26,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [main, status] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
 
+    let cfg = config::get();
     if app.dual {
+        let p = cfg.file_pane_percent;
         let [left, right] =
-            Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
+            Layout::horizontal([Constraint::Percentage(p), Constraint::Percentage(100 - p)])
                 .areas(main);
         draw_files(frame, app, left);
         draw_preview(frame, app, right);
@@ -37,29 +39,36 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     let info = app.status_text();
+    let help = cfg.keys.help();
     let text = if app.search.input.is_some() {
         format!(" {info}")
     } else if info.is_empty() {
-        format!(" {HELP}")
+        format!(" {help}")
     } else {
-        format!(" {info} │ {HELP}")
+        format!(" {info} {} {help}", cfg.glyphs().vbar)
     };
     frame.render_widget(
-        Paragraph::new(text).style(Style::default().fg(Color::Black).bg(Color::Gray)),
+        Paragraph::new(width::sanitize(&text, 1)).style(
+            Style::default()
+                .fg(cfg.colors.status_fg)
+                .bg(cfg.colors.status_bg),
+        ),
         status,
     );
 }
 
 fn pane_block(title: String, focused: bool) -> Block<'static> {
+    let cfg = config::get();
     let style = if focused {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(cfg.colors.border_focused)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(cfg.colors.border)
     };
     Block::default()
         .borders(Borders::ALL)
+        .border_set(cfg.glyphs().border)
         .border_style(style)
-        .title(title)
+        .title(width::sanitize(&title, 1))
 }
 
 /// 検索語に一致する部分を強調した行を作る（大文字小文字は区別しない）。
@@ -70,7 +79,8 @@ fn highlight<'a>(line: &'a str, query: &str) -> Line<'a> {
     if q.is_empty() || lower.len() != line.len() {
         return Line::raw(line);
     }
-    let style = Style::default().fg(Color::Black).bg(Color::Yellow);
+    let colors = &config::get().colors;
+    let style = Style::default().fg(colors.match_fg).bg(colors.match_bg);
     let mut spans = Vec::new();
     let mut pos = 0;
     for (start, _) in lower.match_indices(&q) {
@@ -86,14 +96,16 @@ fn highlight<'a>(line: &'a str, query: &str) -> Line<'a> {
 }
 
 fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
+    let colors = &config::get().colors;
     let items: Vec<ListItem> = app
         .entries
         .iter()
         .map(|e| {
             if e.is_dir {
-                ListItem::new(format!("{}/", e.name)).style(Style::default().fg(Color::Blue))
+                ListItem::new(width::sanitize(&format!("{}/", e.name), 1))
+                    .style(Style::default().fg(colors.directory))
             } else {
-                ListItem::new(e.name.clone())
+                ListItem::new(width::sanitize(&e.name, 1))
             }
         })
         .collect();
@@ -102,9 +114,25 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
             app.dir.display().to_string(),
             app.focus == Focus::Files,
         ))
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        .highlight_style(selection_style(colors));
     let mut state = ListState::default().with_selected(Some(app.selected));
     frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn selection_style(colors: &config::Colors) -> Style {
+    match (colors.selection_fg, colors.selection_bg) {
+        (None, None) => Style::default().add_modifier(Modifier::REVERSED),
+        (fg, bg) => {
+            let mut style = Style::default();
+            if let Some(fg) = fg {
+                style = style.fg(fg);
+            }
+            if let Some(bg) = bg {
+                style = style.bg(bg);
+            }
+            style
+        }
+    }
 }
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -152,16 +180,12 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             if drawn.iter().any(|s| i >= s.line && i < s.line + s.rows) {
                 Line::default()
             } else {
-                highlight(l, &app.search.query)
+                // 横スクロールは全角文字の途中でも桁がずれないよう自前で切る
+                width::skip_columns(highlight(l, &app.search.query), app.preview_hscroll)
             }
         })
         .collect();
-    frame.render_widget(
-        Paragraph::new(lines)
-            .scroll((0, app.preview_hscroll.min(u16::MAX as usize) as u16))
-            .block(block),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 
     for slot in drawn {
         let size = Size::new(inner.width, slot.rows as u16);
@@ -177,6 +201,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 mod tests {
     use super::*;
     use crate::app::Key;
+    use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn render(app: &mut App, w: u16, h: u16) -> String {
@@ -217,6 +242,38 @@ mod tests {
         println!("{screen}");
         assert!(!screen.contains(".."));
         assert!(screen.contains("日本語のテキスト"));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn wide_characters_stay_aligned_when_scrolled() {
+        let dir = std::env::temp_dir().join(format!("wviewer-cjk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("t.txt"),
+            "日本語の文章|\n品名\t単価|\nabcdefghijkl|\n",
+        )
+        .unwrap();
+        let mut app = App::new(&dir.join("t.txt")).unwrap();
+
+        let screen = render(&mut app, 30, 6);
+        println!("{screen}");
+        // タブは表示幅で8桁目にそろう
+        assert!(screen.contains("│品名    単価|"));
+
+        // 全角文字の途中から表示しても、後ろの文字の桁はずれない
+        app.preview_hscroll = 3;
+        let screen = render(&mut app, 30, 6);
+        println!("{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        assert!(lines[1].starts_with("│ 語の文章|"), "{}", lines[1]);
+        assert!(lines[2].starts_with("│     単価|"), "{}", lines[2]);
+        assert!(lines[3].starts_with("│defghijkl|"), "{}", lines[3]);
+        // どの行も「|」が同じ桁に来る
+        let col = |l: &str| width::width(&l[..l.find('|').unwrap()]);
+        assert_eq!(col(lines[1]), col(lines[2]));
 
         std::fs::remove_dir_all(dir).unwrap();
     }

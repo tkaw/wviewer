@@ -2,7 +2,8 @@
 //!
 //! 各形式のローダーはファイルをこのモデルに変換し、ビューアはこのモデルだけを表示する。
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use crate::config;
+use crate::width;
 
 /// ドキュメントを構成する要素。
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +84,8 @@ impl Document {
                     .title
                     .clone()
                     .unwrap_or_else(|| format!("Page {}", i + 1));
-                lines.push(format!("── {title} ──"));
+                let bar = config::get().glyphs().hbar.repeat(2);
+                lines.push(format!("{bar} {title} {bar}"));
             }
             for (j, block) in page.blocks.iter().enumerate() {
                 // ブロックの間は1行空ける
@@ -106,6 +108,13 @@ impl Document {
                         lines.extend(std::iter::repeat_n(String::new(), IMAGE_ROWS - 1));
                     }
                 }
+            }
+        }
+        // タブを展開し、端末を乱す制御文字を消す
+        let tab_width = config::get().tab_width;
+        for line in &mut lines {
+            if line.chars().any(char::is_control) {
+                *line = width::sanitize(line, tab_width);
             }
         }
         Rendered {
@@ -137,24 +146,25 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
         .map(|c| {
             cells
                 .iter()
-                .map(|row| row[c].width())
+                .map(|row| width::width(&row[c]))
                 .max()
                 .unwrap_or(0)
                 .min(MAX_COLUMN_WIDTH)
         })
         .collect();
 
+    let g = config::get().glyphs();
     let mut lines = Vec::with_capacity(cells.len() + 1);
     for (i, row) in cells.iter().enumerate() {
         let line: Vec<String> = row
             .iter()
             .zip(&widths)
-            .map(|(cell, &w)| pad(cell, w))
+            .map(|(cell, &w)| width::pad(cell, w, g.ellipsis))
             .collect();
-        lines.push(line.join(" │ ").trim_end().to_owned());
+        lines.push(line.join(&format!(" {} ", g.vbar)).trim_end().to_owned());
         if i == 0 && cells.len() > 1 {
-            let sep: Vec<String> = widths.iter().map(|&w| "─".repeat(w)).collect();
-            lines.push(sep.join("─┼─"));
+            let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
+            lines.push(sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar)));
         }
     }
     lines
@@ -167,29 +177,6 @@ fn flatten(s: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
-}
-
-/// 表示幅 `width` に合わせて切り詰め、足りない分を空白で埋める。
-fn pad(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    if s.width() > width {
-        for c in s.chars() {
-            let w = c.width().unwrap_or(0);
-            if used + w + 1 > width {
-                break;
-            }
-            out.push(c);
-            used += w;
-        }
-        out.push('…');
-        used += 1;
-    } else {
-        out.push_str(s);
-        used = s.width();
-    }
-    out.extend(std::iter::repeat_n(' ', width.saturating_sub(used)));
-    out
 }
 
 #[cfg(test)]
@@ -254,7 +241,7 @@ mod tests {
     fn long_cells_are_truncated() {
         let long = "あ".repeat(30);
         let line = &render_table(&[vec![long, "x".into()]])[0];
-        assert_eq!(line.width(), MAX_COLUMN_WIDTH + 4);
+        assert_eq!(width::width(line), MAX_COLUMN_WIDTH + 4);
         assert!(line.contains("…"));
     }
 }

@@ -1,14 +1,16 @@
 mod app;
+mod config;
 mod document;
 mod images;
 mod loader;
 mod ui;
+mod width;
 
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
-use app::{App, Key, SearchInput};
+use app::{App, SearchInput};
 
 fn main() -> std::io::Result<()> {
     let arg = std::env::args_os().nth(1);
@@ -16,22 +18,53 @@ fn main() -> std::io::Result<()> {
         Some("-h" | "--help") => {
             println!("使い方: wviewer [ディレクトリ または ファイル]");
             println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
+            println!("        wviewer --print-config   （既定の設定ファイルを書き出す）");
+            println!("        wviewer --version");
+            println!();
+            match config::path() {
+                Some(p) => println!("設定ファイル: {}", p.display()),
+                None => println!("設定ファイル: （場所を決められません）"),
+            }
             return Ok(());
         }
-        Some("--dump") => return dump(std::env::args_os().nth(2)),
+        Some("-V" | "--version") => {
+            println!("wviewer {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--print-config") => {
+            print!("{}", config::DEFAULT_CONFIG);
+            return Ok(());
+        }
         _ => {}
+    }
+    let (cfg, warnings) = config::load();
+    config::install(cfg);
+    if arg.as_deref().and_then(|a| a.to_str()) == Some("--dump") {
+        for w in &warnings {
+            eprintln!("{w}");
+        }
+        return dump(std::env::args_os().nth(2));
     }
     let start = arg.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let mut app = App::new(&start)?;
+    if !warnings.is_empty() {
+        app.message = warnings.join(" / ");
+    }
 
     let mut terminal = ratatui::init();
-    // 端末が対応する画像表示方式を問い合わせる。分からなければ文字ブロックで描く
-    let mut picker = ratatui_image::picker::Picker::from_query_stdio()
-        .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
-    if let Some(forced) = images::protocol_from_env() {
-        picker.set_protocol_type(forced);
+    let image_mode = match images::protocol_from_env() {
+        Some(forced) => config::ImageMode::Force(forced),
+        None => config::get().image,
+    };
+    if image_mode != config::ImageMode::Off {
+        // 端末が対応する画像表示方式を問い合わせる。分からなければ文字ブロックで描く
+        let mut picker = ratatui_image::picker::Picker::from_query_stdio()
+            .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
+        if let config::ImageMode::Force(forced) = image_mode {
+            picker.set_protocol_type(forced);
+        }
+        app.images.set_picker(picker);
     }
-    app.images.set_picker(picker);
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
     result
@@ -79,37 +112,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
                 if let Some(input) = map_search_input(key.code) {
                     app.on_search_input(input, height);
                 }
-            } else if let Some(k) = map_key(key.code, key.modifiers) {
+            } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
                 app.on_key(k, height);
             }
         }
     }
     Ok(())
-}
-
-fn map_key(code: KeyCode, _mods: KeyModifiers) -> Option<Key> {
-    Some(match code {
-        KeyCode::Char('q') | KeyCode::Esc => Key::Quit,
-        KeyCode::Up | KeyCode::Char('k') => Key::Up,
-        KeyCode::Down | KeyCode::Char('j') => Key::Down,
-        KeyCode::PageUp | KeyCode::Char('b') => Key::PageUp,
-        KeyCode::PageDown | KeyCode::Char(' ') => Key::PageDown,
-        KeyCode::Home | KeyCode::Char('g') => Key::Top,
-        KeyCode::End | KeyCode::Char('G') => Key::Bottom,
-        KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => Key::Enter,
-        KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h') => Key::Back,
-        KeyCode::Tab => Key::SwitchFocus,
-        KeyCode::Char('v') => Key::ToggleLayout,
-        KeyCode::Char('i') => Key::CycleImageProtocol,
-        KeyCode::Char('/') => Key::SearchStart,
-        KeyCode::Char('n') => Key::SearchNext,
-        KeyCode::Char('N') => Key::SearchPrev,
-        KeyCode::Char('>') | KeyCode::Char('L') => Key::ScrollRight,
-        KeyCode::Char('<') | KeyCode::Char('H') => Key::ScrollLeft,
-        KeyCode::Char(']') => Key::NextPage,
-        KeyCode::Char('[') => Key::PrevPage,
-        _ => return None,
-    })
 }
 
 fn map_search_input(code: KeyCode) -> Option<SearchInput> {

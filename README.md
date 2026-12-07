@@ -8,13 +8,32 @@ PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する�
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
 > 形式は拡張子ではなくファイルの中身で判定します。
 
+## インストール
+
+[Releases](https://github.com/tkaw/wviewer/releases) から OS に合ったファイルを取って展開し、
+中の `wviewer`（Windows は `wviewer.exe`）をパスの通った場所に置いてください。
+
+| OS | ファイル |
+| --- | --- |
+| Linux（x86_64 / ARM64） | `wviewer-<版>-x86_64-unknown-linux-musl.tar.gz` / `aarch64-unknown-linux-musl` |
+| macOS（Intel / Apple シリコン） | `wviewer-<版>-x86_64-apple-darwin.tar.gz` / `aarch64-apple-darwin` |
+| Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
+
+Linux 版は静的リンクなので、ディストリビューションを問わず動きます。
+macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer` を実行してください。
+
+ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
+
 ## 使い方
 
 ```sh
-cargo run --release -- [ディレクトリ または ファイル]
+wviewer [ディレクトリ または ファイル]
 
 # TUI を開かずに表示内容を標準出力に書き出す
-cargo run --release -- --dump ファイル
+wviewer --dump ファイル
+
+# 既定の設定ファイルを書き出す
+wviewer --print-config > ~/.config/wviewer/config.toml
 ```
 
 | キー | 操作 |
@@ -33,17 +52,64 @@ cargo run --release -- --dump ファイル
 | `i` | 画像の表示方式を切り替え（Kitty → Sixel → iTerm2 → 文字ブロック） |
 | `q` / `Esc` | 終了 |
 
+キーは設定ファイルで変えられます。
+
+## 設定ファイル
+
+`~/.config/wviewer/config.toml`（Windows は `%APPDATA%\wviewer\config.toml`、環境変数 `WVIEWER_CONFIG` で場所を指定可）に書きます。
+`wviewer --help` で実際に読む場所を確認できます。ファイルがなければ既定値で動きます。
+書けるのは次の3つで、変えたい項目だけを書けば十分です。全項目と説明は `wviewer --print-config` で出せます。
+
+```toml
+[display]
+layout = "single"        # 起動時に1画面で開く
+file_pane_percent = 25   # ファイル一覧の幅（%）
+show_hidden = true       # . で始まるファイルも出す
+tab_width = 4
+ambiguous_wide = true    # 下の「日本語の表示幅」を参照
+image = "blocks"         # auto / kitty / sixel / iterm2 / blocks / off
+
+[colors]
+border_focused = "#ff8800"
+match_bg = "light magenta"
+
+[keys]
+quit = ["q", "C-q"]
+page_down = ["Space", "C-f"]
+page_up = ["b", "C-b"]
+```
+
+書き間違いがあると、起動時に下のステータス行で知らせます（構文の誤りの時は全項目を既定値にします）。
+
+## 日本語の表示幅
+
+全角文字は2桁、半角カナや結合文字（濁点など）も含めて、表の列ぞろえ・切り詰め・横スクロール・タブ位置を表示幅で計算します。
+横スクロールで全角文字の途中から表示する時は、その文字を空白にして後ろの桁がずれないようにしています。
+
+「○」「※」「─」のような幅が曖昧な文字を全角で表示する設定の端末（iTerm2 の「Ambiguous characters are double-width」など）では、
+`ambiguous_wide = true` にすると罫線・枠・省略記号を ASCII で描くので画面が崩れません。
+ただし文書の本文に含まれる曖昧な幅の文字はそのまま出すため、その行だけ右端がずれることがあります。
+
 ## 計画
 
 1. 技術選定と雛形づくり（Rust + ratatui）✓
 2. 共通ビューアの土台（中身による形式判定、検索、ページ移動、画面分割）✓
 3. 形式ごとの対応：CSV・Excel → Markdown → Word → PowerPoint → PDF、画像表示 ✓
-4. 仕上げ（設定ファイル、日本語の表示幅、配布用ビルド）
+4. 仕上げ（設定ファイル、日本語の表示幅、配布用ビルド）✓
+
+## リリースの作り方
+
+`Cargo.toml` の `version` を上げてコミットし、同じ版のタグを push すると、GitHub Actions が各 OS 向けのバイナリを作って Release に載せます。
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
 
 ## 画像の表示方式
 
 起動時に端末へ問い合わせて、Kitty・Sixel・iTerm2・文字ブロックのどれで描くかを決めます。
-判定が合わない場合は `i` キーで切り替えるか、環境変数で指定してください。
+判定が合わない場合は `i` キーで切り替えるか、設定ファイルの `image` か環境変数で指定してください（環境変数が優先）。
 
 ```sh
 WVIEWER_IMAGE=kitty wviewer   # kitty / sixel / iterm2 / blocks

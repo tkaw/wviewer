@@ -2,6 +2,8 @@
 name = "wviewer"
 version = "0.1.0"
 edition = "2024"
+description = "PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧する軽量な TUI ドキュメントビューア"
+repository = "https://github.com/tkaw/wviewer"
 
 [dependencies]
 calamine = "0.40"
@@ -13,6 +15,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

@@ -1,0 +1,699 @@
+//! 設定ファイル（TOML）。
+//!
+//! 置き場所は `WVIEWER_CONFIG` 環境変数、なければ
+//! Linux・macOS では `$XDG_CONFIG_HOME/wviewer/config.toml`（既定は `~/.config/wviewer/config.toml`）、
+//! Windows では `%APPDATA%\wviewer\config.toml`。ファイルがなければすべて既定値で動く。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::style::Color;
+use ratatui::symbols::border;
+use ratatui_image::picker::ProtocolType;
+use serde::Deserialize;
+
+use crate::app::Key;
+
+/// 既定の設定ファイル。`--print-config` で書き出す。
+pub const DEFAULT_CONFIG: &str = include_str!("default_config.toml");
+
+/// 実行時の設定。
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub keys: KeyMap,
+    pub colors: Colors,
+    /// 起動時に2画面で開くか（ファイルを指定して起動した時は常に1画面）
+    pub dual: bool,
+    /// 2画面の時のファイル一覧の幅（%）
+    pub file_pane_percent: u16,
+    /// ドットファイルを一覧に出すか
+    pub show_hidden: bool,
+    /// タブを何桁ごとにそろえるか
+    pub tab_width: usize,
+    /// 東アジアの「幅が曖昧な文字」を2桁で表示する端末向けに、罫線などを ASCII で描く
+    pub ambiguous_wide: bool,
+    pub image: ImageMode,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            keys: KeyMap::default(),
+            colors: Colors::default(),
+            dual: true,
+            file_pane_percent: 30,
+            show_hidden: false,
+            tab_width: 8,
+            ambiguous_wide: false,
+            image: ImageMode::Auto,
+        }
+    }
+}
+
+/// 画像の表示方式の指定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageMode {
+    /// 端末に問い合わせて決める
+    Auto,
+    /// 画像を描かず「[画像]」の文字だけを出す
+    Off,
+    Force(ProtocolType),
+}
+
+#[derive(Debug, Clone)]
+pub struct Colors {
+    pub border: Color,
+    pub border_focused: Color,
+    pub directory: Color,
+    /// None なら反転表示
+    pub selection_fg: Option<Color>,
+    pub selection_bg: Option<Color>,
+    pub status_fg: Color,
+    pub status_bg: Color,
+    pub match_fg: Color,
+    pub match_bg: Color,
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Colors {
+            border: Color::DarkGray,
+            border_focused: Color::Cyan,
+            directory: Color::Blue,
+            selection_fg: None,
+            selection_bg: None,
+            status_fg: Color::Black,
+            status_bg: Color::Gray,
+            match_fg: Color::Black,
+            match_bg: Color::Yellow,
+        }
+    }
+}
+
+/// 罫線や省略記号など、ビューアが自分で描く記号。
+#[derive(Debug, Clone, Copy)]
+pub struct Glyphs {
+    pub vbar: &'static str,
+    pub hbar: &'static str,
+    pub cross: &'static str,
+    pub ellipsis: &'static str,
+    pub border: border::Set<'static>,
+}
+
+const UNICODE_GLYPHS: Glyphs = Glyphs {
+    vbar: "│",
+    hbar: "─",
+    cross: "┼",
+    ellipsis: "…",
+    border: border::PLAIN,
+};
+
+const ASCII_GLYPHS: Glyphs = Glyphs {
+    vbar: "|",
+    hbar: "-",
+    cross: "+",
+    ellipsis: "...",
+    border: border::Set {
+        top_left: "+",
+        top_right: "+",
+        bottom_left: "+",
+        bottom_right: "+",
+        vertical_left: "|",
+        vertical_right: "|",
+        horizontal_top: "-",
+        horizontal_bottom: "-",
+    },
+};
+
+impl Config {
+    pub fn glyphs(&self) -> Glyphs {
+        if self.ambiguous_wide {
+            ASCII_GLYPHS
+        } else {
+            UNICODE_GLYPHS
+        }
+    }
+}
+
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// 使用中の設定。`install` 前（テストなど）は既定値。
+pub fn get() -> &'static Config {
+    CONFIG.get_or_init(Config::default)
+}
+
+/// 起動時に一度だけ設定を確定する。
+pub fn install(config: Config) {
+    let _ = CONFIG.set(config);
+}
+
+/// 設定ファイルの場所。
+pub fn path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("WVIEWER_CONFIG").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    }?;
+    Some(base.join("wviewer").join("config.toml"))
+}
+
+/// 設定ファイルを読む。問題があれば既定値で補い、知らせる文を返す。
+pub fn load() -> (Config, Vec<String>) {
+    let Some(path) = path() else {
+        return (Config::default(), Vec::new());
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
+        Err(e) => (
+            Config::default(),
+            vec![format!(
+                "設定ファイルを読めません（{}）: {e}",
+                path.display()
+            )],
+        ),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConfig {
+    #[serde(default)]
+    display: RawDisplay,
+    #[serde(default)]
+    colors: HashMap<String, String>,
+    #[serde(default)]
+    keys: HashMap<String, OneOrMany>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDisplay {
+    layout: Option<String>,
+    file_pane_percent: Option<u16>,
+    show_hidden: Option<bool>,
+    tab_width: Option<usize>,
+    ambiguous_wide: Option<bool>,
+    image: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// 設定ファイルの中身を解釈する。
+pub fn parse(text: &str) -> (Config, Vec<String>) {
+    let mut config = Config::default();
+    let mut warnings = Vec::new();
+    let raw: RawConfig = match toml::from_str(text) {
+        Ok(raw) => raw,
+        Err(e) => {
+            let msg = e.message().to_owned();
+            let at = e
+                .span()
+                .map(|s| format!("{}行目: ", text[..s.start].lines().count().max(1)))
+                .unwrap_or_default();
+            warnings.push(format!(
+                "設定ファイルの誤り（{at}{msg}）。既定値で起動しました"
+            ));
+            return (config, warnings);
+        }
+    };
+
+    let d = raw.display;
+    match d.layout.as_deref() {
+        None => {}
+        Some("dual") => config.dual = true,
+        Some("single") => config.dual = false,
+        Some(other) => warnings.push(format!("layout は dual か single です: {other}")),
+    }
+    if let Some(p) = d.file_pane_percent {
+        config.file_pane_percent = p.clamp(10, 90);
+    }
+    if let Some(v) = d.show_hidden {
+        config.show_hidden = v;
+    }
+    if let Some(v) = d.tab_width {
+        config.tab_width = v.clamp(1, 16);
+    }
+    if let Some(v) = d.ambiguous_wide {
+        config.ambiguous_wide = v;
+    }
+    if let Some(v) = d.image {
+        match parse_image_mode(&v) {
+            Some(mode) => config.image = mode,
+            None => warnings.push(format!("image の値が分かりません: {v}")),
+        }
+    }
+
+    for (name, value) in &raw.colors {
+        let parsed = if value.eq_ignore_ascii_case("reverse") || value.eq_ignore_ascii_case("none")
+        {
+            Ok(None)
+        } else {
+            value.parse::<Color>().map(Some)
+        };
+        let Ok(color) = parsed else {
+            warnings.push(format!("色の名前が分かりません: {name} = {value}"));
+            continue;
+        };
+        let c = &mut config.colors;
+        let slot = match name.as_str() {
+            "selection_fg" => {
+                c.selection_fg = color;
+                continue;
+            }
+            "selection_bg" => {
+                c.selection_bg = color;
+                continue;
+            }
+            "border" => &mut c.border,
+            "border_focused" => &mut c.border_focused,
+            "directory" => &mut c.directory,
+            "status_fg" => &mut c.status_fg,
+            "status_bg" => &mut c.status_bg,
+            "match_fg" => &mut c.match_fg,
+            "match_bg" => &mut c.match_bg,
+            _ => {
+                warnings.push(format!("知らない色の項目です: {name}"));
+                continue;
+            }
+        };
+        match color {
+            Some(color) => *slot = color,
+            None => warnings.push(format!("{name} に reverse は使えません")),
+        }
+    }
+
+    for (name, value) in &raw.keys {
+        let Some(action) = action_from_name(name) else {
+            warnings.push(format!("知らない操作の名前です: {name}"));
+            continue;
+        };
+        let specs = match value {
+            OneOrMany::One(s) => vec![s.clone()],
+            OneOrMany::Many(v) => v.clone(),
+        };
+        let mut bindings = Vec::new();
+        for spec in specs {
+            match KeyBinding::parse(&spec) {
+                Some(b) => bindings.push(b),
+                None => warnings.push(format!("キーの書き方が分かりません: {name} = \"{spec}\"")),
+            }
+        }
+        config.keys.bind(action, bindings);
+    }
+    (config, warnings)
+}
+
+fn parse_image_mode(v: &str) -> Option<ImageMode> {
+    Some(match v.to_ascii_lowercase().as_str() {
+        "auto" => ImageMode::Auto,
+        "off" | "none" => ImageMode::Off,
+        "kitty" => ImageMode::Force(ProtocolType::Kitty),
+        "sixel" => ImageMode::Force(ProtocolType::Sixel),
+        "iterm2" | "iterm" => ImageMode::Force(ProtocolType::Iterm2),
+        "blocks" | "halfblocks" => ImageMode::Force(ProtocolType::Halfblocks),
+        _ => return None,
+    })
+}
+
+/// 設定ファイルで使う操作の名前。
+const ACTIONS: &[(&str, Key)] = &[
+    ("quit", Key::Quit),
+    ("up", Key::Up),
+    ("down", Key::Down),
+    ("page_up", Key::PageUp),
+    ("page_down", Key::PageDown),
+    ("top", Key::Top),
+    ("bottom", Key::Bottom),
+    ("enter", Key::Enter),
+    ("back", Key::Back),
+    ("switch_focus", Key::SwitchFocus),
+    ("toggle_layout", Key::ToggleLayout),
+    ("search", Key::SearchStart),
+    ("search_next", Key::SearchNext),
+    ("search_prev", Key::SearchPrev),
+    ("next_page", Key::NextPage),
+    ("prev_page", Key::PrevPage),
+    ("scroll_left", Key::ScrollLeft),
+    ("scroll_right", Key::ScrollRight),
+    ("image_protocol", Key::CycleImageProtocol),
+];
+
+fn action_from_name(name: &str) -> Option<Key> {
+    ACTIONS.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
+}
+
+/// 1つのキー（修飾キーを含む）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyBinding {
+    pub code: KeyCode,
+    pub mods: KeyModifiers,
+}
+
+impl KeyBinding {
+    /// 押されたキーを比較用にそろえる。文字キーの Shift は文字そのものに表れるので外す。
+    pub fn new(code: KeyCode, mods: KeyModifiers) -> Self {
+        let mut mods = mods & (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
+        let code = match code {
+            KeyCode::BackTab => {
+                mods.remove(KeyModifiers::SHIFT);
+                KeyCode::BackTab
+            }
+            KeyCode::Char(c) => {
+                mods.remove(KeyModifiers::SHIFT);
+                KeyCode::Char(c)
+            }
+            other => other,
+        };
+        KeyBinding { code, mods }
+    }
+
+    /// `"q"`、`"Esc"`、`"C-f"`（Ctrl+F）、`"A-x"`（Alt+X）、`"F1"` などを読む。
+    pub fn parse(spec: &str) -> Option<Self> {
+        let mut mods = KeyModifiers::NONE;
+        let mut rest = spec;
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            let prefix = [
+                "c-", "ctrl-", "ctrl+", "a-", "alt-", "alt+", "m-", "s-", "shift-", "shift+",
+            ]
+            .into_iter()
+            .find(|p| lower.starts_with(p) && rest.len() > p.len());
+            let Some(p) = prefix else { break };
+            mods |= match p.as_bytes()[0] {
+                b'c' => KeyModifiers::CONTROL,
+                b's' => KeyModifiers::SHIFT,
+                _ => KeyModifiers::ALT,
+            };
+            rest = &rest[p.len()..];
+        }
+        let mut chars = rest.chars();
+        let code = match (chars.next(), chars.next()) {
+            (Some(c), None) => {
+                if mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT) {
+                    KeyCode::Char(c.to_ascii_lowercase())
+                } else if mods.contains(KeyModifiers::SHIFT) {
+                    KeyCode::Char(c.to_ascii_uppercase())
+                } else {
+                    KeyCode::Char(c)
+                }
+            }
+            _ => match rest.to_ascii_lowercase().as_str() {
+                "esc" | "escape" => KeyCode::Esc,
+                "enter" | "return" => KeyCode::Enter,
+                "tab" => KeyCode::Tab,
+                "backtab" => KeyCode::BackTab,
+                "space" => KeyCode::Char(' '),
+                "backspace" | "bs" => KeyCode::Backspace,
+                "delete" | "del" => KeyCode::Delete,
+                "insert" | "ins" => KeyCode::Insert,
+                "up" => KeyCode::Up,
+                "down" => KeyCode::Down,
+                "left" => KeyCode::Left,
+                "right" => KeyCode::Right,
+                "pageup" | "pgup" => KeyCode::PageUp,
+                "pagedown" | "pgdn" => KeyCode::PageDown,
+                "home" => KeyCode::Home,
+                "end" => KeyCode::End,
+                f if f.starts_with('f') => {
+                    KeyCode::F(f[1..].parse().ok().filter(|n| (1..=24).contains(n))?)
+                }
+                _ => return None,
+            },
+        };
+        if code == KeyCode::Tab && mods.contains(KeyModifiers::SHIFT) {
+            return Some(KeyBinding::new(KeyCode::BackTab, mods));
+        }
+        Some(KeyBinding::new(code, mods))
+    }
+
+    /// ヘルプに出す短い表記。
+    pub fn label(&self) -> String {
+        let mut s = String::new();
+        if self.mods.contains(KeyModifiers::CONTROL) {
+            s.push_str("C-");
+        }
+        if self.mods.contains(KeyModifiers::ALT) {
+            s.push_str("A-");
+        }
+        if self.mods.contains(KeyModifiers::SHIFT) {
+            s.push_str("S-");
+        }
+        match self.code {
+            KeyCode::Char(' ') => s.push_str("Space"),
+            KeyCode::Char(c) => s.push(c),
+            KeyCode::F(n) => s.push_str(&format!("F{n}")),
+            KeyCode::PageUp => s.push_str("PgUp"),
+            KeyCode::PageDown => s.push_str("PgDn"),
+            other => s.push_str(&format!("{other:?}")),
+        }
+        s
+    }
+}
+
+/// キーと操作の対応表。
+#[derive(Debug, Clone)]
+pub struct KeyMap {
+    /// 操作ごとのキー（ヘルプ表示に使うので順序を保つ）
+    bindings: Vec<(Key, Vec<KeyBinding>)>,
+}
+
+impl Default for KeyMap {
+    fn default() -> Self {
+        let defaults: &[(Key, &[&str])] = &[
+            (Key::Quit, &["q", "Esc"]),
+            (Key::Up, &["k", "Up"]),
+            (Key::Down, &["j", "Down"]),
+            (Key::PageUp, &["b", "PageUp"]),
+            (Key::PageDown, &["Space", "PageDown"]),
+            (Key::Top, &["g", "Home"]),
+            (Key::Bottom, &["G", "End"]),
+            (Key::Enter, &["Enter", "l", "Right"]),
+            (Key::Back, &["Backspace", "h", "Left"]),
+            (Key::SwitchFocus, &["Tab"]),
+            (Key::ToggleLayout, &["v"]),
+            (Key::SearchStart, &["/"]),
+            (Key::SearchNext, &["n"]),
+            (Key::SearchPrev, &["N"]),
+            (Key::NextPage, &["]"]),
+            (Key::PrevPage, &["["]),
+            (Key::ScrollLeft, &["<", "H"]),
+            (Key::ScrollRight, &[">", "L"]),
+            (Key::CycleImageProtocol, &["i"]),
+        ];
+        KeyMap {
+            bindings: defaults
+                .iter()
+                .map(|(k, specs)| {
+                    let keys = specs
+                        .iter()
+                        .map(|s| KeyBinding::parse(s).unwrap())
+                        .collect();
+                    (*k, keys)
+                })
+                .collect(),
+        }
+    }
+}
+
+impl KeyMap {
+    /// 操作のキーを置き換える。同じキーが他の操作に付いていれば、そちらからは外す。
+    pub fn bind(&mut self, action: Key, keys: Vec<KeyBinding>) {
+        for (a, list) in &mut self.bindings {
+            if *a != action {
+                list.retain(|b| !keys.contains(b));
+            }
+        }
+        match self.bindings.iter_mut().find(|(a, _)| *a == action) {
+            Some((_, list)) => *list = keys,
+            None => self.bindings.push((action, keys)),
+        }
+    }
+
+    pub fn lookup(&self, code: KeyCode, mods: KeyModifiers) -> Option<Key> {
+        let pressed = KeyBinding::new(code, mods);
+        self.bindings
+            .iter()
+            .find(|(_, keys)| keys.contains(&pressed))
+            .map(|(a, _)| *a)
+    }
+
+    /// 操作に割り当てた最初のキーの表記。割り当てがなければ None。
+    pub fn label(&self, action: Key) -> Option<String> {
+        self.bindings
+            .iter()
+            .find(|(a, _)| *a == action)
+            .and_then(|(_, keys)| keys.first())
+            .map(KeyBinding::label)
+    }
+
+    /// ステータス行に出す操作の案内。
+    pub fn help(&self) -> String {
+        let items: &[(&[Key], &str)] = &[
+            (&[Key::Quit], "終了"),
+            (&[Key::SwitchFocus], "左右"),
+            (&[Key::ToggleLayout], "1/2画面"),
+            (&[Key::SearchStart], "検索"),
+            (&[Key::SearchNext, Key::SearchPrev], "次/前"),
+            (&[Key::PrevPage, Key::NextPage], "ページ"),
+            (&[Key::ScrollLeft, Key::ScrollRight], "横"),
+        ];
+        items
+            .iter()
+            .filter_map(|(actions, text)| {
+                let labels: Option<Vec<String>> = actions.iter().map(|a| self.label(*a)).collect();
+                labels.map(|l| format!("{}:{text}", l.join("/")))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_file_matches_defaults() {
+        let (config, warnings) = parse(DEFAULT_CONFIG);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let d = Config::default();
+        assert_eq!(config.dual, d.dual);
+        assert_eq!(config.file_pane_percent, d.file_pane_percent);
+        assert_eq!(config.tab_width, d.tab_width);
+        assert_eq!(config.image, d.image);
+        assert_eq!(config.colors.border_focused, d.colors.border_focused);
+        assert_eq!(config.keys.help(), d.keys.help());
+        assert_eq!(
+            config.keys.bindings.len(),
+            d.keys.bindings.len(),
+            "既定の設定ファイルに全操作を書く"
+        );
+        for (action, keys) in &d.keys.bindings {
+            let (_, got) = config
+                .keys
+                .bindings
+                .iter()
+                .find(|(a, _)| a == action)
+                .unwrap();
+            assert_eq!(got, keys, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn default_help_text() {
+        assert_eq!(
+            KeyMap::default().help(),
+            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 [/]:ページ </>:横"
+        );
+    }
+
+    #[test]
+    fn parses_key_specs() {
+        let k = |s| KeyBinding::parse(s).unwrap();
+        assert_eq!(
+            k("q"),
+            KeyBinding::new(KeyCode::Char('q'), KeyModifiers::NONE)
+        );
+        assert_eq!(
+            k("G"),
+            KeyBinding::new(KeyCode::Char('G'), KeyModifiers::SHIFT)
+        );
+        assert_eq!(
+            k("C-f"),
+            KeyBinding::new(KeyCode::Char('f'), KeyModifiers::CONTROL)
+        );
+        assert_eq!(k("Ctrl+F"), k("C-f"));
+        assert_eq!(k("A-x").mods, KeyModifiers::ALT);
+        assert_eq!(k("S-Tab").code, KeyCode::BackTab);
+        assert_eq!(k("space").code, KeyCode::Char(' '));
+        assert_eq!(k("F5").code, KeyCode::F(5));
+        assert_eq!(k("-").code, KeyCode::Char('-'));
+        assert_eq!(k("C--").code, KeyCode::Char('-'));
+        assert!(KeyBinding::parse("Hyper-x").is_none());
+        assert!(KeyBinding::parse("F99").is_none());
+    }
+
+    #[test]
+    fn user_keys_replace_defaults_and_steal_conflicts() {
+        let (config, warnings) = parse(
+            r#"
+            [keys]
+            down = ["j", "C-n"]
+            quit = "x"
+            toggle_layout = "q"
+            bogus = "z"
+            up = "Hyper-k"
+            "#,
+        );
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let k = &config.keys;
+        let none = KeyModifiers::NONE;
+        assert_eq!(
+            k.lookup(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            Some(Key::Down)
+        );
+        assert_eq!(k.lookup(KeyCode::Down, none), None);
+        assert_eq!(k.lookup(KeyCode::Char('x'), none), Some(Key::Quit));
+        assert_eq!(k.lookup(KeyCode::Char('q'), none), Some(Key::ToggleLayout));
+        assert_eq!(k.lookup(KeyCode::Esc, none), None);
+        // Shift 付きで届く大文字もそのまま一致する
+        assert_eq!(
+            k.lookup(KeyCode::Char('G'), KeyModifiers::SHIFT),
+            Some(Key::Bottom)
+        );
+        assert!(k.help().starts_with("x:終了 Tab:左右 q:1/2画面"));
+    }
+
+    #[test]
+    fn display_and_colors() {
+        let (config, warnings) = parse(
+            r##"
+            [display]
+            layout = "single"
+            file_pane_percent = 150
+            tab_width = 4
+            ambiguous_wide = true
+            image = "off"
+
+            [colors]
+            border_focused = "#ff8800"
+            directory = "light green"
+            selection_bg = "blue"
+            match_bg = "nope"
+            "##,
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(!config.dual);
+        assert_eq!(config.file_pane_percent, 90);
+        assert_eq!(config.tab_width, 4);
+        assert_eq!(config.image, ImageMode::Off);
+        assert_eq!(config.glyphs().vbar, "|");
+        assert_eq!(config.colors.border_focused, Color::Rgb(0xff, 0x88, 0));
+        assert_eq!(config.colors.directory, Color::LightGreen);
+        assert_eq!(config.colors.selection_bg, Some(Color::Blue));
+        assert_eq!(config.colors.match_bg, Color::Yellow);
+    }
+
+    #[test]
+    fn syntax_errors_fall_back_to_defaults() {
+        let (config, warnings) = parse("[display]\nlayout = \n");
+        assert!(config.dual);
+        assert!(warnings[0].contains("2行目"), "{warnings:?}");
+        let (_, warnings) = parse("[display]\ntypo = 1\n");
+        assert_eq!(warnings.len(), 1);
+    }
+}
