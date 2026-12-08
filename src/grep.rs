@@ -408,7 +408,7 @@ mod tests {
             grep.poll(Duration::from_secs(30));
         }
         let names: Vec<_> = (0..grep.files.len())
-            .map(|i| grep.display_path(i))
+            .map(|i| grep.display_path(i).replace(std::path::MAIN_SEPARATOR, "/"))
             .collect();
         assert_eq!(names, vec!["a.txt", "b.txt", "sub/sales.xlsx"]);
         assert_eq!(

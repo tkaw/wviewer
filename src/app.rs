@@ -948,7 +948,11 @@ mod tests {
         finish_grep(&mut app);
         assert_eq!(app.focus, Focus::Results);
         let names: Vec<_> = (0..app.grep.files.len())
-            .map(|i| app.grep.display_path(i))
+            .map(|i| {
+                app.grep
+                    .display_path(i)
+                    .replace(std::path::MAIN_SEPARATOR, "/")
+            })
             .collect();
         assert_eq!(names, vec!["memo.txt", "docs/report.docx"]);
         assert_eq!(app.grep.hits.len(), 3);
