@@ -965,7 +965,10 @@ mod tests {
 
         // 次の一致は別のファイル
         app.on_key(Key::Down, 5);
-        assert_eq!(app.preview_title(), "docs/report.docx");
+        assert_eq!(
+            app.preview_title().replace(std::path::MAIN_SEPARATOR, "/"),
+            "docs/report.docx"
+        );
         let line = app.grep.hits[1].line;
         let visible =
             |app: &App, line| (app.preview_scroll..app.preview_scroll + 5).contains(&line);
@@ -997,7 +1000,10 @@ mod tests {
         app.on_grep_input(SearchInput::Commit, 5);
         assert_eq!(app.focus, Focus::Results);
         assert_eq!(app.grep.selected, 2);
-        assert_eq!(app.preview_title(), "docs/report.docx");
+        assert_eq!(
+            app.preview_title().replace(std::path::MAIN_SEPARATOR, "/"),
+            "docs/report.docx"
+        );
 
         std::fs::remove_dir_all(dir).unwrap();
     }
