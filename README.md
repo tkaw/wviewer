@@ -2,6 +2,7 @@
 
 PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する、軽量なTUIドキュメントビューア。
 左にファイル一覧、右にプレビューを並べる2画面UIで、1画面表示にも切り替えられます。
+`wviewer --gui` で起動すると、同じ機能をウィンドウ（GUI）で使えます（下記）。
 
 > 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF、画像（PNG・JPEG・GIF・BMP・WebP）を表示できます。
 > Word・PowerPoint に埋め込まれた図も表示します。Kitty・WezTerm・iTerm2・Sixel 対応端末ではそのまま、それ以外の端末では文字ブロックで描きます。
@@ -19,15 +20,21 @@ PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する�
 | macOS（Intel / Apple シリコン） | `wviewer-<版>-x86_64-apple-darwin.tar.gz` / `aarch64-apple-darwin` |
 | Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
 
-Linux 版は静的リンクなので、ディストリビューションを問わず動きます。
+Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
+GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください。
 macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer` を実行してください。
 
 ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
+GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
+手元で試すときは `cargo run --release -- --gui` のようにリリースビルドで動かすと、大きなファイルでも軽く動きます。
 
 ## 使い方
 
 ```sh
 wviewer [ディレクトリ または ファイル]
+
+# ウィンドウ（GUI）で開く
+wviewer --gui [ディレクトリ または ファイル]
 
 # TUI を開かずに表示内容を標準出力に書き出す
 wviewer --dump ファイル
@@ -103,6 +110,34 @@ page_up = ["b", "C-b"]
 「○」「※」「─」のような幅が曖昧な文字を全角で表示する設定の端末（iTerm2 の「Ambiguous characters are double-width」など）では、
 `ambiguous_wide = true` にすると罫線・枠・省略記号を ASCII で描くので画面が崩れません。
 ただし文書の本文に含まれる曖昧な幅の文字はそのまま出すため、その行だけ右端がずれることがあります。
+
+## GUI 版
+
+`wviewer --gui`（または `-g`）で起動します。ファイルの読み込みと検索は TUI 版と同じで、表示だけをウィンドウで行います。
+
+- 表は罫線つきの表として、見出しは大きな文字で、画像は元の大きさ（ウィンドウに収まらなければ縮小）で表示します。
+- 長い行は折り返します（`W` か右上のボタンで切り替え）。本文が 2 万行を超える文書は、速さのため折り返しません。
+- 本文の文字はマウスで選んでコピーできます。表の行はダブルクリックで、タブ区切りでコピーします。
+- ファイルやフォルダをウィンドウにドロップしても開けます。
+- 日本語はシステムのフォントで表示します（Windows は游ゴシック・メイリオ、macOS はヒラギノなど）。
+
+| キー | 操作 |
+| --- | --- |
+| `↑` / `↓`（`j` / `k`） | ファイル（横断検索の結果）の選択を移動して開く |
+| `Enter` / `→` | ディレクトリに入る |
+| `Backspace` / `←` | 親ディレクトリへ（横断検索の結果からはファイル一覧へ） |
+| `Space` / `PageDown`、`Shift+Space` / `PageUp` | プレビューを1画面進める / 戻す |
+| `Home` / `End`（`g` / `G`） | 先頭 / 末尾 |
+| `Ctrl+F` / `/` | 文書内を検索（`Enter` で次、`Shift+Enter` で前） |
+| `n` / `N`、`F3` / `Shift+F3` | 次 / 前の一致へ |
+| `Ctrl+Shift+F` / `F` | フォルダ内を横断検索 |
+| `]` / `[` | 次 / 前のページ（シート、スライド）へ |
+| `W` | 折り返しの切り替え |
+| `R` / `F5` | 読み直す |
+| `Ctrl` + `+` / `-` | 文字の拡大 / 縮小 |
+| `Q` / `Ctrl+Q` | 終了 |
+
+GUI 版のキーは今のところ設定ファイルでは変えられません。
 
 ## 計画
 

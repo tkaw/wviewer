@@ -20,6 +20,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      # GUI を外した構成もビルドが通ること
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
 
   test:
     strategy:

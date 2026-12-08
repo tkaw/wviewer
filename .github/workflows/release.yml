@@ -23,10 +23,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 静的リンクの musl 版は GUI を含めない（GUI は実行時にシステムの X11/Wayland・OpenGL を読み込むため）
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
+            flags: --no-default-features
           # ARM 向けも x86_64 のランナーで作る（ARM ランナーは非公開リポジトリで使えないことがある）
           - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            flags: --no-default-features
+          # GUI 入りの Linux 版
+          - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
           - target: x86_64-apple-darwin
             os: macos-latest
@@ -52,7 +58,7 @@ jobs:
         env:
           # 依存は Rust だけなので、Linux の ARM 向けは同梱のリンカーで静的リンクできる
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.flags }}
 
       - name: Package (Unix)
         if: runner.os != 'Windows'

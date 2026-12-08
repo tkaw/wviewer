@@ -2,6 +2,8 @@ mod app;
 mod config;
 mod document;
 mod grep;
+#[cfg(feature = "gui")]
+mod gui;
 mod images;
 mod loader;
 mod loading;
@@ -21,6 +23,7 @@ fn main() -> std::io::Result<()> {
     match arg.as_deref().and_then(|a| a.to_str()) {
         Some("-h" | "--help") => {
             println!("使い方: wviewer [ディレクトリ または ファイル]");
+            println!("        wviewer --gui [ディレクトリ または ファイル]   （ウィンドウで開く）");
             println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
             println!(
                 "        wviewer --grep 語 [ディレクトリ]   （中身を横断して検索し、一致した行を書き出す）"
@@ -52,6 +55,16 @@ fn main() -> std::io::Result<()> {
         }
         return dump(std::env::args_os().nth(2));
     }
+    if matches!(
+        arg.as_deref().and_then(|a| a.to_str()),
+        Some("--gui" | "-g")
+    ) {
+        let start = std::env::args_os()
+            .nth(2)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        return gui_main(start, &warnings);
+    }
     if arg.as_deref().and_then(|a| a.to_str()) == Some("--grep") {
         return grep_cli(std::env::args_os().nth(2), std::env::args_os().nth(3));
     }
@@ -78,6 +91,30 @@ fn main() -> std::io::Result<()> {
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
     result
+}
+
+#[cfg(feature = "gui")]
+fn gui_main(start: PathBuf, warnings: &[String]) -> std::io::Result<()> {
+    for w in warnings {
+        eprintln!("{w}");
+    }
+    if !start.exists() {
+        eprintln!("{} が見つかりません", start.display());
+        std::process::exit(2);
+    }
+    if let Err(e) = gui::run(start) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "gui"))]
+fn gui_main(_start: PathBuf, _warnings: &[String]) -> std::io::Result<()> {
+    eprintln!(
+        "この wviewer は GUI 版を含めずにビルドされています（cargo build --features gui で作れます）"
+    );
+    std::process::exit(2);
 }
 
 /// TUI を開かずに、表示内容をそのまま標準出力に書き出す。

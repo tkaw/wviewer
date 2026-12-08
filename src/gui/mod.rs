@@ -1,0 +1,1317 @@
+//! GUI 版（`wviewer --gui`）。
+//!
+//! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
+//! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
+
+mod view;
+mod worker;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align, Color32, FontId, Key, Label, Rect, RichText, ScrollArea, Sense, TextFormat,
+    TextWrapMode, TextureHandle, TextureOptions, Ui, Vec2, pos2, text::LayoutJob, vec2,
+};
+
+use crate::grep::Grep;
+use crate::loader::Format;
+use view::{Kind, View};
+use worker::{Update, Worker};
+
+/// 折り返しを行う本文の行数の上限。これより多いと行の高さを測るのに時間がかかるので折り返さない。
+const MAX_WRAP_LINES: usize = 20_000;
+/// 読み終えた文書を取っておく数。
+const CACHE_SIZE: usize = 12;
+
+/// GUI を起動する。`start` はディレクトリかファイル。
+pub fn run(start: PathBuf) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("wviewer")
+            .with_inner_size([1200.0, 800.0])
+            .with_drag_and_drop(true),
+        // 日本語の字形を優先するため、システムフォントは下で locale を指定して読む
+        system_font_fallback: false,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "wviewer",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.add_font_provider(Arc::new(
+                egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
+            ));
+            Ok(Box::new(Gui::new(&cc.egui_ctx, &start)))
+        }),
+    )
+    .map_err(|e| format!("GUI を起動できませんでした: {e}"))
+}
+
+struct Entry {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum LeftTab {
+    Files,
+    Grep,
+}
+
+/// 項目の縦位置。幅や文書が変わった時だけ計り直す。
+#[derive(Default)]
+struct Layout {
+    /// 幅（折り返す時）・折り返し・文書・高さ（画像がある時）・文字の大きさ
+    key: Option<(u32, bool, u64, u32, u32)>,
+    tops: Vec<f32>,
+    total: f32,
+    content_width: f32,
+}
+
+struct Gui {
+    dir: PathBuf,
+    entries: Vec<Entry>,
+    selected: Option<usize>,
+    scroll_files: bool,
+
+    worker: Worker,
+    path: Option<PathBuf>,
+    format: Option<Format>,
+    view: Arc<View>,
+    /// 文書が差し替わるたびに増やす（項目の位置や画像を作り直す目印）
+    generation: u64,
+    /// 読み込み中なら Some（ページ単位なら進み具合つき）
+    loading: Option<Option<(usize, usize)>>,
+    error: Option<String>,
+    cache: Vec<(PathBuf, Format, Arc<View>)>,
+    textures: HashMap<usize, TextureHandle>,
+    layout: Layout,
+    wrap: bool,
+
+    search: String,
+    searched: String,
+    matches: Vec<usize>,
+    match_set: HashSet<usize>,
+    current_match: Option<usize>,
+    focus_search: bool,
+
+    grep: Grep,
+    grep_query: String,
+    focus_grep: bool,
+    tab: LeftTab,
+    /// 横断検索の結果から開いた時に移る行（TUI の表示での行番号）
+    jump_line: Option<usize>,
+
+    /// 次の描画で見せる項目
+    scroll_to_item: Option<usize>,
+    /// 次の描画で移る縦位置
+    scroll_to_y: Option<f32>,
+    /// いま見えている範囲の上端と高さ
+    view_top: f32,
+    view_height: f32,
+    message: String,
+}
+
+impl Gui {
+    fn new(ctx: &egui::Context, start: &Path) -> Self {
+        let ctx2 = ctx.clone();
+        let mut gui = Gui {
+            dir: PathBuf::new(),
+            entries: Vec::new(),
+            selected: None,
+            scroll_files: true,
+            worker: Worker::new(move || ctx2.request_repaint()),
+            path: None,
+            format: None,
+            view: Arc::new(View::default()),
+            generation: 0,
+            loading: None,
+            error: None,
+            cache: Vec::new(),
+            textures: HashMap::new(),
+            layout: Layout::default(),
+            wrap: true,
+            search: String::new(),
+            searched: String::new(),
+            matches: Vec::new(),
+            match_set: HashSet::new(),
+            current_match: None,
+            focus_search: false,
+            grep: Grep::default(),
+            grep_query: String::new(),
+            focus_grep: false,
+            tab: LeftTab::Files,
+            jump_line: None,
+            scroll_to_item: None,
+            scroll_to_y: None,
+            view_top: 0.0,
+            view_height: 0.0,
+            message: String::new(),
+        };
+        gui.open_path(start);
+        gui
+    }
+
+    /// ディレクトリなら中を一覧し、ファイルならそのディレクトリを一覧して開く。
+    fn open_path(&mut self, start: &Path) {
+        if start.is_dir() {
+            self.change_dir(start.to_path_buf());
+            return;
+        }
+        let dir = start
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        self.change_dir(dir);
+        let name = start.file_name();
+        if let Some(i) = self
+            .entries
+            .iter()
+            .position(|e| Some(e.path.file_name()) == Some(name))
+        {
+            self.select(i);
+        } else {
+            self.open_file(start.to_path_buf());
+        }
+    }
+
+    fn change_dir(&mut self, dir: PathBuf) {
+        let dir = dir.canonicalize().unwrap_or(dir);
+        match list_dir(&dir) {
+            Ok(entries) => {
+                // 親に戻った時は、出てきたディレクトリを選んでおく
+                let came_from = self.dir.clone();
+                self.dir = dir;
+                self.entries = entries;
+                self.selected = self.entries.iter().position(|e| e.path == came_from);
+                self.scroll_files = true;
+                self.message.clear();
+            }
+            Err(e) => self.message = format!("{} を開けません: {e}", dir.display()),
+        }
+    }
+
+    fn select(&mut self, i: usize) {
+        let Some(entry) = self.entries.get(i) else {
+            return;
+        };
+        self.selected = Some(i);
+        self.scroll_files = true;
+        if !entry.is_dir {
+            let path = entry.path.clone();
+            self.jump_line = None;
+            self.open_file(path);
+        }
+    }
+
+    fn activate(&mut self, i: usize) {
+        match self.entries.get(i) {
+            Some(e) if e.is_dir => {
+                let path = e.path.clone();
+                self.change_dir(path);
+            }
+            Some(_) => self.select(i),
+            None => {}
+        }
+    }
+
+    fn open_file(&mut self, path: PathBuf) {
+        if self.path.as_ref() == Some(&path) && self.loading.is_none() && self.error.is_none() {
+            self.apply_jump();
+            return;
+        }
+        self.path = Some(path.clone());
+        self.error = None;
+        if let Some(pos) = self.cache.iter().position(|(p, ..)| *p == path) {
+            let (p, format, view) = self.cache.remove(pos);
+            self.cache.push((p, format, Arc::clone(&view)));
+            self.worker.cancel();
+            self.loading = None;
+            self.set_view(format, view, true);
+            return;
+        }
+        self.loading = Some(None);
+        self.format = None;
+        self.set_view_empty();
+        self.worker.request(path);
+    }
+
+    fn reload(&mut self) {
+        if let Some(path) = self.path.take() {
+            self.cache.retain(|(p, ..)| *p != path);
+            self.open_file(path);
+        }
+    }
+
+    fn set_view_empty(&mut self) {
+        self.view = Arc::new(View::default());
+        self.generation += 1;
+        self.textures.clear();
+        self.scroll_to_y = Some(0.0);
+        self.rematch();
+    }
+
+    /// 表示する文書を差し替える。`fresh` なら先頭（または飛び先）から見せる。
+    fn set_view(&mut self, format: Format, view: Arc<View>, fresh: bool) {
+        self.format = Some(format);
+        self.view = view;
+        self.generation += 1;
+        self.textures.clear();
+        if fresh {
+            self.scroll_to_y = Some(0.0);
+        }
+        self.rematch();
+        self.apply_jump();
+    }
+
+    /// 横断検索の結果から開いた時、その行へ移る。
+    fn apply_jump(&mut self) {
+        let Some(line) = self.jump_line else {
+            return;
+        };
+        let reached = self.view.items.last().is_some_and(|i| i.line >= line);
+        if reached || self.loading.is_none() {
+            let item = self.view.item_at_line(line);
+            self.scroll_to_item = Some(item);
+            self.current_match = self.matches.iter().position(|&m| m == item);
+            self.jump_line = None;
+        }
+    }
+
+    fn poll(&mut self) {
+        while let Some(update) = self.worker.try_recv() {
+            match update {
+                Update::Partial(format, view, progress) => {
+                    let fresh = self.view.items.is_empty();
+                    self.loading = Some(progress);
+                    self.set_view(format, view, fresh);
+                }
+                Update::Done(Ok((format, view))) => {
+                    let fresh = self.view.items.is_empty();
+                    self.loading = None;
+                    if let Some(path) = &self.path {
+                        self.cache.retain(|(p, ..)| p != path);
+                        self.cache.push((path.clone(), format, Arc::clone(&view)));
+                        if self.cache.len() > CACHE_SIZE {
+                            self.cache.remove(0);
+                        }
+                    }
+                    self.set_view(format, view, fresh);
+                }
+                Update::Done(Err(e)) => {
+                    self.loading = None;
+                    self.error = Some(e);
+                    self.jump_line = None;
+                    self.set_view_empty();
+                }
+            }
+        }
+        let had_hits = !self.grep.hits.is_empty();
+        if self.grep.poll(Duration::ZERO) && !had_hits && !self.grep.hits.is_empty() {
+            self.open_hit(0);
+        }
+    }
+
+    // ---- ページ内検索 ----
+
+    fn rematch(&mut self) {
+        self.searched = self.search.clone();
+        self.matches = self.view.find(&self.search);
+        self.match_set = self.matches.iter().copied().collect();
+        self.current_match = None;
+    }
+
+    fn step_match(&mut self, forward: bool) {
+        if self.searched != self.search {
+            self.rematch();
+        }
+        let n = self.matches.len();
+        if n == 0 {
+            if !self.search.is_empty() {
+                self.message = format!("「{}」は見つかりません", self.search);
+            }
+            return;
+        }
+        let top = self.top_item();
+        let i = match self.current_match {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if forward => self.matches.iter().position(|&m| m >= top).unwrap_or(0),
+            None => self.matches.iter().rposition(|&m| m < top).unwrap_or(n - 1),
+        };
+        self.current_match = Some(i);
+        self.scroll_to_item = Some(self.matches[i]);
+        self.message.clear();
+    }
+
+    // ---- 横断検索 ----
+
+    fn start_grep(&mut self) {
+        let q = self.grep_query.trim().to_owned();
+        if q.is_empty() {
+            return;
+        }
+        self.grep.start(self.dir.clone(), q.clone());
+        self.tab = LeftTab::Grep;
+        // 開いた先で一致箇所が目立つよう、ページ内検索にも同じ語を入れる
+        self.search = q;
+        self.rematch();
+    }
+
+    fn open_hit(&mut self, i: usize) {
+        let Some(hit) = self.grep.hits.get(i) else {
+            return;
+        };
+        self.grep.selected = i;
+        let path = self.grep.files[hit.file].clone();
+        self.jump_line = Some(hit.line);
+        if self.search != self.grep.query {
+            self.search = self.grep.query.clone();
+            self.rematch();
+        }
+        self.open_file(path);
+    }
+
+    // ---- 位置 ----
+
+    fn top_item(&self) -> usize {
+        let tops = &self.layout.tops;
+        tops.partition_point(|&t| t <= self.view_top + 1.0)
+            .saturating_sub(1)
+            .min(self.view.items.len().saturating_sub(1))
+    }
+
+    fn jump_page(&mut self, forward: bool) {
+        let pages = &self.view.page_items;
+        if pages.len() < 2 {
+            return;
+        }
+        let cur = self.view.page_of(self.top_item());
+        let target = if forward {
+            (cur + 1).min(pages.len() - 1)
+        } else {
+            // ページの途中にいれば、そのページの先頭へ
+            let at_start = pages[cur] == self.top_item();
+            if at_start { cur.saturating_sub(1) } else { cur }
+        };
+        self.scroll_to_item = Some(pages[target]);
+    }
+
+    // ---- キー操作 ----
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input();
+        let (pressed, ctrl, shift) = ctx.input(|i| {
+            let keys: Vec<Key> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key, pressed: true, ..
+                    } => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            (keys, i.modifiers.command, i.modifiers.shift)
+        });
+        for key in pressed {
+            // 入力欄に関係なく効くもの
+            match key {
+                Key::F if ctrl && shift => {
+                    self.focus_grep = true;
+                    continue;
+                }
+                Key::F if ctrl => {
+                    self.focus_search = true;
+                    continue;
+                }
+                Key::F3 => {
+                    self.step_match(!shift);
+                    continue;
+                }
+                Key::F5 => {
+                    self.reload();
+                    continue;
+                }
+                Key::Q if ctrl => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    continue;
+                }
+                _ => {}
+            }
+            if typing {
+                continue;
+            }
+            let page = (self.view_height * 0.9).max(40.0);
+            match key {
+                Key::ArrowDown | Key::J => self.move_cursor(1),
+                Key::ArrowUp | Key::K => self.move_cursor(-1),
+                Key::Enter | Key::ArrowRight | Key::L => {
+                    if self.tab == LeftTab::Files
+                        && let Some(i) = self.selected
+                    {
+                        self.activate(i);
+                    }
+                }
+                Key::Backspace | Key::ArrowLeft | Key::H => {
+                    if self.tab == LeftTab::Grep {
+                        self.tab = LeftTab::Files;
+                    } else if let Some(parent) = self.dir.parent() {
+                        let parent = parent.to_path_buf();
+                        self.change_dir(parent);
+                    }
+                }
+                Key::Space if shift => self.scroll_to_y = Some(self.view_top - page),
+                Key::Space | Key::PageDown => self.scroll_to_y = Some(self.view_top + page),
+                Key::PageUp => self.scroll_to_y = Some(self.view_top - page),
+                Key::Home | Key::G if !shift => self.scroll_to_y = Some(0.0),
+                Key::End | Key::G => self.scroll_to_y = Some(f32::MAX),
+                Key::Slash => self.focus_search = true,
+                Key::F if shift => self.focus_grep = true,
+                Key::N => self.step_match(!shift),
+                Key::OpenBracket => self.jump_page(false),
+                Key::CloseBracket => self.jump_page(true),
+                Key::W => self.wrap = !self.wrap,
+                Key::R => self.reload(),
+                Key::Q => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Key::Escape => {
+                    if self.tab == LeftTab::Grep {
+                        self.tab = LeftTab::Files;
+                    } else {
+                        self.search.clear();
+                        self.rematch();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn move_cursor(&mut self, delta: isize) {
+        match self.tab {
+            LeftTab::Files => {
+                if self.entries.is_empty() {
+                    return;
+                }
+                let cur = self.selected.map_or(-1, |s| s as isize);
+                let next = (cur + delta).clamp(0, self.entries.len() as isize - 1) as usize;
+                if Some(next) != self.selected {
+                    self.select(next);
+                }
+            }
+            LeftTab::Grep => {
+                if self.grep.hits.is_empty() {
+                    return;
+                }
+                let next = (self.grep.selected as isize + delta)
+                    .clamp(0, self.grep.hits.len() as isize - 1)
+                    as usize;
+                self.open_hit(next);
+                self.scroll_files = true;
+            }
+        }
+    }
+
+    // ---- 描画 ----
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .button("⬆")
+                .on_hover_text("上のディレクトリ (Backspace)")
+                .clicked()
+                && let Some(parent) = self.dir.parent()
+            {
+                let parent = parent.to_path_buf();
+                self.change_dir(parent);
+            }
+            ui.label(RichText::new(self.dir.display().to_string()).strong());
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.toggle_value(&mut self.wrap, "折り返し")
+                    .on_hover_text("長い行を折り返す (W)");
+                if ui.button("⟳").on_hover_text("読み直す (F5)").clicked() {
+                    self.reload();
+                }
+                ui.separator();
+                // 横断検索
+                if ui.button("横断検索").clicked() {
+                    self.start_grep();
+                }
+                let grep_box = ui.add(
+                    egui::TextEdit::singleline(&mut self.grep_query)
+                        .id_salt("grep-query")
+                        .hint_text("フォルダ内を検索 (Ctrl+Shift+F)")
+                        .desired_width(200.0),
+                );
+                if std::mem::take(&mut self.focus_grep) {
+                    grep_box.request_focus();
+                }
+                if grep_box.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    self.start_grep();
+                }
+                ui.separator();
+                // ページ内検索
+                if ui.small_button("▼").on_hover_text("次 (F3 / n)").clicked() {
+                    self.step_match(true);
+                }
+                if ui
+                    .small_button("▲")
+                    .on_hover_text("前 (Shift+F3 / N)")
+                    .clicked()
+                {
+                    self.step_match(false);
+                }
+                if !self.searched.is_empty() {
+                    let label = match self.current_match {
+                        Some(i) => format!("{}/{}", i + 1, self.matches.len()),
+                        None => format!("{}件", self.matches.len()),
+                    };
+                    ui.label(label);
+                }
+                let search_box = ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .id_salt("search-query")
+                        .hint_text("文書内を検索 (Ctrl+F)")
+                        .desired_width(200.0),
+                );
+                if std::mem::take(&mut self.focus_search) {
+                    search_box.request_focus();
+                }
+                // 小さな文書は打つたびに探し直す
+                if search_box.changed() && self.view.items.len() < 200_000 {
+                    self.rematch();
+                }
+                if search_box.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    let back = ui.input(|i| i.modifiers.shift);
+                    self.step_match(!back);
+                    search_box.request_focus();
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if let Some(path) = &self.path {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ui.label(RichText::new(name).strong());
+            }
+            if let Some(f) = self.format {
+                ui.label(f.label());
+            }
+            if let Some(enc) = self.view.encoding {
+                ui.label(enc);
+            }
+            let pages = self.view.page_items.len();
+            if pages > 1 {
+                let cur = self.view.page_of(self.top_item()) + 1;
+                ui.label(format!("{cur}/{pages} ページ"));
+            }
+            match self.loading {
+                Some(Some((done, total))) => {
+                    ui.spinner();
+                    ui.label(format!("読み込み中 {done}/{total}"));
+                }
+                Some(None) => {
+                    ui.spinner();
+                    ui.label("読み込み中…");
+                }
+                None => {}
+            }
+            if self.wrap && self.text_lines() > MAX_WRAP_LINES {
+                ui.label("（行が多いので折り返していません）");
+            }
+            if !self.message.is_empty() {
+                ui.colored_label(ui.visuals().warn_fg_color, &self.message);
+            }
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.weak("↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  W 折り返し  Q 終了");
+            });
+        });
+    }
+
+    fn text_lines(&self) -> usize {
+        self.view
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Text(_)))
+            .count()
+    }
+
+    fn left_panel(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, LeftTab::Files, "ファイル");
+            let label = if self.grep.query.is_empty() {
+                "検索結果".to_owned()
+            } else {
+                format!("検索結果 ({})", self.grep.hits.len())
+            };
+            ui.add_enabled_ui(!self.grep.query.is_empty(), |ui| {
+                ui.selectable_value(&mut self.tab, LeftTab::Grep, label);
+            });
+        });
+        ui.separator();
+        match self.tab {
+            LeftTab::Files => self.file_list(ui),
+            LeftTab::Grep => self.grep_list(ui),
+        }
+    }
+
+    fn file_list(&mut self, ui: &mut Ui) {
+        let scroll = std::mem::take(&mut self.scroll_files);
+        let mut clicked = None;
+        let mut double = None;
+        ScrollArea::vertical()
+            .id_salt("files")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for (i, e) in self.entries.iter().enumerate() {
+                    let text = if e.is_dir {
+                        RichText::new(format!("📁 {}", e.name)).color(ui.visuals().hyperlink_color)
+                    } else {
+                        RichText::new(format!("📄 {}", e.name))
+                    };
+                    let selected = self.selected == Some(i);
+                    let r = ui.add(
+                        egui::Button::selectable(selected, text)
+                            .truncate()
+                            .min_size(vec2(ui.available_width(), 0.0)),
+                    );
+                    if r.clicked() {
+                        clicked = Some(i);
+                    }
+                    if r.double_clicked() {
+                        double = Some(i);
+                    }
+                    if selected && scroll {
+                        r.scroll_to_me(None);
+                    }
+                }
+            });
+        if let Some(i) = double {
+            self.activate(i);
+        } else if let Some(i) = clicked {
+            if self.entries[i].is_dir {
+                self.selected = Some(i);
+            } else {
+                self.select(i);
+            }
+        }
+    }
+
+    fn grep_list(&mut self, ui: &mut Ui) {
+        match self.grep.progress {
+            Some((done, total)) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("検索中 {done}/{total}"));
+                });
+            }
+            None => {
+                let mut s = format!("「{}」 {}件", self.grep.query, self.grep.hits.len());
+                if self.grep.truncated {
+                    s.push_str("（多すぎるので打ち切りました）");
+                }
+                ui.label(s);
+            }
+        }
+        let scroll = std::mem::take(&mut self.scroll_files);
+        let mut clicked = None;
+        ScrollArea::vertical()
+            .id_salt("grep")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let mut last_file = None;
+                for (i, hit) in self.grep.hits.iter().enumerate() {
+                    if last_file != Some(hit.file) {
+                        last_file = Some(hit.file);
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(self.grep.display_path(hit.file))
+                                .strong()
+                                .color(ui.visuals().hyperlink_color),
+                        );
+                    }
+                    let selected = self.grep.selected == i;
+                    let text = format!("{:>5}: {}", hit.line + 1, hit.text);
+                    let r = ui.add(
+                        egui::Button::selectable(selected, text)
+                            .truncate()
+                            .min_size(vec2(ui.available_width(), 0.0)),
+                    );
+                    if r.clicked() {
+                        clicked = Some(i);
+                    }
+                    if selected && scroll {
+                        r.scroll_to_me(None);
+                    }
+                }
+            });
+        if let Some(i) = clicked {
+            self.open_hit(i);
+        }
+    }
+
+    fn preview(&mut self, ui: &mut Ui) {
+        if let Some(e) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+            return;
+        }
+        if self.path.is_none() {
+            ui.centered_and_justified(|ui| {
+                ui.weak("左の一覧からファイルを選んでください（ファイルをここへドロップしても開けます）");
+            });
+            return;
+        }
+        let style = Styles::new(ui, self.format == Some(Format::Text));
+        let width = (ui.available_width() - style.scrollbar).max(100.0);
+        let height = ui.available_height();
+        self.compute_layout(ui, &style, width, height);
+
+        let mut area = ScrollArea::both()
+            .id_salt(("preview", self.path.clone()))
+            .auto_shrink(false);
+        if let Some(item) = self.scroll_to_item.take()
+            && let Some(&top) = self.layout.tops.get(item)
+        {
+            // 少し上に余裕を持たせる
+            area = area.vertical_scroll_offset((top - height * 0.25).max(0.0));
+        } else if let Some(y) = self.scroll_to_y.take() {
+            let max = (self.layout.total - height).max(0.0);
+            area = area.vertical_scroll_offset(y.clamp(0.0, max));
+        }
+        let out = area.show_viewport(ui, |ui, viewport| {
+            let content_w = if self.wrap_active() {
+                width
+            } else {
+                self.layout.content_width.max(width)
+            };
+            ui.set_min_size(vec2(content_w, self.layout.total));
+            let origin = ui.min_rect().min;
+            let tops = std::mem::take(&mut self.layout.tops);
+            let first = tops
+                .partition_point(|&t| t <= viewport.min.y)
+                .saturating_sub(1);
+            let view = Arc::clone(&self.view);
+            let first = first.min(view.items.len());
+            for i in first..view.items.len() {
+                let top = tops[i];
+                if top > viewport.max.y {
+                    break;
+                }
+                let bottom = tops[i + 1];
+                let rect =
+                    Rect::from_min_max(origin + vec2(0.0, top), origin + vec2(content_w, bottom));
+                self.paint_item(ui, &style, &view, i, rect);
+            }
+            self.layout.tops = tops;
+        });
+        self.view_top = out.state.clamped_offset().y;
+        self.view_height = out.inner_rect.height();
+    }
+
+    fn wrap_active(&self) -> bool {
+        self.wrap && self.text_lines() <= MAX_WRAP_LINES
+    }
+
+    /// 各項目の高さを計り、縦位置を決める。
+    fn compute_layout(&mut self, ui: &Ui, style: &Styles, width: f32, height: f32) {
+        let wrap = self.wrap_active();
+        let key = (
+            if wrap { width.to_bits() } else { 0 },
+            wrap,
+            self.generation,
+            style.row.to_bits(),
+            if self.has_images() {
+                height.to_bits()
+            } else {
+                0
+            },
+        );
+        if self.layout.key == Some(key) {
+            return;
+        }
+        let view = Arc::clone(&self.view);
+        let mut tops = Vec::with_capacity(view.items.len());
+        let mut y = 0.0;
+        let mut content_width: f32 = 0.0;
+        for t in &view.tables {
+            let w: f32 = t.widths.iter().map(|&w| style.col_width(w)).sum();
+            content_width = content_width.max(w);
+        }
+        content_width = content_width.max(view.max_width as f32 * style.char_width + 16.0);
+        for item in &view.items {
+            tops.push(y);
+            y += match &item.kind {
+                Kind::Text(s) if wrap && !s.is_empty() => {
+                    let job = text_job(s, &style.body, ui.visuals().text_color(), width, None);
+                    ui.fonts_mut(|f| f.layout_job(job)).size().y
+                }
+                Kind::Text(_) => style.row,
+                Kind::Gap => style.row * 0.6,
+                Kind::Heading(level, s) => {
+                    let font = style.heading(*level);
+                    let job = text_job(s, &font, Color32::WHITE, width, None);
+                    ui.fonts_mut(|f| f.layout_job(job)).size().y + style.row * 0.4
+                }
+                Kind::PageTitle(_) => style.row * 1.8,
+                Kind::Row { .. } => style.cell_height(),
+                Kind::Image(i) => {
+                    let size = view
+                        .pictures
+                        .get(*i)
+                        .and_then(|p| p.as_ref())
+                        .map(|p| p.size);
+                    match size {
+                        Some(s) => {
+                            picture_size(s, ui.ctx().pixels_per_point(), width, height * 0.95).y
+                                + 8.0
+                        }
+                        None => style.row,
+                    }
+                }
+            };
+        }
+        // 最後の項目の下端
+        tops.push(y);
+        self.layout = Layout {
+            key: Some(key),
+            tops,
+            total: y + style.row,
+            content_width,
+        };
+    }
+
+    fn has_images(&self) -> bool {
+        !self.view.pictures.is_empty()
+    }
+
+    fn paint_item(&mut self, ui: &mut Ui, style: &Styles, view: &View, i: usize, rect: Rect) {
+        let item = &view.items[i];
+        let matched = self.match_set.contains(&i);
+        let current = self.current_match.map(|c| self.matches[c]) == Some(i);
+        let visuals = ui.visuals().clone();
+        let mark_bg = if current {
+            Color32::from_rgb(255, 150, 50)
+        } else {
+            Color32::from_rgb(255, 230, 120)
+        };
+        let query =
+            (matched && !self.searched.is_empty()).then_some((self.searched.as_str(), mark_bg));
+        if current {
+            ui.painter().rect_filled(
+                Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+                0.0,
+                visuals.selection.bg_fill,
+            );
+        }
+        match &item.kind {
+            Kind::Text(s) => {
+                let wrap = self.wrap_active();
+                let job = text_job(
+                    s,
+                    &style.body,
+                    visuals.text_color(),
+                    if wrap { rect.width() } else { f32::INFINITY },
+                    query,
+                );
+                let label = Label::new(job).selectable(true).wrap_mode(if wrap {
+                    TextWrapMode::Wrap
+                } else {
+                    TextWrapMode::Extend
+                });
+                put_left(ui, rect, label);
+            }
+            Kind::Heading(level, s) => {
+                let job = text_job(
+                    s,
+                    &style.heading(*level),
+                    visuals.strong_text_color(),
+                    rect.width(),
+                    query,
+                );
+                let r = rect.shrink2(vec2(0.0, style.row * 0.2));
+                put_left(
+                    ui,
+                    r,
+                    Label::new(job)
+                        .selectable(true)
+                        .wrap_mode(TextWrapMode::Wrap),
+                );
+            }
+            Kind::PageTitle(s) => {
+                let y = rect.center().y;
+                let painter = ui.painter();
+                painter.hline(
+                    rect.x_range(),
+                    y,
+                    egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
+                );
+                let galley = painter.layout_no_wrap(
+                    s.clone(),
+                    FontId::proportional(style.row * 0.95),
+                    visuals.strong_text_color(),
+                );
+                let bg = Rect::from_min_size(
+                    pos2(rect.left() + 16.0, y - galley.size().y / 2.0),
+                    galley.size(),
+                )
+                .expand2(vec2(8.0, 2.0));
+                painter.rect_filled(bg, 4.0, if matched { mark_bg } else { visuals.panel_fill });
+                painter.galley(bg.min + vec2(8.0, 2.0), galley, visuals.strong_text_color());
+            }
+            Kind::Gap => {}
+            Kind::Row { table, row } => {
+                self.paint_row(ui, style, view, *table, *row, rect, query.map(|q| q.1))
+            }
+            Kind::Image(index) => {
+                let Some(Some(pic)) = view.pictures.get(*index) else {
+                    put_left(ui, rect, Label::new(RichText::new("[画像]").weak()));
+                    return;
+                };
+                let tex = self.textures.entry(*index).or_insert_with(|| {
+                    ui.ctx().load_texture(
+                        format!("wviewer-image-{index}"),
+                        egui::ColorImage::from_rgba_unmultiplied(pic.size, &pic.rgba),
+                        TextureOptions::LINEAR,
+                    )
+                });
+                let size = picture_size(
+                    pic.size,
+                    ui.ctx().pixels_per_point(),
+                    rect.width(),
+                    rect.height() - 8.0,
+                );
+                let r = Rect::from_min_size(rect.min + vec2(0.0, 4.0), size);
+                ui.painter().image(
+                    tex.id(),
+                    r,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_row(
+        &self,
+        ui: &mut Ui,
+        style: &Styles,
+        view: &View,
+        table: usize,
+        row: usize,
+        rect: Rect,
+        mark: Option<Color32>,
+    ) {
+        let t = &view.tables[table];
+        let visuals = ui.visuals();
+        let header = row == 0 && t.rows.len() > 1;
+        let total: f32 = t.widths.iter().map(|&w| style.col_width(w)).sum();
+        let row_rect = Rect::from_min_size(rect.min, vec2(total, rect.height()));
+        let painter = ui.painter();
+        let bg = if let Some(m) = mark {
+            Some(m.gamma_multiply(0.6))
+        } else if header {
+            Some(visuals.widgets.inactive.weak_bg_fill)
+        } else if row.is_multiple_of(2) {
+            Some(visuals.faint_bg_color)
+        } else {
+            None
+        };
+        if let Some(bg) = bg {
+            painter.rect_filled(row_rect, 0.0, bg);
+        }
+        let stroke = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+        let text_color = if mark.is_some() {
+            Color32::BLACK
+        } else if header {
+            visuals.strong_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let mut x = rect.left();
+        let cells = &t.rows[row];
+        for (c, &w) in t.widths.iter().enumerate() {
+            let cw = style.col_width(w);
+            let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cw, rect.height()));
+            if let Some(text) = cells.get(c).filter(|s| !s.is_empty()) {
+                let galley = painter.layout_no_wrap(text.clone(), style.body.clone(), text_color);
+                let clip = cell.shrink2(vec2(4.0, 0.0));
+                // 数値は右寄せ
+                let numeric = !header && looks_numeric(text) && galley.size().x <= clip.width();
+                let pos = if numeric {
+                    pos2(
+                        clip.right() - galley.size().x,
+                        cell.center().y - galley.size().y / 2.0,
+                    )
+                } else {
+                    pos2(clip.left(), cell.center().y - galley.size().y / 2.0)
+                };
+                painter
+                    .with_clip_rect(clip.intersect(painter.clip_rect()))
+                    .galley(pos, galley, text_color);
+            }
+            painter.vline(x, rect.y_range(), stroke);
+            x += cw;
+        }
+        painter.vline(x, rect.y_range(), stroke);
+        painter.hline(row_rect.x_range(), rect.bottom(), stroke);
+        if row == 0 {
+            painter.hline(row_rect.x_range(), rect.top(), stroke);
+        }
+        // セルの文字を選んで写せるよう、行全体をクリックで写せるようにする
+        let resp = ui.interact(
+            row_rect,
+            ui.scope_id().with(("row", table, row)),
+            Sense::click(),
+        );
+        resp.clone().on_hover_text("ダブルクリックで行をコピー");
+        if resp.double_clicked() {
+            ui.ctx().copy_text(cells.join("\t"));
+        }
+    }
+}
+
+impl eframe::App for Gui {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll();
+        if self.grep.searching() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        // ファイルのドロップ
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if let Some(p) = dropped.into_iter().next() {
+            self.tab = LeftTab::Files;
+            self.open_path(&p);
+        }
+        self.handle_keys(&ctx);
+
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.add_space(2.0);
+            self.top_bar(ui);
+            ui.add_space(2.0);
+        });
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("left")
+            .resizable(true)
+            .default_size(280.0)
+            .show(ui, |ui| self.left_panel(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
+    }
+}
+
+/// 描画に使う大きさとフォント。
+struct Styles {
+    body: FontId,
+    row: f32,
+    char_width: f32,
+    scrollbar: f32,
+}
+
+impl Styles {
+    fn new(ui: &Ui, mono: bool) -> Self {
+        let body = if mono {
+            egui::TextStyle::Monospace.resolve(ui.style())
+        } else {
+            egui::TextStyle::Body.resolve(ui.style())
+        };
+        let (row, char_width) = ui.fonts_mut(|f| {
+            (
+                f.row_height(&body),
+                f.layout_no_wrap("0".into(), body.clone(), Color32::WHITE)
+                    .size()
+                    .x,
+            )
+        });
+        Styles {
+            body,
+            row,
+            char_width,
+            scrollbar: ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin + 8.0,
+        }
+    }
+
+    fn heading(&self, level: u8) -> FontId {
+        let scale = match level {
+            1 => 1.7,
+            2 => 1.45,
+            3 => 1.25,
+            _ => 1.1,
+        };
+        FontId::proportional(self.body.size * scale)
+    }
+
+    fn col_width(&self, w: usize) -> f32 {
+        w as f32 * self.char_width + 12.0
+    }
+
+    fn cell_height(&self) -> f32 {
+        self.row + 8.0
+    }
+}
+
+/// `rect` の左上に寄せて置く（`Ui::put` は中央に寄せる）。
+fn put_left(ui: &mut Ui, rect: Rect, widget: impl egui::Widget) {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(Align::Min)),
+        |ui| ui.add(widget),
+    );
+}
+
+/// 1行分の文字の組み方。`mark` があれば、その語に背景色を付ける。
+fn text_job(
+    s: &str,
+    font: &FontId,
+    color: Color32,
+    width: f32,
+    mark: Option<(&str, Color32)>,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let plain = TextFormat::simple(font.clone(), color);
+    let ranges = mark.map(|(q, _)| match_ranges(s, q)).unwrap_or_default();
+    let mut pos = 0;
+    for (start, end) in ranges {
+        job.append(&s[pos..start], 0.0, plain.clone());
+        let mut marked = TextFormat::simple(font.clone(), Color32::BLACK);
+        marked.background = mark.map(|m| m.1).unwrap_or_default();
+        job.append(&s[start..end], 0.0, marked);
+        pos = end;
+    }
+    job.append(&s[pos..], 0.0, plain);
+    job
+}
+
+/// 大文字小文字を区別せずに `q` が現れる範囲（バイト位置）。
+fn match_ranges(s: &str, q: &str) -> Vec<(usize, usize)> {
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let (hay, needle) = if q.is_ascii() {
+        (s.to_ascii_lowercase(), q.to_ascii_lowercase())
+    } else {
+        let lower = s.to_lowercase();
+        // 小文字にすると長さが変わる文字があれば、位置が合わないので行全体に印を付ける
+        if lower.len() != s.len() {
+            return vec![(0, s.len())];
+        }
+        (lower, q.to_lowercase())
+    };
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(p) = hay[from..].find(&needle) {
+        let start = from + p;
+        let end = start + needle.len();
+        if !s.is_char_boundary(start) || !s.is_char_boundary(end) {
+            break;
+        }
+        out.push((start, end));
+        from = end;
+    }
+    out
+}
+
+fn looks_numeric(s: &str) -> bool {
+    let t = s
+        .trim()
+        .trim_start_matches(['-', '+', '¥', '$'])
+        .trim_end_matches('%');
+    !t.is_empty()
+        && t.chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+}
+
+/// 画像の表示サイズ。元の大きさより大きくせず、`max_w` × `max_h` に収める。
+fn picture_size(px: [usize; 2], ppp: f32, max_w: f32, max_h: f32) -> Vec2 {
+    let natural = vec2(px[0] as f32 / ppp, px[1] as f32 / ppp);
+    let scale = (max_w / natural.x)
+        .min(max_h.max(50.0) / natural.y)
+        .min(1.0);
+    natural * scale
+}
+
+fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
+    let show_hidden = crate::config::get().show_hidden;
+    let mut entries: Vec<Entry> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|e| {
+            let path = e.path();
+            Entry {
+                name: e.file_name().to_string_lossy().into_owned(),
+                is_dir: path.is_dir(),
+                path,
+            }
+        })
+        .filter(|e| show_hidden || !e.name.starts_with('.'))
+        .collect();
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+    if let Some(parent) = dir.parent() {
+        entries.insert(
+            0,
+            Entry {
+                name: "..".into(),
+                path: parent.to_path_buf(),
+                is_dir: true,
+            },
+        );
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_ranges_ignore_case() {
+        assert_eq!(
+            match_ranges("Foo foo FOO", "foo"),
+            vec![(0, 3), (4, 7), (8, 11)]
+        );
+        assert_eq!(match_ranges("日本語の日本", "日本"), vec![(0, 6), (12, 18)]);
+        assert!(match_ranges("abc", "").is_empty());
+    }
+
+    #[test]
+    fn pictures_never_grow() {
+        assert_eq!(
+            picture_size([100, 50], 1.0, 1000.0, 1000.0),
+            vec2(100.0, 50.0)
+        );
+        assert_eq!(
+            picture_size([2000, 1000], 1.0, 500.0, 1000.0),
+            vec2(500.0, 250.0)
+        );
+        assert_eq!(
+            picture_size([200, 100], 2.0, 1000.0, 1000.0),
+            vec2(100.0, 50.0)
+        );
+    }
+
+    #[test]
+    fn numbers_are_detected() {
+        assert!(looks_numeric("1,234.5"));
+        assert!(looks_numeric("-3%"));
+        assert!(!looks_numeric("abc"));
+        assert!(!looks_numeric(""));
+    }
+}

@@ -8,6 +8,8 @@ repository = "https://github.com/tkaw/wviewer"
 [dependencies]
 calamine = "0.40"
 csv = "1.4"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"], optional = true }
+egui_system_font_provider = { version = "0.38", optional = true }
 encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
@@ -26,3 +28,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 strip = true
 lto = "thin"
 codegen-units = 1
+
+[features]
+# GUI 版（wviewer --gui）。外すには --no-default-features でビルドする
+default = ["gui"]
+gui = ["dep:eframe", "dep:egui_system_font_provider"]
