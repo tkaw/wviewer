@@ -3,6 +3,7 @@
 //! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
 //! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
 
+mod html;
 mod pdf;
 mod pdf_view;
 mod view;
@@ -148,6 +149,11 @@ struct Gui {
     pdf_render_width: u32,
     /// 横断検索の結果を選んだ時刻（先読みの待ち合わせ）
     hit_selected_at: Option<std::time::Instant>,
+
+    /// HTML を見た目通りに表示する WebView
+    html: html::HtmlView,
+    /// この描画で WebView を置く場所（HTML を見た目で表示していなければ None）
+    html_rect: Option<Rect>,
 }
 
 impl Gui {
@@ -197,6 +203,8 @@ impl Gui {
             pdf_jump: None,
             pdf_render_width: 0,
             hit_selected_at: None,
+            html: html::HtmlView::new(),
+            html_rect: None,
         };
         gui.open_path(start);
         gui
@@ -398,6 +406,10 @@ impl Gui {
             self.pdf_step(forward);
             return;
         }
+        if self.html_active() {
+            self.html.find(&self.search, forward);
+            return;
+        }
         let n = self.matches.len();
         if n == 0 {
             if !self.search.is_empty() {
@@ -445,6 +457,13 @@ impl Gui {
             .filter(|h| h.file == hit.file && h.page == hit.page)
             .count();
         self.pdf_jump = Some((hit.page, rank));
+        if html::is_html(&path) {
+            let nth = self.grep.hits[..i]
+                .iter()
+                .filter(|h| h.file == hit.file)
+                .count();
+            self.html.find_after_load(&self.grep.query, nth);
+        }
         self.hit_selected_at = Some(std::time::Instant::now());
         if self.search != self.grep.query {
             self.search = self.grep.query.clone();
@@ -546,6 +565,16 @@ impl Gui {
                         self.change_dir(parent);
                     }
                 }
+                Key::Space | Key::PageDown if self.html_active() && !shift => {
+                    self.html.scroll(html::Scroll::PageDown)
+                }
+                Key::Space | Key::PageUp if self.html_active() => {
+                    self.html.scroll(html::Scroll::PageUp)
+                }
+                Key::Home | Key::G if self.html_active() && !shift => {
+                    self.html.scroll(html::Scroll::Top)
+                }
+                Key::End | Key::G if self.html_active() => self.html.scroll(html::Scroll::Bottom),
                 Key::Space if shift => self.scroll_to_y = Some(self.view_top - page),
                 Key::Space | Key::PageDown => self.scroll_to_y = Some(self.view_top + page),
                 Key::PageUp => self.scroll_to_y = Some(self.view_top - page),
@@ -630,9 +659,13 @@ impl Gui {
                     if ui.small_button("－").on_hover_text("縮小 (-)").clicked() {
                         self.pdf_zoom_step(false);
                     }
-                } else {
+                } else if !self.html_active() {
                     ui.toggle_value(&mut self.wrap, "折り返し")
                         .on_hover_text("長い行を折り返す (W)");
+                }
+                if self.html_available() {
+                    ui.toggle_value(&mut self.page_mode, "見た目で表示")
+                        .on_hover_text("HTML をブラウザのように表示する / 文字だけを表示する (P)");
                 }
                 if self.format == Some(Format::Pdf) && matches!(self.pdfium, Some(Ok(()))) {
                     ui.toggle_value(&mut self.page_mode, "ページ表示")
@@ -713,7 +746,9 @@ impl Gui {
                     .unwrap_or_default();
                 ui.label(RichText::new(name).strong());
             }
-            if let Some(f) = self.format {
+            if self.html_active() {
+                ui.label("HTML");
+            } else if let Some(f) = self.format {
                 ui.label(f.label());
             }
             if let Some(enc) = self.view.encoding {
@@ -896,6 +931,13 @@ impl Gui {
             self.pdf_preview(ui);
             return;
         }
+        if self.html_active() {
+            // WebView はこの場所に重ねて置く（描画の終わりで）
+            let rect = ui.available_rect_before_wrap();
+            ui.allocate_rect(rect, Sense::hover());
+            self.html_rect = Some(rect);
+            return;
+        }
         if self.path.is_none() {
             ui.centered_and_justified(|ui| {
                 ui.weak("左の一覧からファイルを選んでください（ファイルをここへドロップしても開けます）");
@@ -947,6 +989,16 @@ impl Gui {
         });
         self.view_top = out.state.clamped_offset().y;
         self.view_height = out.inner_rect.height();
+    }
+
+    /// いまのファイルが HTML で、見た目で表示できるか。
+    fn html_available(&self) -> bool {
+        self.html.failed.is_none() && self.path.as_deref().is_some_and(html::is_html)
+    }
+
+    /// HTML を見た目で表示しているか。
+    fn html_active(&self) -> bool {
+        self.page_mode && self.html_available()
     }
 
     fn wrap_active(&self) -> bool {
@@ -1213,7 +1265,11 @@ impl Gui {
 }
 
 impl eframe::App for Gui {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.html.take_keys(raw_input);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
         self.poll_pdf(&ctx);
@@ -1233,7 +1289,7 @@ impl eframe::App for Gui {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if let Some(p) = dropped.into_iter().next() {
+        if let Some(p) = dropped.into_iter().chain(self.html.take_dropped()).next() {
             self.tab = LeftTab::Files;
             self.open_path(&p);
         }
@@ -1249,7 +1305,30 @@ impl eframe::App for Gui {
             .resizable(true)
             .default_size(280.0)
             .show(ui, |ui| self.left_panel(ui));
+        self.html_rect = None;
         egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
+        self.place_html(&ctx, frame);
+    }
+}
+
+impl Gui {
+    /// WebView を HTML の表示場所に合わせる（HTML でなければ隠す）。
+    fn place_html(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        match (self.html_rect, &self.path) {
+            (Some(rect), Some(path)) => {
+                let path = path.clone();
+                self.html.show(frame, ctx, &path, rect);
+                if let Some(e) = &self.html.failed {
+                    self.message = e.clone();
+                }
+            }
+            _ => self.html.hide(),
+        }
+        // egui の側を押したら、キー入力を WebView から戻す
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.html.focus_parent();
+        }
+        self.html.end_frame();
     }
 }
 

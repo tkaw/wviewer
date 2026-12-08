@@ -61,6 +61,11 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      # GUI 入りの Linux 版は HTML の表示に WebKitGTK を使う
+      - name: Install WebKitGTK
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+
       - name: Build
         env:
           # 依存は Rust だけなので、Linux の ARM 向けは同梱のリンカーで静的リンクできる

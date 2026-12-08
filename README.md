@@ -21,11 +21,13 @@ PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する�
 | Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
 
 Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
-GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください。
+GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください（HTML の表示に WebKitGTK を使うので、`libwebkit2gtk-4.1-0` が要ります）。
 macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer libpdfium.dylib` を実行してください。
 
 ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
 GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
+Linux で GUI 版をビルドするには WebKitGTK の開発用パッケージが要ります（Ubuntu / Debian なら `sudo apt install libwebkit2gtk-4.1-dev`）。
+入れずにビルドするなら `--no-default-features --features gui` を付けてください（HTML は文字で表示します）。
 手元で試すときは `cargo run --release -- --gui` のようにリリースビルドで動かすと、大きなファイルでも軽く動きます。
 
 ## 使い方
@@ -116,6 +118,7 @@ page_up = ["b", "C-b"]
 `wviewer --gui`（または `-g`）で起動します。ファイルの読み込みと検索は TUI 版と同じで、表示だけをウィンドウで行います。
 
 - PDF は PDF リーダーと同じように、ページをそのまま描いて表示します（下記「PDF のページ表示」）。
+- HTML はブラウザと同じように、見た目通りに表示します（下記「HTML の表示」）。
 - 表は罫線つきの表として、見出しは大きな文字で、画像は元の大きさ（ウィンドウに収まらなければ縮小）で表示します。
 - 長い行は折り返します（`W` か右上のボタンで切り替え）。本文が 2 万行を超える文書は、速さのため折り返しません。
 - 本文の文字はマウスで選んでコピーできます。表の行はダブルクリックで、タブ区切りでコピーします。
@@ -134,7 +137,7 @@ page_up = ["b", "C-b"]
 | `Ctrl+Shift+F` / `F` | フォルダ内を横断検索 |
 | `]` / `[` | 次 / 前のページ（シート、スライド）へ |
 | `W` | 折り返しの切り替え |
-| `P` | PDF のページ表示 / 文字表示の切り替え |
+| `P` | PDF のページ表示・HTML の見た目表示 / 文字表示の切り替え |
 | `+` / `-` / `0` | PDF の拡大 / 縮小 / 幅に合わせる |
 | `R` / `F5` | 読み直す |
 | `Ctrl` + `+` / `-` | 文字の拡大 / 縮小 |
@@ -158,6 +161,17 @@ Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` 
 2. `wviewer` の実行ファイルと同じフォルダ（`cargo run --release` なら `target/release/`）
 3. 設定ファイルと同じフォルダ（`wviewer --help` に場所が出ます）
 4. システムのライブラリの場所
+
+### HTML の表示
+
+`.html` / `.htm` / `.xhtml` のファイルは、OS に入っているブラウザのエンジンで表示します
+（Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK）。CSS や画像などの相対パスもそのまま読み込みます。
+
+- 文書内検索（`Ctrl+F` → `Enter`、`n` / `N`）はページの中を探して選びます。横断検索の結果から開くと、その語の箇所に移ります。
+- `Space` / `PageDown` などのキーでページを送れます。ページをクリックすると、キー入力はページの側（矢印でのスクロールなど）に移り、一覧をクリックすると戻ります。
+- `P` か右上の「見た目で表示」で、これまでどおりの文字（HTML のソース）の表示に切り替えられます。
+- Linux は X11 でのみ表示できます。Wayland で起動した時や、WebView を使えない時は文字で表示します（下のステータス欄にそう出ます）。
+- ページは表示中の時だけ動き、ほかのファイルに移ると止めます。
 
 ## 計画
 
