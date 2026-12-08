@@ -126,32 +126,67 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 /// 横断検索の結果一覧。ファイル名の見出しの下に、一致した行を並べる。
+///
+/// 一致は1万件まであり得るので、行を作るのは画面に見えている分だけにする。
 fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     let colors = &config::get().colors;
     let g = &app.grep;
-    let mut items = Vec::new();
+    let block = pane_block(
+        format!("全体検索「{}」 {}", g.query, g.root.display()),
+        app.focus == Focus::Results,
+    );
+    let height = block.inner(area).height as usize;
+
+    // 選んでいる一致が何行目か（見出しの行も数える）
     let mut selected_row = None;
+    let mut rows: usize = 0;
     let mut last_file = None;
     for (i, hit) in g.hits.iter().enumerate() {
         if last_file != Some(hit.file) {
             last_file = Some(hit.file);
-            items.push(
-                ListItem::new(width::sanitize(&g.display_path(hit.file), 1)).style(
-                    Style::default()
-                        .fg(colors.directory)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            );
+            rows += 1;
         }
         if i == g.selected {
-            selected_row = Some(items.len());
+            selected_row = Some(rows);
+            break;
         }
-        let mut line = highlight(&hit.text, &g.query);
-        line.spans
-            .insert(0, Span::raw(format!("{:>5}: ", hit.line + 1)));
-        items.push(ListItem::new(line));
+        rows += 1;
     }
-    if items.is_empty() {
+    // 選んだ行が画面の下端に来るように見せる（List に任せた時と同じ位置）
+    let top = selected_row.map_or(0, |r: usize| (r + 1).saturating_sub(height.max(1)));
+
+    let mut items = Vec::new();
+    let mut row = 0;
+    let mut last_file = None;
+    for hit in &g.hits {
+        if row >= top + height {
+            break;
+        }
+        if last_file != Some(hit.file) {
+            last_file = Some(hit.file);
+            if row >= top {
+                items.push(
+                    ListItem::new(width::sanitize(&g.display_path(hit.file), 1)).style(
+                        Style::default()
+                            .fg(colors.directory)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                );
+            }
+            row += 1;
+            if row >= top + height {
+                break;
+            }
+        }
+        if row >= top {
+            let mut line = highlight(&hit.text, &g.query);
+            line.spans
+                .insert(0, Span::raw(format!("{:>5}: ", hit.line + 1)));
+            items.push(ListItem::new(line));
+        }
+        row += 1;
+    }
+    if g.hits.is_empty() {
         let text = if g.searching() {
             "検索中…"
         } else {
@@ -159,11 +194,10 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
         };
         items.push(ListItem::new(text));
     }
-    let title = format!("全体検索「{}」 {}", g.query, g.root.display());
     let list = List::new(items)
-        .block(pane_block(title, app.focus == Focus::Results))
+        .block(block)
         .highlight_style(selection_style(colors));
-    let mut state = ListState::default().with_selected(selected_row);
+    let mut state = ListState::default().with_selected(selected_row.map(|r| r - top));
     frame.render_stateful_widget(list, area, &mut state);
 }
 
@@ -358,6 +392,40 @@ mod tests {
         println!("{screen}");
         assert!(!screen.contains("│b.md"));
         assert!(screen.contains("a.txt"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn draws_only_visible_grep_results_when_far_down() {
+        let dir = std::env::temp_dir().join(format!("wviewer-uigrep2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text: String = (0..300).map(|i| format!("hit {i}\n")).collect();
+        std::fs::write(dir.join("a.txt"), &text).unwrap();
+        std::fs::write(dir.join("b.txt"), &text).unwrap();
+        let mut app = App::new(&dir).unwrap();
+        app.on_key(Key::Grep, 8);
+        for c in "hit".chars() {
+            app.on_grep_input(crate::app::SearchInput::Char(c), 8);
+        }
+        app.on_grep_input(crate::app::SearchInput::Commit, 8);
+        while app.grep.searching() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_loading();
+        }
+        // b.txt の 5 行目（見出し2つを挟んで 306 行目）を選ぶ
+        app.on_key(Key::Down, 8);
+        for _ in 0..303 {
+            app.on_key(Key::Down, 8);
+        }
+        assert_eq!(app.grep.selected, 304);
+        let screen = render(&mut app, 70, 10);
+        println!("{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        // 選んだ行が一覧の下端に来て、その上に見出しと前の行が見える
+        assert!(lines[7].starts_with("│    5: hit 4"), "{}", lines[7]);
+        assert!(lines[2].starts_with("│b.txt"), "{}", lines[2]);
+        assert!(lines[1].starts_with("│  300: hit 299"), "{}", lines[1]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

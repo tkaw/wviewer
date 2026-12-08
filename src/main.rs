@@ -5,6 +5,7 @@ mod grep;
 mod images;
 mod loader;
 mod loading;
+mod preview_cache;
 mod ui;
 mod width;
 
@@ -159,17 +160,28 @@ fn grep_cli(
 const LOADING_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
+    let mut dirty = true;
     while !app.quit {
-        app.poll_loading();
-        terminal.draw(|f| ui::draw(f, &mut *app))?;
-        // 読み込み中はキー入力を待ちながら、結果が届いたら描き直す
+        if app.poll_loading() {
+            dirty = true;
+        }
+        // キーが溜まっている間は描かずに先に処理する（押しっぱなしで動かした時に、
+        // 途中の画面を描いたりファイルを読んだりしない）
+        if dirty && !event::poll(std::time::Duration::ZERO)? {
+            terminal.draw(|f| ui::draw(f, &mut *app))?;
+            dirty = false;
+        }
+        // 読み込み中はキー入力を待ちながら、結果が届いたら描き直す。何も起きなければ描かない
         if app.busy() && !event::poll(LOADING_POLL)? {
             continue;
         }
-        if let Event::Key(key) = event::read()? {
+        let ev = event::read()?;
+        dirty = true;
+        if let Event::Key(key) = ev {
             if key.kind != KeyEventKind::Press {
                 continue;
             }
+            app.input_pending = event::poll(std::time::Duration::ZERO)?;
             let height = ui::preview_height(terminal.get_frame().area());
             if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                 app.quit = true;
@@ -184,6 +196,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
             } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
                 app.on_key(k, height);
             }
+            app.input_pending = false;
         }
     }
     Ok(())

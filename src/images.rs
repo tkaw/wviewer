@@ -50,6 +50,13 @@ impl Images {
         self.cache.clear();
     }
 
+    /// 表示中の文書の画像を取り出す（別のファイルへ移る時に取っておくため）。
+    pub fn take(&mut self) -> Vec<Vec<u8>> {
+        self.decoded.clear();
+        self.cache.clear();
+        std::mem::take(&mut self.raw)
+    }
+
     /// いま使っている表示方式の名前。
     pub fn protocol_name(&self) -> Option<&'static str> {
         self.picker

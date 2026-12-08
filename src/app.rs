@@ -1,13 +1,14 @@
 //! アプリの状態とキー操作。
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::document::ImageSlot;
 use crate::grep::Grep;
 use crate::images::Images;
 use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
+use crate::preview_cache::{Preview, PreviewCache};
 
 /// ファイルを選んだ後、読み込みが終わるのを待つ時間。これより速く読めるファイルは
 /// 「読み込み中」を挟まずに表示する。テストでは読み終わるまで待つ。
@@ -15,6 +16,13 @@ use crate::loading::{Loaded, Loader, Update};
 const LOAD_WAIT: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const LOAD_WAIT: Duration = Duration::from_secs(30);
+
+/// ファイルを続けて切り替えている間は、これだけ止まるまで読み込みを始めない。
+/// 結果の一覧を押しっぱなしで動かした時に、通り過ぎるファイルを1つずつ読まないため。
+#[cfg(not(test))]
+const SETTLE: Duration = Duration::from_millis(150);
+#[cfg(test)]
+const SETTLE: Duration = Duration::ZERO;
 
 /// どちらのペインを操作しているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +74,16 @@ pub struct App {
     loader: Loader,
     /// 読み込み中なら Some。PDF などは読めたページ数と全ページ数を持つ
     pub loading: Option<Option<(usize, usize)>>,
+    /// 表示中のプレビューを最後まで読み終えたか（読み終えたものだけ取っておく）
+    complete: bool,
+    /// 最近見たファイルのプレビュー
+    cache: PreviewCache,
+    /// まだ処理していないキー入力があるか。あれば読み込みを待たずに次のキーへ進む
+    pub input_pending: bool,
+    /// 最後にプレビューするファイルを切り替えた時刻
+    last_switch: Option<Instant>,
+    /// 選択が止まるのを待っている読み込み（ファイルと、読み込みを始める時刻）
+    deferred: Option<(PathBuf, Instant)>,
 }
 
 impl App {
@@ -103,6 +121,11 @@ impl App {
             quit: false,
             loader: Loader::new(),
             loading: None,
+            complete: false,
+            cache: PreviewCache::default(),
+            input_pending: false,
+            last_switch: None,
+            deferred: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -169,6 +192,7 @@ impl App {
 
     /// `path` をプレビューに読み込む。None ならプレビューを空にする。
     fn open_preview(&mut self, path: Option<PathBuf>) {
+        self.stash_preview();
         self.jump_line = None;
         self.preview_scroll = 0;
         self.preview_hscroll = 0;
@@ -180,23 +204,83 @@ impl App {
         self.images.set(Vec::new());
         self.loading = None;
         self.loader.cancel();
+        self.deferred = None;
         self.preview_path = path.clone();
+        let now = Instant::now();
+        let rapid = self
+            .last_switch
+            .is_some_and(|t| now.duration_since(t) < SETTLE);
+        self.last_switch = Some(now);
         match path {
             None => self.preview_lines.clear(),
             Some(path) => {
-                // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける
-                self.loader.request(path);
+                if let Some(preview) = self.cache.take(&path) {
+                    self.restore_preview(preview);
+                    return;
+                }
+                // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける。
+                // 次々にファイルを切り替えている間は、選択が止まってから読む
                 self.loading = Some(None);
                 self.preview_lines = vec!["読み込み中…".into()];
-                self.wait_loading(LOAD_WAIT);
+                if self.input_pending || rapid {
+                    self.deferred = Some((path, now + SETTLE));
+                } else {
+                    self.loader.request(path);
+                    self.wait_loading(LOAD_WAIT);
+                }
             }
         }
         // 検索語は残し、新しいファイルの中で一致箇所を探し直す
         self.search.find_all(&self.preview_lines);
     }
 
+    /// 読み終えて表示中のプレビューを、後で使えるように取っておく。
+    fn stash_preview(&mut self) {
+        if !std::mem::take(&mut self.complete) {
+            return;
+        }
+        let (Some(path), Some(format)) = (self.preview_path.clone(), self.format) else {
+            return;
+        };
+        let preview = Preview {
+            lines: std::mem::take(&mut self.preview_lines),
+            page_starts: std::mem::take(&mut self.page_starts),
+            image_slots: std::mem::take(&mut self.image_slots),
+            images: self.images.take(),
+            format,
+            encoding: self.encoding,
+            query: self.search.query.clone(),
+            matches: std::mem::take(&mut self.search.matches),
+        };
+        self.cache.put(path, preview);
+    }
+
+    /// 取っておいたプレビューを表示する。
+    fn restore_preview(&mut self, p: Preview) {
+        self.preview_lines = p.lines;
+        self.page_starts = p.page_starts;
+        self.image_slots = p.image_slots;
+        self.images.set(p.images);
+        self.format = Some(p.format);
+        self.encoding = p.encoding;
+        self.complete = true;
+        self.search.current = None;
+        if p.query == self.search.query {
+            self.search.matches = p.matches;
+        } else {
+            self.search.find_all(&self.preview_lines);
+        }
+    }
+
     /// 届いている読み込み結果と横断検索の結果を取り込む。表示が変わったら true。
     pub fn poll_loading(&mut self) -> bool {
+        if let Some((_, at)) = &self.deferred
+            && Instant::now() >= *at
+            && !self.input_pending
+        {
+            let (path, _) = self.deferred.take().unwrap();
+            self.loader.request(path);
+        }
         let mut changed = self.wait_loading(Duration::ZERO);
         let had_hits = !self.grep.hits.is_empty();
         if self.grep.poll(Duration::ZERO) {
@@ -232,7 +316,10 @@ impl App {
                 Update::Done(result) => {
                     self.loading = None;
                     match result {
-                        Ok(loaded) => self.show(loaded),
+                        Ok(loaded) => {
+                            self.show(loaded);
+                            self.complete = true;
+                        }
                         Err(e) => self.preview_lines = vec![e],
                     }
                 }
@@ -706,6 +793,34 @@ mod tests {
         std::fs::write(dir.join("b.pdf"), b"\x7fELF\x00").unwrap();
         let app = App::new(&dir).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn returning_to_a_file_reuses_the_loaded_preview() {
+        let (dir, mut app) = setup("cache");
+        std::fs::write(dir.join("c.txt"), "x\ny\n").unwrap();
+        let a = dir.join("a.txt");
+        app.open_preview(Some(a.clone()));
+        assert!(app.complete);
+        app.search.query = "3".into();
+        app.search.find_all(&app.preview_lines);
+        app.open_preview(Some(dir.join("c.txt")));
+        assert_eq!(app.preview_lines, vec!["x", "y"]);
+        app.search.query = "3".into();
+        // 戻る時は読み込みを頼まず、取っておいたものをすぐ出す
+        app.input_pending = true;
+        app.open_preview(Some(a.clone()));
+        assert!(app.loading.is_none());
+        assert_eq!(app.preview_lines, vec!["1", "2", "3", "4", "5"]);
+        assert_eq!(app.search.matches, vec![2]);
+
+        // 書き換えられたファイルは読み直す
+        app.input_pending = false;
+        app.open_preview(Some(dir.join("c.txt")));
+        std::fs::write(&a, "changed\n").unwrap();
+        app.open_preview(Some(a));
+        assert_eq!(app.preview_lines, vec!["changed"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
