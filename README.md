@@ -22,7 +22,7 @@ PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する�
 
 Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
 GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください。
-macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer` を実行してください。
+macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer libpdfium.dylib` を実行してください。
 
 ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
 GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
@@ -115,6 +115,7 @@ page_up = ["b", "C-b"]
 
 `wviewer --gui`（または `-g`）で起動します。ファイルの読み込みと検索は TUI 版と同じで、表示だけをウィンドウで行います。
 
+- PDF は PDF リーダーと同じように、ページをそのまま描いて表示します（下記「PDF のページ表示」）。
 - 表は罫線つきの表として、見出しは大きな文字で、画像は元の大きさ（ウィンドウに収まらなければ縮小）で表示します。
 - 長い行は折り返します（`W` か右上のボタンで切り替え）。本文が 2 万行を超える文書は、速さのため折り返しません。
 - 本文の文字はマウスで選んでコピーできます。表の行はダブルクリックで、タブ区切りでコピーします。
@@ -133,11 +134,30 @@ page_up = ["b", "C-b"]
 | `Ctrl+Shift+F` / `F` | フォルダ内を横断検索 |
 | `]` / `[` | 次 / 前のページ（シート、スライド）へ |
 | `W` | 折り返しの切り替え |
+| `P` | PDF のページ表示 / 文字表示の切り替え |
+| `+` / `-` / `0` | PDF の拡大 / 縮小 / 幅に合わせる |
 | `R` / `F5` | 読み直す |
 | `Ctrl` + `+` / `-` | 文字の拡大 / 縮小 |
 | `Q` / `Ctrl+Q` | 終了 |
 
 GUI 版のキーは今のところ設定ファイルでは変えられません。
+
+### PDF のページ表示
+
+PDF のページは [pdfium](https://pdfium.googlesource.com/pdfium/)（Chrome の PDF 表示に使われているライブラリ）で描きます。
+Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` / `pdfium.dll`）を同梱しているので、`wviewer` と同じフォルダに置いたままにしてください。
+
+- 文書内検索の一致はページの上に色を付けて示し、`n` / `N` で順に移ります。横断検索の結果から開くと、そのページの一致箇所に移ります。
+- pdfium が見つからない時は、これまでどおり PDF の文字だけを表示します（下のステータス欄にそう出ます）。
+
+ソースからビルドした場合は、[pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases) から OS に合ったファイル
+（例: Linux は `pdfium-linux-x64.tgz`、Apple シリコンの Mac は `pdfium-mac-arm64.tgz`、Windows は `pdfium-win-x64.tgz`）を取って展開し、
+中の `lib/libpdfium.*`（Windows は `bin/pdfium.dll`）を次のどれかに置いてください。
+
+1. 環境変数 `WVIEWER_PDFIUM` で指定した場所（ファイルか、それを置いたフォルダ）
+2. `wviewer` の実行ファイルと同じフォルダ（`cargo run --release` なら `target/release/`）
+3. 設定ファイルと同じフォルダ（`wviewer --help` に場所が出ます）
+4. システムのライブラリの場所
 
 ## 計画
 

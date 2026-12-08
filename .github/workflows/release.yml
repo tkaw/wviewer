@@ -16,6 +16,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag || github.ref_name }}
+  # GUI 版に同梱する pdfium（https://github.com/bblanchon/pdfium-binaries）の版
+  PDFIUM_VERSION: "8193"
 
 jobs:
   build:
@@ -34,14 +36,19 @@ jobs:
           # GUI 入りの Linux 版
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            pdfium: linux-x64
           - target: x86_64-apple-darwin
             os: macos-latest
+            pdfium: mac-x64
           - target: aarch64-apple-darwin
             os: macos-latest
+            pdfium: mac-arm64
           - target: x86_64-pc-windows-msvc
             os: windows-latest
+            pdfium: win-x64
           - target: aarch64-pc-windows-msvc
             os: windows-latest
+            pdfium: win-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +67,17 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
         run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.flags }}
 
+      # PDF をページのまま表示するための pdfium を、実行ファイルの横に置く
+      - name: Fetch pdfium
+        if: matrix.pdfium
+        shell: bash
+        run: |
+          mkdir pdfium extra
+          curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-${{ matrix.pdfium }}.tgz" | tar xz -C pdfium
+          cp pdfium/lib/libpdfium.* pdfium/bin/pdfium.dll extra/ 2>/dev/null || true
+          cp pdfium/LICENSE extra/LICENSE-pdfium.txt
+          ls extra
+
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -67,6 +85,7 @@ jobs:
           name="wviewer-${TAG}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/wviewer" README.md "$name/"
+          if [ -d extra ]; then cp extra/* "$name/"; fi
           tar czf "$name.tar.gz" "$name"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
 
@@ -77,6 +96,7 @@ jobs:
           $name = "wviewer-$env:TAG-${{ matrix.target }}"
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/wviewer.exe", README.md $name
+          if (Test-Path extra) { Copy-Item extra/* $name }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 

@@ -3,6 +3,8 @@
 //! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
 //! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
 
+mod pdf;
+mod pdf_view;
 mod view;
 mod worker;
 
@@ -114,11 +116,25 @@ struct Gui {
     view_top: f32,
     view_height: f32,
     message: String,
+
+    /// PDF をページの画像で描くスレッド
+    renderer: pdf::Renderer,
+    /// pdfium を読み込めたか（まだ分からなければ None）
+    pdfium: Option<Result<(), String>>,
+    pdf: Option<pdf_view::PdfState>,
+    /// PDF をページの画像で見せるか（false なら文字だけ）
+    page_mode: bool,
+    /// PDF の拡大率（None なら幅に合わせる）
+    pdf_zoom: Option<f32>,
+    /// 幅に合わせた時の拡大率
+    pdf_fit_zoom: f32,
+    pdf_scroll_to_hit: bool,
 }
 
 impl Gui {
     fn new(ctx: &egui::Context, start: &Path) -> Self {
         let ctx2 = ctx.clone();
+        let ctx3 = ctx.clone();
         let mut gui = Gui {
             dir: PathBuf::new(),
             entries: Vec::new(),
@@ -151,6 +167,13 @@ impl Gui {
             view_top: 0.0,
             view_height: 0.0,
             message: String::new(),
+            renderer: pdf::Renderer::new(move || ctx3.request_repaint()),
+            pdfium: None,
+            pdf: None,
+            page_mode: true,
+            pdf_zoom: None,
+            pdf_fit_zoom: 1.0,
+            pdf_scroll_to_hit: false,
         };
         gui.open_path(start);
         gui
@@ -227,6 +250,9 @@ impl Gui {
         }
         self.path = Some(path.clone());
         self.error = None;
+        if self.pdf.as_ref().is_some_and(|p| p.path != path) {
+            self.pdf = None;
+        }
         if let Some(pos) = self.cache.iter().position(|(p, ..)| *p == path) {
             let (p, format, view) = self.cache.remove(pos);
             self.cache.push((p, format, Arc::clone(&view)));
@@ -266,6 +292,7 @@ impl Gui {
             self.scroll_to_y = Some(0.0);
         }
         self.rematch();
+        self.open_pdf_if_needed();
         self.apply_jump();
     }
 
@@ -320,7 +347,11 @@ impl Gui {
     // ---- ページ内検索 ----
 
     fn rematch(&mut self) {
+        let changed = self.searched != self.search;
         self.searched = self.search.clone();
+        if changed {
+            self.pdf_search();
+        }
         self.matches = self.view.find(&self.search);
         self.match_set = self.matches.iter().copied().collect();
         self.current_match = None;
@@ -329,6 +360,10 @@ impl Gui {
     fn step_match(&mut self, forward: bool) {
         if self.searched != self.search {
             self.rematch();
+        }
+        if self.pdf_active() {
+            self.pdf_step(forward);
+            return;
         }
         let n = self.matches.len();
         if n == 0 {
@@ -387,6 +422,10 @@ impl Gui {
     }
 
     fn jump_page(&mut self, forward: bool) {
+        if self.pdf_active() {
+            self.pdf_jump_page(forward);
+            return;
+        }
         let pages = &self.view.page_items;
         if pages.len() < 2 {
             return;
@@ -477,6 +516,10 @@ impl Gui {
                 Key::OpenBracket => self.jump_page(false),
                 Key::CloseBracket => self.jump_page(true),
                 Key::W => self.wrap = !self.wrap,
+                Key::P => self.page_mode = !self.page_mode,
+                Key::Plus | Key::Equals if self.pdf_active() => self.pdf_zoom_step(true),
+                Key::Minus if self.pdf_active() => self.pdf_zoom_step(false),
+                Key::Num0 if self.pdf_active() => self.pdf_zoom = None,
                 Key::R => self.reload(),
                 Key::Q => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Key::Escape => {
@@ -532,8 +575,28 @@ impl Gui {
             }
             ui.label(RichText::new(self.dir.display().to_string()).strong());
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.toggle_value(&mut self.wrap, "折り返し")
-                    .on_hover_text("長い行を折り返す (W)");
+                if self.pdf_active() {
+                    if ui.small_button("＋").on_hover_text("拡大 (+)").clicked() {
+                        self.pdf_zoom_step(true);
+                    }
+                    if ui
+                        .selectable_label(self.pdf_zoom.is_none(), "幅に合わせる")
+                        .on_hover_text("ページの幅をウィンドウに合わせる (0)")
+                        .clicked()
+                    {
+                        self.pdf_zoom = None;
+                    }
+                    if ui.small_button("－").on_hover_text("縮小 (-)").clicked() {
+                        self.pdf_zoom_step(false);
+                    }
+                } else {
+                    ui.toggle_value(&mut self.wrap, "折り返し")
+                        .on_hover_text("長い行を折り返す (W)");
+                }
+                if self.format == Some(Format::Pdf) && matches!(self.pdfium, Some(Ok(()))) {
+                    ui.toggle_value(&mut self.page_mode, "ページ表示")
+                        .on_hover_text("PDF をページのまま表示する / 文字だけを表示する (P)");
+                }
                 if ui.button("⟳").on_hover_text("読み直す (F5)").clicked() {
                     self.reload();
                 }
@@ -567,9 +630,14 @@ impl Gui {
                     self.step_match(false);
                 }
                 if !self.searched.is_empty() {
-                    let label = match self.current_match {
-                        Some(i) => format!("{}/{}", i + 1, self.matches.len()),
-                        None => format!("{}件", self.matches.len()),
+                    let (current, total) = match self.pdf.as_ref().filter(|_| self.pdf_active()) {
+                        Some(p) if p.hits_query == self.searched => (p.current_hit, p.hits.len()),
+                        Some(_) => (None, 0),
+                        None => (self.current_match, self.matches.len()),
+                    };
+                    let label = match current {
+                        Some(i) => format!("{}/{total}", i + 1),
+                        None => format!("{total}件"),
                     };
                     ui.label(label);
                 }
@@ -610,10 +678,28 @@ impl Gui {
             if let Some(enc) = self.view.encoding {
                 ui.label(enc);
             }
-            let pages = self.view.page_items.len();
-            if pages > 1 {
-                let cur = self.view.page_of(self.top_item()) + 1;
-                ui.label(format!("{cur}/{pages} ページ"));
+            if self.pdf_active() {
+                let pages = self.pdf.as_ref().map_or(0, |p| p.page_count());
+                if pages > 0 {
+                    ui.label(format!("{}/{pages} ページ", self.pdf_top_page() + 1));
+                }
+                let zoom = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
+                ui.label(format!("{:.0}%", zoom * 100.0));
+            } else {
+                let pages = self.view.page_items.len();
+                if pages > 1 {
+                    let cur = self.view.page_of(self.top_item()) + 1;
+                    ui.label(format!("{cur}/{pages} ページ"));
+                }
+            }
+            if self.format == Some(Format::Pdf)
+                && let Some(Err(e)) = &self.pdfium
+            {
+                ui.weak(format!("（{e}。文字だけを表示しています）"))
+                    .on_hover_text("pdfium のライブラリを wviewer と同じフォルダに置くと、PDF をページのまま表示します");
+            }
+            if let Some(Some(e)) = self.pdf.as_ref().map(|p| p.failed.as_ref()) {
+                ui.weak(format!("（{e}。文字だけを表示しています）"));
             }
             match self.loading {
                 Some(Some((done, total))) => {
@@ -763,6 +849,10 @@ impl Gui {
     fn preview(&mut self, ui: &mut Ui) {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
+            return;
+        }
+        if self.pdf_active() {
+            self.pdf_preview(ui);
             return;
         }
         if self.path.is_none() {
@@ -1085,6 +1175,7 @@ impl eframe::App for Gui {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
+        self.poll_pdf(&ctx);
         if self.grep.searching() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }

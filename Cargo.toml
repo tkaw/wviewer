@@ -13,6 +13,7 @@ egui_system_font_provider = { version = "0.38", optional = true }
 encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"], optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"
 ratatui = "0.30"
@@ -32,4 +33,4 @@ codegen-units = 1
 [features]
 # GUI 版（wviewer --gui）。外すには --no-default-features でビルドする
 default = ["gui"]
-gui = ["dep:eframe", "dep:egui_system_font_provider"]
+gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
