@@ -3,7 +3,6 @@
 //! 描画には pdfium を使う。pdfium は実行時に読み込み、見つからなければ文字だけの表示のままにする。
 //! pdfium の呼び出しはすべて専用のスレッドで行い、描けたページから画面に渡す。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -27,8 +26,20 @@ pub struct PageImage {
 
 enum Request {
     Open(u64, PathBuf),
-    Render { doc: u64, page: usize, width: u32 },
-    Search { doc: u64, query: String },
+    Close(u64),
+    Render {
+        doc: u64,
+        page: usize,
+        width: u32,
+        /// 先読みなら false（後回しにする）
+        urgent: bool,
+    },
+    Search {
+        doc: u64,
+        query: String,
+        /// このページを先に探して、先に知らせる
+        first_page: Option<usize>,
+    },
 }
 
 pub enum Response {
@@ -46,6 +57,8 @@ pub enum Response {
         doc: u64,
         query: String,
         hits: Vec<Hit>,
+        /// false なら一部のページだけの結果（続きが後で届く）
+        complete: bool,
     },
 }
 
@@ -95,16 +108,26 @@ impl Renderer {
         self.next_doc
     }
 
-    pub fn render(&self, doc: u64, page: usize, width: u32) {
+    /// 開いた文書を閉じる。
+    pub fn close(&self, doc: u64) {
+        let _ = self.requests.send(Request::Close(doc));
+    }
+
+    pub fn render(&self, doc: u64, page: usize, width: u32, urgent: bool) {
         let _ = self.requests.send(Request::Render {
             doc,
             page,
             width: width.clamp(16, MAX_RENDER_WIDTH),
+            urgent,
         });
     }
 
-    pub fn search(&self, doc: u64, query: String) {
-        let _ = self.requests.send(Request::Search { doc, query });
+    pub fn search(&self, doc: u64, query: String, first_page: Option<usize>) {
+        let _ = self.requests.send(Request::Search {
+            doc,
+            query,
+            first_page,
+        });
     }
 
     pub fn try_recv(&self) -> Option<Response> {
@@ -150,83 +173,179 @@ fn bind() -> Result<Pdfium, String> {
         .map_err(|_| "pdfium が見つかりません".to_owned())
 }
 
+/// 全ページを検索する時に、一度に探すページ数。
+const SEARCH_CHUNK: usize = 16;
+
+/// 開いたままにしておく文書の数。
+const OPEN_DOCS: usize = 8;
+
+/// 後回しにした仕事（全ページの検索と先読み）。
+enum Deferred {
+    /// 文書、検索語、次に探すページ、ここまでの一致
+    Search(u64, String, usize, Vec<Hit>),
+    Render(u64, usize, u32),
+}
+
 fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -> bool) {
-    let mut doc: Option<(u64, PdfDocument)> = None;
-    while let Ok(first) = requests.recv() {
-        // 溜まった依頼をまとめて受け取り、新しい文書を開いたら古い文書の依頼は捨てる
-        let mut batch = vec![first];
+    // 開いた文書（最後に使ったものが末尾）
+    let mut docs: Vec<(u64, PdfDocument)> = Vec::new();
+    // 後回しにした仕事。新しい依頼がない時に1つずつ行う
+    let mut deferred: std::collections::VecDeque<Deferred> = Default::default();
+    loop {
+        let mut batch = Vec::new();
+        if deferred.is_empty() {
+            match requests.recv() {
+                Ok(r) => batch.push(r),
+                Err(_) => return,
+            }
+        }
         while let Ok(r) = requests.try_recv() {
             batch.push(r);
         }
-        if let Some(i) = batch.iter().rposition(|r| matches!(r, Request::Open(..))) {
-            batch.drain(..i);
-        }
-        // 同じページの描画は最後の依頼だけ、検索も最後の依頼だけ行う
-        let mut renders: Vec<(usize, u32)> = Vec::new();
-        let mut last_width: HashMap<usize, u32> = HashMap::new();
-        let mut search = None;
-        for r in batch {
+        // 開く依頼が続けて来たら（結果を次々に移った時）、最後のものだけ開く
+        let last_open = batch.iter().rposition(|r| matches!(r, Request::Open(..)));
+        let mut urgent: Vec<(u64, usize, u32)> = Vec::new();
+        let mut searches: Vec<(u64, String, Option<usize>)> = Vec::new();
+        for (i, r) in batch.into_iter().enumerate() {
             match r {
                 Request::Open(id, path) => {
-                    doc = None;
+                    if Some(i) != last_open {
+                        continue;
+                    }
                     let opened = pdfium
                         .load_pdf_from_file(&path, None)
                         .map_err(|e| format!("PDF を開けません: {e}"));
                     let sizes = opened.as_ref().map_err(Clone::clone).map(|d| {
-                        d.pages()
-                            .iter()
-                            .map(|p| [p.width().value, p.height().value])
+                        let pages = d.pages();
+                        (0..pages.len())
+                            .map(|p| {
+                                pages
+                                    .page_size(p)
+                                    .map(|r| [r.width().value, r.height().value])
+                                    .unwrap_or([612.0, 792.0])
+                            })
                             .collect::<Vec<_>>()
                     });
                     if !send(Response::Opened(id, sizes)) {
                         return;
                     }
                     if let Ok(d) = opened {
-                        doc = Some((id, d));
+                        docs.push((id, d));
+                        if docs.len() > OPEN_DOCS {
+                            docs.remove(0);
+                        }
                     }
+                }
+                Request::Close(id) => {
+                    docs.retain(|(d, _)| *d != id);
+                    deferred.retain(|j| match j {
+                        Deferred::Search(d, ..) | Deferred::Render(d, ..) => *d != id,
+                    });
                 }
                 Request::Render {
-                    doc: id,
+                    doc,
                     page,
                     width,
-                } if doc.as_ref().is_some_and(|(d, _)| *d == id) => {
-                    if last_width.insert(page, width).is_none() {
-                        renders.push((page, width));
+                    urgent: u,
+                } => {
+                    // 同じページは最後の依頼だけ
+                    urgent.retain(|&(d, p, _)| (d, p) != (doc, page));
+                    deferred.retain(
+                        |j| !matches!(j, Deferred::Render(d, p, _) if (*d, *p) == (doc, page)),
+                    );
+                    if u {
+                        urgent.push((doc, page, width));
+                    } else {
+                        deferred.push_back(Deferred::Render(doc, page, width));
                     }
                 }
-                Request::Search { doc: id, query }
-                    if doc.as_ref().is_some_and(|(d, _)| *d == id) =>
-                {
-                    search = Some(query);
+                Request::Search {
+                    doc,
+                    query,
+                    first_page,
+                } => {
+                    searches.retain(|(d, ..)| *d != doc);
+                    deferred.retain(|j| !matches!(j, Deferred::Search(d, ..) if *d == doc));
+                    searches.push((doc, query, first_page));
                 }
-                _ => {}
             }
         }
-        let Some((id, d)) = &doc else {
-            continue;
+        let find = |docs: &mut Vec<(u64, PdfDocument)>, id: u64| {
+            let i = docs.iter().position(|(d, _)| *d == id)?;
+            let entry = docs.remove(i);
+            docs.push(entry);
+            Some(docs.len() - 1)
         };
-        // 検索は描画より先に（一致箇所へすぐ移れるように）
-        if let Some(query) = search {
-            let hits = search_all(d, &query);
-            if !send(Response::Hits {
-                doc: *id,
-                query,
-                hits,
-            }) {
-                return;
-            }
-        }
-        for (page, _) in renders {
-            let width = last_width[&page];
-            let image = render_page(d, page, width);
+        // 見えているページを描き、飛び先のページだけ先に探す。全ページの検索は後回し
+        for (doc, page, width) in urgent {
+            let image = find(&mut docs, doc).and_then(|i| render_page(&docs[i].1, page, width));
             if !send(Response::Page {
-                doc: *id,
+                doc,
                 page,
                 width,
                 image,
             }) {
                 return;
             }
+        }
+        for (doc, query, first_page) in searches {
+            let Some(i) = find(&mut docs, doc) else {
+                continue;
+            };
+            if let Some(page) = first_page {
+                let hits = search_pages(&docs[i].1, &query, page..page + 1);
+                if !send(Response::Hits {
+                    doc,
+                    query: query.clone(),
+                    hits,
+                    complete: false,
+                }) {
+                    return;
+                }
+            }
+            // 全体の検索は先読みより先に
+            deferred.push_front(Deferred::Search(doc, query, 0, Vec::new()));
+        }
+        // 新しい依頼が来ていなければ、後回しにした仕事を1つだけ行う
+        let Some(job) = deferred.pop_front() else {
+            continue;
+        };
+        let ok = match job {
+            // 全ページの検索は少しずつ行い、合間に新しい依頼（見えるページの描画）を受け付ける
+            Deferred::Search(doc, query, from, mut hits) => match find(&mut docs, doc) {
+                Some(i) => {
+                    let count = docs[i].1.pages().len() as usize;
+                    let to = (from + SEARCH_CHUNK).min(count);
+                    hits.extend(search_pages(&docs[i].1, &query, from..to));
+                    if to < count {
+                        deferred.push_front(Deferred::Search(doc, query, to, hits));
+                        true
+                    } else {
+                        send(Response::Hits {
+                            doc,
+                            query,
+                            hits,
+                            complete: true,
+                        })
+                    }
+                }
+                None => true,
+            },
+            Deferred::Render(doc, page, width) => match find(&mut docs, doc) {
+                Some(i) => {
+                    let image = render_page(&docs[i].1, page, width);
+                    send(Response::Page {
+                        doc,
+                        page,
+                        width,
+                        image,
+                    })
+                }
+                None => true,
+            },
+        };
+        if !ok {
+            return;
         }
     }
 }
@@ -243,13 +362,18 @@ fn render_page(doc: &PdfDocument, page: usize, width: u32) -> Option<PageImage> 
     })
 }
 
-fn search_all(doc: &PdfDocument, query: &str) -> Vec<Hit> {
+fn search_pages(doc: &PdfDocument, query: &str, range: std::ops::Range<usize>) -> Vec<Hit> {
     let mut hits = Vec::new();
     if query.is_empty() {
         return hits;
     }
     let options = PdfSearchOptions::new();
-    for (i, page) in doc.pages().iter().enumerate() {
+    let pages = doc.pages();
+    let end = range.end.min(pages.len() as usize);
+    for i in range.start..end {
+        let Ok(page) = pages.get(i as PdfPageIndex) else {
+            continue;
+        };
         let (w, h) = (page.width().value, page.height().value);
         if w <= 0.0 || h <= 0.0 {
             continue;

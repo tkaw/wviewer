@@ -33,6 +33,8 @@ pub struct Hit {
     pub file: usize,
     /// プレビューでの行番号（0始まり）
     pub line: usize,
+    /// 何ページ目（シート、スライド）にあるか（0始まり）
+    pub page: usize,
     /// 一覧に出す、一致箇所のまわりの文字列
     pub text: String,
 }
@@ -42,7 +44,7 @@ enum Event {
     /// 調べるファイルの数
     Total(usize),
     /// 1ファイル調べ終えた（一致がなくても届く。ファイル一覧の順に届く）
-    File(PathBuf, Vec<(usize, String)>),
+    File(PathBuf, Vec<(usize, usize, String)>),
 }
 
 /// 横断検索の状態。
@@ -147,8 +149,13 @@ impl Grep {
                     }
                     let file = self.files.len();
                     self.files.push(path);
-                    for (line, text) in hits {
-                        self.hits.push(Hit { file, line, text });
+                    for (line, page, text) in hits {
+                        self.hits.push(Hit {
+                            file,
+                            line,
+                            page,
+                            text,
+                        });
                     }
                     if self.hits.len() >= MAX_HITS {
                         self.hits.truncate(MAX_HITS);
@@ -274,8 +281,8 @@ fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     files
 }
 
-/// 1つのファイルを読み、一致した行の番号と、一覧に出す文字列を返す。読めないファイルは飛ばす。
-pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize, String)> {
+/// 1つのファイルを読み、一致した行の番号とページ番号、一覧に出す文字列を返す。読めないファイルは飛ばす。
+pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize, usize, String)> {
     let Ok(format) = loader::detect(path) else {
         return Vec::new();
     };
@@ -285,11 +292,15 @@ pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize,
     let Ok(doc) = loader::load_as(path, format, &mut |_, _| !cancel.load(Ordering::SeqCst)) else {
         return Vec::new();
     };
-    let lines = doc.render().lines;
+    let rendered = doc.render();
+    let (lines, starts) = (&rendered.lines, &rendered.page_starts);
     let q = query.to_lowercase();
-    matching_lines(&lines, query)
+    matching_lines(lines, query)
         .into_iter()
-        .map(|i| (i, snippet(&lines[i], &q)))
+        .map(|i| {
+            let page = starts.partition_point(|&s| s <= i).saturating_sub(1);
+            (i, page, snippet(&lines[i], &q))
+        })
         .collect()
 }
 
@@ -416,6 +427,7 @@ mod tests {
             Hit {
                 file: 0,
                 line: 1,
+                page: 0,
                 text: "りんご 3個".into()
             }
         );

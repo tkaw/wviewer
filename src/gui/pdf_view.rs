@@ -15,8 +15,13 @@ use crate::loader::Format;
 const PAGE_GAP: f32 = 12.0;
 /// 画面の外でもテクスチャを残しておくページ数（前後それぞれ）。
 const KEEP_PAGES: usize = 4;
+/// 横断検索の結果を選んでから、次の結果を先読みするまでの時間（素早く移っている間は読まない）。
+const PREFETCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 拡大率の刻み。
 const ZOOM_STEPS: [f32; 9] = [0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+
+/// 開いておく PDF の数（いま見ているものを除く）。描画スレッドの `OPEN_DOCS` より少なくする。
+const CACHED_PDFS: usize = 5;
 
 /// 開いている PDF のページ表示の状態。
 pub(super) struct PdfState {
@@ -29,12 +34,16 @@ pub(super) struct PdfState {
     pending: HashSet<(usize, u32)>,
     pub hits: Vec<pdf::Hit>,
     pub hits_query: String,
+    /// 一部のページだけの検索結果なら false
+    hits_complete: bool,
     pub current_hit: Option<usize>,
     /// 各ページの上端（最後に全体の高さ）
     pub tops: Vec<f32>,
     layout_key: Option<(u32, u32)>,
     /// 一致が届いたら、このページ以降の最初の一致へ移る
     pub hit_after: Option<usize>,
+    /// 別のファイルに移った時の位置（戻ってきたら、ここから見せる）
+    saved_top: Option<f32>,
 }
 
 impl PdfState {
@@ -48,10 +57,12 @@ impl PdfState {
             pending: HashSet::new(),
             hits: Vec::new(),
             hits_query: String::new(),
+            hits_complete: false,
             current_hit: None,
             tops: Vec::new(),
             layout_key: None,
             hit_after: None,
+            saved_top: None,
         }
     }
 
@@ -80,6 +91,42 @@ impl Gui {
                 .is_some_and(|p| Some(&p.path) == self.path.as_ref() && p.failed.is_none())
     }
 
+    /// 別のファイルを開く前に、いまの PDF を取っておく。
+    pub(super) fn stash_pdf(&mut self, next: &std::path::Path) {
+        if self.pdf.as_ref().is_none_or(|p| p.path == next) {
+            return;
+        }
+        let mut p = self.pdf.take().unwrap();
+        // 開き終えていないものは取っておかない（描画スレッドも、続けて開いた時は最後のものしか開かない）
+        if p.sizes.is_none() || p.failed.is_some() {
+            self.renderer.close(p.doc);
+            return;
+        }
+        // 取っておくのは、見ていたあたりのページの画像だけ
+        let top = p.page_at(self.view_top);
+        p.textures
+            .retain(|&page, _| page + 1 >= top && page <= top + 2);
+        p.pending.clear();
+        p.saved_top = Some(self.view_top);
+        self.pdf_cache.push(p);
+        if self.pdf_cache.len() > CACHED_PDFS {
+            let old = self.pdf_cache.remove(0);
+            self.renderer.close(old.doc);
+        }
+    }
+
+    /// 開き直す時などに、ファイルの PDF の状態を捨てる。
+    pub(super) fn forget_pdf(&mut self, path: &std::path::Path) {
+        if self.pdf.as_ref().is_some_and(|p| p.path == path) {
+            let p = self.pdf.take().unwrap();
+            self.renderer.close(p.doc);
+        }
+        if let Some(i) = self.pdf_cache.iter().position(|p| p.path == path) {
+            let p = self.pdf_cache.remove(i);
+            self.renderer.close(p.doc);
+        }
+    }
+
     /// 表示中のファイルが PDF なら、pdfium でも開く。
     pub(super) fn open_pdf_if_needed(&mut self) {
         if self.format != Some(Format::Pdf) || !matches!(self.pdfium, Some(Ok(()))) {
@@ -91,6 +138,24 @@ impl Gui {
         if self.pdf.as_ref().is_some_and(|p| p.path == path) {
             return;
         }
+        if let Some(i) = self.pdf_cache.iter().position(|p| p.path == path) {
+            let mut p = self.pdf_cache.remove(i);
+            if p.sizes.is_none() {
+                // 先読みで開きかけたもの。描画スレッドが開かずに捨てたかもしれないので開き直す
+                self.renderer.close(p.doc);
+                return self.open_pdf_if_needed();
+            }
+            if self.pdf_jump.is_none() {
+                self.scroll_to_y = p.saved_top.take();
+            }
+            let same_query = p.hits_query == self.searched && p.hits_complete;
+            self.pdf = Some(p);
+            if !same_query {
+                self.pdf_search();
+            }
+            return;
+        }
+        super::trace(|| format!("pdf open {}", path.display()));
         let doc = self.renderer.open(path.clone());
         self.pdf = Some(PdfState::new(doc, path));
         self.pdf_search();
@@ -98,15 +163,25 @@ impl Gui {
 
     /// ページ内検索の語を pdfium にも渡す。
     pub(super) fn pdf_search(&mut self) {
+        let jump = self.pdf_jump.map(|(page, _)| page);
         let Some(p) = &mut self.pdf else {
             return;
         };
         p.hits.clear();
         p.current_hit = None;
         p.hits_query.clear();
+        p.hits_complete = false;
         if !self.searched.is_empty() {
-            self.renderer.search(p.doc, self.searched.clone());
+            self.renderer.search(p.doc, self.searched.clone(), jump);
         }
+    }
+
+    /// 文書を探す（いま見ているものか、取っておいたもの）。
+    fn pdf_state_mut(&mut self, doc: u64) -> Option<&mut PdfState> {
+        if self.pdf.as_ref().is_some_and(|p| p.doc == doc) {
+            return self.pdf.as_mut();
+        }
+        self.pdf_cache.iter_mut().find(|p| p.doc == doc)
     }
 
     pub(super) fn poll_pdf(&mut self, ctx: &egui::Context) {
@@ -117,15 +192,17 @@ impl Gui {
                     self.open_pdf_if_needed();
                 }
                 Response::Opened(doc, result) => {
-                    let Some(p) = self.pdf.as_mut().filter(|p| p.doc == doc) else {
+                    super::trace(|| format!("pdf opened {doc}"));
+                    let Some(p) = self.pdf_state_mut(doc) else {
                         continue;
                     };
                     match result {
                         Ok(sizes) => p.sizes = Some(sizes),
                         Err(e) => p.failed = Some(e),
                     }
-                    // 文字の表示で見ていた位置（横断検索の飛び先など）をページ表示でも保つ
-                    if self.pdf_active() && self.scroll_to_item.is_none() {
+                    // 文字の表示で見ていた位置をページ表示でも保つ（飛び先がない時）
+                    if self.pdf_active() && self.pdf_jump.is_none() && self.scroll_to_item.is_none()
+                    {
                         let item = self.top_text_item();
                         if item > 0 {
                             self.scroll_to_item = Some(item);
@@ -138,10 +215,11 @@ impl Gui {
                     width,
                     image,
                 } => {
-                    let Some(p) = self.pdf.as_mut().filter(|p| p.doc == doc) else {
+                    let Some(p) = self.pdf_state_mut(doc) else {
                         continue;
                     };
                     p.pending.retain(|&(pg, _)| pg != page);
+                    super::trace(|| format!("pdf page {doc}/{page} w{width}"));
                     if let Some(img) = image {
                         let tex = ctx.load_texture(
                             format!("pdf-{doc}-{page}"),
@@ -151,24 +229,107 @@ impl Gui {
                         p.textures.insert(page, (width, tex));
                     }
                 }
-                Response::Hits { doc, query, hits } => {
-                    let Some(p) = self.pdf.as_mut().filter(|p| p.doc == doc) else {
+                Response::Hits {
+                    doc,
+                    query,
+                    hits,
+                    complete,
+                } => {
+                    super::trace(|| format!("pdf hits {doc} {} complete={complete}", hits.len()));
+                    let searched = self.searched.clone();
+                    let Some(p) = self.pdf_state_mut(doc) else {
                         continue;
                     };
-                    if query != self.searched {
+                    if query != searched {
                         continue;
                     }
+                    // 選んでいた一致は、全体の結果が届いても同じ箇所を指すようにする
+                    let current = p.current_hit.map(|i| p.hits[i]);
                     p.hits = hits;
                     p.hits_query = query;
-                    p.current_hit = None;
-                    if let Some(page) = p.hit_after.take()
+                    p.hits_complete = complete;
+                    p.current_hit = current.and_then(|c| p.hits.iter().position(|h| *h == c));
+                    let mut scroll = false;
+                    if let Some(page) = p.hit_after
                         && let Some(i) = p.hits.iter().position(|h| h.page >= page)
                     {
+                        p.hit_after = None;
                         p.current_hit = Some(i);
+                        scroll = true;
+                    }
+                    if scroll && self.pdf.as_ref().is_some_and(|p| p.doc == doc) {
                         self.pdf_scroll_to_hit = true;
                     }
                 }
             }
+        }
+    }
+
+    /// 横断検索の結果を選んだまま少し経ったら、次の結果の PDF を先に開いて描いておく。
+    pub(super) fn prefetch_next_hit(&mut self) {
+        if self.tab != super::LeftTab::Grep || !matches!(self.pdfium, Some(Ok(()))) {
+            return;
+        }
+        let Some(at) = self.hit_selected_at else {
+            return;
+        };
+        if at.elapsed() < PREFETCH_SETTLE {
+            return;
+        }
+        self.hit_selected_at = None;
+        let width = self.pdf_render_width;
+        let current = self.path.clone();
+        let next = self.grep.selected + 1;
+        let Some(hit) = self.grep.hits.get(next) else {
+            return;
+        };
+        let path = self.grep.files[hit.file].clone();
+        let page = hit.page;
+        if Some(&path) == current.as_ref() {
+            // 同じファイルの別のページなら、そのページを描いておく
+            if let Some(p) = &mut self.pdf
+                && p.sizes.as_ref().is_some_and(|s| page < s.len())
+                && !p.textures.contains_key(&page)
+                && width > 0
+                && p.pending.insert((page, width))
+            {
+                self.renderer.render(p.doc, page, width, false);
+            }
+            return;
+        }
+        if crate::loader::detect(&path).ok() != Some(Format::Pdf) {
+            return;
+        }
+        super::trace(|| format!("prefetch {} page {page}", path.display()));
+        let doc = match self.pdf_cache.iter().position(|p| p.path == path) {
+            Some(i) => {
+                let p = &mut self.pdf_cache[i];
+                if p.textures.contains_key(&page) {
+                    return;
+                }
+                p.doc
+            }
+            None => {
+                let doc = self.renderer.open(path.clone());
+                let mut p = PdfState::new(doc, path);
+                // 開き終えたものとして取っておく（大きさは Opened で届く）
+                p.saved_top = None;
+                self.pdf_cache.push(p);
+                if self.pdf_cache.len() > CACHED_PDFS {
+                    let old = self.pdf_cache.remove(0);
+                    self.renderer.close(old.doc);
+                }
+                doc
+            }
+        };
+        if width > 0 {
+            if let Some(p) = self.pdf_cache.iter_mut().find(|p| p.doc == doc) {
+                p.pending.insert((page, width));
+            }
+            self.renderer.render(doc, page, width, false);
+        }
+        if !self.searched.is_empty() {
+            self.renderer.search(doc, self.searched.clone(), Some(page));
         }
     }
 
@@ -264,6 +425,7 @@ impl Gui {
         let fit = (avail - 2.0 * PAGE_GAP) / (max_w * PT);
         self.pdf_fit_zoom = fit;
         let scale = zoom.unwrap_or(fit) * PT;
+        self.pdf_render_width = (max_w * scale * ppp).round() as u32;
         let key = (scale.to_bits(), avail.to_bits());
         if p.layout_key != Some(key) {
             let mut y = PAGE_GAP;
@@ -292,8 +454,30 @@ impl Gui {
             if x > avail * 0.8 {
                 area = area.horizontal_scroll_offset(x - avail * 0.3);
             }
+        } else if let Some((page, rank)) = self.pdf_jump.take() {
+            // 横断検索の結果から開いた：そのページの、何番目かの一致へ
+            self.scroll_to_item = None;
+            self.scroll_to_y = None;
+            self.jump_line = None;
+            let page = page.min(sizes.len() - 1);
+            super::trace(|| format!("pdf jump to page {page}"));
+            let on_page: Vec<usize> = (0..p.hits.len())
+                .filter(|&i| p.hits[i].page == page)
+                .collect();
+            if let Some(&i) = on_page.get(rank).or(on_page.last()) {
+                p.current_hit = Some(i);
+                let hit = p.hits[i];
+                let y = p.tops[page] + hit.rect[1] * sizes[page][1] * scale;
+                area = area.vertical_scroll_offset((y - height * 0.3).max(0.0));
+            } else {
+                if !self.searched.is_empty() {
+                    p.hit_after = Some(page);
+                }
+                area = area.vertical_scroll_offset(p.tops[page] - PAGE_GAP);
+            }
         } else if let Some(item) = self.scroll_to_item.take() {
             let page = self.view.page_of(item).min(sizes.len() - 1);
+            super::trace(|| format!("pdf scroll to page {page}"));
             // そのページに一致があれば、最初の一致へ
             if let Some(i) = p.hits.iter().position(|h| h.page == page) {
                 p.current_hit = Some(i);
@@ -356,7 +540,7 @@ impl Gui {
                 let stale =
                     have.is_none_or(|tw| (tw as f32 - want as f32).abs() > want as f32 * 0.1);
                 if stale && p.pending.insert((page, want)) {
-                    renderer.render(p.doc, page, want);
+                    renderer.render(p.doc, page, want, true);
                 }
                 // 一致した箇所
                 for (i, hit) in p.hits.iter().enumerate().filter(|(_, h)| h.page == page) {
@@ -387,7 +571,7 @@ impl Gui {
             if next < sizes.len() && !p.textures.contains_key(&next) {
                 let want = ((sizes[next][0] * scale * ppp).round() as u32).max(16);
                 if p.pending.insert((next, want)) {
-                    renderer.render(p.doc, next, want);
+                    renderer.render(p.doc, next, want, false);
                 }
             }
             // 遠く離れたページの画像は捨てる

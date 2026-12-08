@@ -28,6 +28,17 @@ const MAX_WRAP_LINES: usize = 20_000;
 /// 読み終えた文書を取っておく数。
 const CACHE_SIZE: usize = 12;
 
+/// 環境変数 WVIEWER_TRACE があれば、時間の測定用に出来事を標準エラーに書く。
+pub(crate) fn trace(what: impl FnOnce() -> String) {
+    use std::sync::OnceLock;
+    static START: OnceLock<Option<std::time::Instant>> = OnceLock::new();
+    let start =
+        START.get_or_init(|| std::env::var_os("WVIEWER_TRACE").map(|_| std::time::Instant::now()));
+    if let Some(t) = start {
+        eprintln!("[{:7.1}ms] {}", t.elapsed().as_secs_f64() * 1000.0, what());
+    }
+}
+
 /// GUI を起動する。`start` はディレクトリかファイル。
 pub fn run(start: PathBuf) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -129,6 +140,14 @@ struct Gui {
     /// 幅に合わせた時の拡大率
     pdf_fit_zoom: f32,
     pdf_scroll_to_hit: bool,
+    /// 取っておいた PDF（最後に見たものが末尾）
+    pdf_cache: Vec<pdf_view::PdfState>,
+    /// 横断検索の結果から開いた時に移るページと、そのページの何番目の一致か
+    pdf_jump: Option<(usize, usize)>,
+    /// いまの幅で描く時のページの幅（ピクセル、先読みに使う）
+    pdf_render_width: u32,
+    /// 横断検索の結果を選んだ時刻（先読みの待ち合わせ）
+    hit_selected_at: Option<std::time::Instant>,
 }
 
 impl Gui {
@@ -174,6 +193,10 @@ impl Gui {
             pdf_zoom: None,
             pdf_fit_zoom: 1.0,
             pdf_scroll_to_hit: false,
+            pdf_cache: Vec::new(),
+            pdf_jump: None,
+            pdf_render_width: 0,
+            hit_selected_at: None,
         };
         gui.open_path(start);
         gui
@@ -228,6 +251,7 @@ impl Gui {
         if !entry.is_dir {
             let path = entry.path.clone();
             self.jump_line = None;
+            self.pdf_jump = None;
             self.open_file(path);
         }
     }
@@ -248,11 +272,9 @@ impl Gui {
             self.apply_jump();
             return;
         }
+        self.stash_pdf(&path);
         self.path = Some(path.clone());
         self.error = None;
-        if self.pdf.as_ref().is_some_and(|p| p.path != path) {
-            self.pdf = None;
-        }
         if let Some(pos) = self.cache.iter().position(|(p, ..)| *p == path) {
             let (p, format, view) = self.cache.remove(pos);
             self.cache.push((p, format, Arc::clone(&view)));
@@ -264,12 +286,20 @@ impl Gui {
         self.loading = Some(None);
         self.format = None;
         self.set_view_empty();
+        // PDF なら、文字を読み終えるのを待たずにページを開いて描く
+        if matches!(self.pdfium, Some(Ok(())))
+            && crate::loader::detect(&path).ok() == Some(Format::Pdf)
+        {
+            self.format = Some(Format::Pdf);
+            self.open_pdf_if_needed();
+        }
         self.worker.request(path);
     }
 
     fn reload(&mut self) {
         if let Some(path) = self.path.take() {
             self.cache.retain(|(p, ..)| *p != path);
+            self.forget_pdf(&path);
             self.open_file(path);
         }
     }
@@ -288,7 +318,8 @@ impl Gui {
         self.view = view;
         self.generation += 1;
         self.textures.clear();
-        if fresh {
+        // ページ表示の PDF は、文字を読み終えても位置を変えない
+        if fresh && !self.pdf_active() {
             self.scroll_to_y = Some(0.0);
         }
         self.rematch();
@@ -314,11 +345,13 @@ impl Gui {
         while let Some(update) = self.worker.try_recv() {
             match update {
                 Update::Partial(format, view, progress) => {
+                    trace(|| format!("text partial {progress:?}"));
                     let fresh = self.view.items.is_empty();
                     self.loading = Some(progress);
                     self.set_view(format, view, fresh);
                 }
                 Update::Done(Ok((format, view))) => {
+                    trace(|| "text done".into());
                     let fresh = self.view.items.is_empty();
                     self.loading = None;
                     if let Some(path) = &self.path {
@@ -404,7 +437,15 @@ impl Gui {
         };
         self.grep.selected = i;
         let path = self.grep.files[hit.file].clone();
+        trace(|| format!("open_hit {i} {} line {}", path.display(), hit.line));
         self.jump_line = Some(hit.line);
+        // 同じページにある一致のうち何番目か（PDF のページ表示で、その一致へ移るため）
+        let rank = self.grep.hits[..i]
+            .iter()
+            .filter(|h| h.file == hit.file && h.page == hit.page)
+            .count();
+        self.pdf_jump = Some((hit.page, rank));
+        self.hit_selected_at = Some(std::time::Instant::now());
         if self.search != self.grep.query {
             self.search = self.grep.query.clone();
             self.rematch();
@@ -1176,6 +1217,10 @@ impl eframe::App for Gui {
         let ctx = ui.ctx().clone();
         self.poll();
         self.poll_pdf(&ctx);
+        self.prefetch_next_hit();
+        if self.hit_selected_at.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(160));
+        }
         if self.grep.searching() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
