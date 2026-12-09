@@ -6,9 +6,103 @@
 //! Linux の Wayland では XWayland で起動して表示する（`prefer_x11`）。
 //! 作れない時（XWayland がない、ランタイムがない等）は `failed` に理由を入れ、文字の表示に戻す。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
+
+/// ページの中でクリックされたリンクの行き先。
+#[derive(Debug, PartialEq)]
+pub enum Link {
+    /// 手元のファイル（`#` の後ろがあれば `fragment`）
+    File {
+        path: PathBuf,
+        fragment: Option<String>,
+    },
+    /// Web などのリンク（OS のブラウザで開く）
+    External(String),
+}
+
+/// リンクの URL を行き先にする。扱わないもの（javascript: など）は None。
+pub fn parse_link(url: &str) -> Option<Link> {
+    if url.len() >= 7 && url[..7].eq_ignore_ascii_case("file://") {
+        let rest = &url[7..];
+        let (rest, fragment) = match rest.split_once('#') {
+            Some((r, f)) => (r, Some(percent_decode(f)).filter(|f| !f.is_empty())),
+            None => (rest, None),
+        };
+        let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
+        // file://localhost/... の形
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        let mut path = percent_decode(rest);
+        // Windows の file:///C:/... の形
+        let b = path.as_bytes();
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+            path.remove(0);
+        }
+        return Some(Link::File {
+            path: PathBuf::from(path),
+            fragment,
+        });
+    }
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        .then(|| Link::External(url.to_owned()))
+}
+
+/// %XX を戻す（UTF-8 として読めない分は置き換える）。
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Web のリンクなどを OS の既定のアプリ（ブラウザ）で開く。
+pub fn open_external(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            // 終わるのを待って片付ける（ゾンビを残さない）
+            std::thread::spawn(move || child.wait());
+        })
+}
 
 /// 見た目で表示する HTML か（拡張子で見る）。
 pub fn is_html(path: &Path) -> bool {
@@ -80,7 +174,6 @@ pub use stub::HtmlView;
 #[cfg(not(feature = "html"))]
 mod stub {
     use super::*;
-    use std::path::PathBuf;
 
     /// html 機能を外してビルドした時の代わり。いつも文字で表示する。
     pub struct HtmlView {
@@ -103,6 +196,10 @@ mod stub {
             Vec::new()
         }
         pub fn take_keys(&mut self, _: &mut egui::RawInput) {}
+        pub fn take_links(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+        pub fn open_fragment(&mut self, _: &Path, _: String) {}
         pub fn end_frame(&mut self) {}
     }
 }
@@ -111,7 +208,6 @@ mod stub {
 mod imp {
     use super::*;
     use std::cell::RefCell;
-    use std::path::PathBuf;
     use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,6 +235,12 @@ mod imp {
         pending_find: Option<(String, usize)>,
         /// WebView の上に落とされたファイル
         dropped: Rc<RefCell<Vec<PathBuf>>>,
+        /// クリックされたリンクの URL
+        links: Rc<RefCell<Vec<String>>>,
+        /// ページを読み終えたので、リンクを横取りするスクリプトを入れる
+        inject: Arc<AtomicBool>,
+        /// 次に開く時に `#` の後ろに付けるもの（リンクの行き先）
+        fragment: Option<(PathBuf, String)>,
         #[cfg(target_os = "linux")]
         pump: Option<webkit::pump::Pump>,
         /// eframe のウィンドウ（X11）と、入力を戻すための接続
@@ -168,6 +270,9 @@ mod imp {
                 refocus: Arc::new(AtomicBool::new(false)),
                 pending_find: None,
                 dropped: Rc::new(RefCell::new(Vec::new())),
+                links: Rc::new(RefCell::new(Vec::new())),
+                inject: Arc::new(AtomicBool::new(false)),
+                fragment: None,
                 #[cfg(target_os = "linux")]
                 pump: None,
                 #[cfg(target_os = "linux")]
@@ -197,7 +302,14 @@ mod imp {
                 ((rect.width() * ppp).round() as u32).max(1),
                 ((rect.height() * ppp).round() as u32).max(1),
             );
-            let url = file_url(path);
+            let mut url = file_url(path);
+            if self.shown.as_deref() != Some(path)
+                && let Some((p, f)) = self.fragment.take()
+                && p == path
+            {
+                url.push('#');
+                url.push_str(&fragment_escape(&f));
+            }
             if self.webview.is_none() {
                 match self.create(frame, ctx, &url, bounds) {
                     Ok(w) => {
@@ -260,10 +372,14 @@ mod imp {
             let dropped = Rc::clone(&self.dropped);
             let ctx_drop = ctx.clone();
             let has = Rc::clone(&self.web_has_keys);
+            let inject = Arc::clone(&self.inject);
+            let links = Rc::clone(&self.links);
+            let ctx_link = ctx.clone();
             let handlers = webkit::Handlers {
                 on_load: Box::new(move |finished, url| {
                     if finished && url != "about:blank" {
                         loaded.store(true, Ordering::Relaxed);
+                        inject.store(true, Ordering::Relaxed);
                     }
                     // 一覧を j/k で送っている途中で HTML を開いても、キーが egui に届くように
                     refocus.store(true, Ordering::Relaxed);
@@ -275,6 +391,14 @@ mod imp {
                 on_drop: Box::new(move |paths| {
                     dropped.borrow_mut().extend(paths);
                     ctx_drop.request_repaint();
+                }),
+                on_link: Box::new(move |url| match link_message(url) {
+                    Some(target) => {
+                        links.borrow_mut().push(target);
+                        ctx_link.request_repaint();
+                        true
+                    }
+                    None => false,
                 }),
             };
             WebView::new(lib, xlib_handle.window, url, bounds, handlers)
@@ -294,12 +418,16 @@ mod imp {
             let ctx_load = ctx.clone();
             let dropped = Rc::clone(&self.dropped);
             let ctx_drop = ctx.clone();
+            let inject = Arc::clone(&self.inject);
+            let (links, links_ipc) = (Rc::clone(&self.links), Rc::clone(&self.links));
+            let (ctx_link, ctx_ipc) = (ctx.clone(), ctx.clone());
             WebViewBuilder::new()
                 .with_url(url)
                 .with_bounds(to_rect(bounds))
                 .with_on_page_load_handler(move |event, url| {
                     if matches!(event, PageLoadEvent::Finished) && url != "about:blank" {
                         loaded.store(true, Ordering::Relaxed);
+                        inject.store(true, Ordering::Relaxed);
                     }
                     // 一覧を j/k で送っている途中で HTML を開いても、キーが egui に届くように
                     refocus.store(true, Ordering::Relaxed);
@@ -312,6 +440,21 @@ mod imp {
                         ctx_drop.request_repaint();
                     }
                     true
+                })
+                // クリックされたリンクは、ページを移らずに wviewer で開く
+                .with_ipc_handler(move |req| {
+                    if let Some(target) = req.body().strip_prefix(LINK_PREFIX) {
+                        links_ipc.borrow_mut().push(target.to_owned());
+                        ctx_ipc.request_repaint();
+                    }
+                })
+                .with_navigation_handler(move |url| match link_message(&url) {
+                    Some(target) => {
+                        links.borrow_mut().push(target);
+                        ctx_link.request_repaint();
+                        false
+                    }
+                    None => true,
                 })
                 .build_as_child(frame)
                 .map_err(|e| format!("WebView を作れません: {e}"))
@@ -393,6 +536,21 @@ mod imp {
             }
         }
 
+        /// クリックされたリンクの URL。
+        pub fn take_links(&mut self) -> Vec<String> {
+            std::mem::take(&mut *self.links.borrow_mut())
+        }
+
+        /// `path` を次に表示する時に、ページの中の `fragment`（id）の場所を出す。
+        /// いま表示しているページなら、すぐに移る。
+        pub fn open_fragment(&mut self, path: &Path, fragment: String) {
+            if self.shown.as_deref() == Some(path) {
+                self.eval(&format!("location.hash = {}", js_string(&fragment)));
+            } else {
+                self.fragment = Some((path.to_path_buf(), fragment));
+            }
+        }
+
         pub fn take_dropped(&mut self) -> Vec<PathBuf> {
             std::mem::take(&mut *self.dropped.borrow_mut())
         }
@@ -409,6 +567,9 @@ mod imp {
         pub fn end_frame(&mut self) {
             if self.refocus.swap(false, Ordering::Relaxed) {
                 self.give_focus_back();
+            }
+            if self.inject.swap(false, Ordering::Relaxed) {
+                self.eval(LINK_JS);
             }
             if self.pending_find.is_some() && self.loaded.load(Ordering::Relaxed) && self.visible {
                 let (q, nth) = self.pending_find.take().unwrap();
@@ -580,6 +741,52 @@ mod imp {
         }
     }
 
+    /// リンクを横取りした時にページから送る印。
+    const LINK_PREFIX: &str = "wviewer-link:";
+
+    /// ページの中のリンクのクリックを横取りして、行き先を wviewer に渡すスクリプト。
+    ///
+    /// 同じページの中（`#` だけが違う）はそのまま動かし、ページ自身が処理したクリックは触らない。
+    /// wry（Windows / macOS）は IPC で、Linux は `wviewer-link:` への移動を止めて受け取る。
+    const LINK_JS: &str = r#"(function () {
+  if (window.__wviewerLinks) return;
+  window.__wviewerLinks = true;
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var u, here;
+    try { u = new URL(a.href, location.href); here = new URL(location.href); } catch (_) { return; }
+    if (u.protocol === 'javascript:') return;
+    if (u.protocol === here.protocol && u.host === here.host && u.pathname === here.pathname
+        && u.search === here.search) return;
+    e.preventDefault();
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage('wviewer-link:' + u.href);
+    } else {
+      location.href = 'wviewer-link:' + encodeURIComponent(u.href);
+    }
+  }, false);
+})();"#;
+
+    /// `wviewer-link:` への移動なら、その行き先。
+    fn link_message(url: &str) -> Option<String> {
+        url.strip_prefix(LINK_PREFIX).map(super::percent_decode)
+    }
+
+    /// URL の `#` の後ろに置けるようにする。
+    fn fragment_escape(f: &str) -> String {
+        let mut out = String::new();
+        for b in f.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~:/?!$&'()*+,;=@".contains(&b) {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        out
+    }
+
     /// ファイルを開く URL（相対パスの画像や CSS も読めるよう、文字列ではなくファイルとして開く）。
     pub(super) fn file_url(path: &Path) -> String {
         let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -654,6 +861,31 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_are_parsed() {
+        assert_eq!(
+            parse_link("file:///tmp/a%20b/%E6%97%A5.html#sec%201"),
+            Some(Link::File {
+                path: PathBuf::from("/tmp/a b/日.html"),
+                fragment: Some("sec 1".into()),
+            })
+        );
+        assert_eq!(
+            parse_link("file:///C:/doc/x.pdf?y=1"),
+            Some(Link::File {
+                path: PathBuf::from("C:/doc/x.pdf"),
+                fragment: None,
+            })
+        );
+        assert_eq!(
+            parse_link("https://example.com/a"),
+            Some(Link::External("https://example.com/a".into()))
+        );
+        assert_eq!(parse_link("javascript:void(0)"), None);
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%e3%81%82"), "あ");
+    }
 
     #[test]
     fn html_is_detected_by_extension() {
