@@ -7,6 +7,8 @@ mod html;
 mod pdf;
 mod pdf_view;
 mod view;
+#[cfg(all(feature = "html", target_os = "linux"))]
+mod webkit;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
