@@ -33,6 +33,8 @@ wry = { version = "0.58", default-features = false, features = ["os-webview", "x
 gtk = { version = "0.19", optional = true }
 libc = { version = "0.2", optional = true }
 x11-dl = { version = "2.21", optional = true }
+# Wayland の上では XWayland（X11）で起動して WebView を埋め込む（eframe と同じ winit）
+winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
 
 [profile.release]
 # 配布用バイナリを小さくする
@@ -46,4 +48,4 @@ default = ["gui", "html"]
 gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
 # GUI 版で HTML を WebView で表示する。Linux ではビルドに libwebkit2gtk-4.1-dev が要る。
 # 外すには --no-default-features --features gui でビルドする（HTML は文字で表示する）
-html = ["gui", "dep:wry", "dep:gtk", "dep:libc", "dep:x11-dl"]
+html = ["gui", "dep:wry", "dep:gtk", "dep:libc", "dep:x11-dl", "dep:winit"]

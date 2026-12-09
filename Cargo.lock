@@ -6658,6 +6658,7 @@ dependencies = [
  "toml",
  "unicode-segmentation",
  "unicode-width",
+ "winit",
  "wry",
  "x11-dl",
  "zip",

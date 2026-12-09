@@ -42,7 +42,20 @@ pub(crate) fn trace(what: impl FnOnce() -> String) {
 
 /// GUI を起動する。`start` はディレクトリかファイル。
 pub fn run(start: PathBuf) -> Result<(), String> {
-    let options = eframe::NativeOptions {
+    // Linux の Wayland では HTML の WebView を埋め込めないので、XWayland（X11）で起動する。
+    // X11 につなげなければ Wayland のまま起動し直す（HTML は文字で表示する）
+    if html::prefer_x11() {
+        match run_with(start.clone(), true) {
+            Err(e) => trace(|| format!("X11 で起動できないので Wayland で起動します: {e}")),
+            ok => return ok,
+        }
+    }
+    run_with(start, false)
+}
+
+fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
+    #[allow(unused_mut)]
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("wviewer")
             .with_inner_size([1200.0, 800.0])
@@ -51,6 +64,13 @@ pub fn run(start: PathBuf) -> Result<(), String> {
         system_font_fallback: false,
         ..Default::default()
     };
+    #[cfg(all(feature = "html", target_os = "linux"))]
+    if _x11 {
+        options.event_loop_builder = Some(Box::new(|builder| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            builder.with_x11();
+        }));
+    }
     eframe::run_native(
         "wviewer",
         options,
