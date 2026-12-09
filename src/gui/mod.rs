@@ -23,6 +23,7 @@ use eframe::egui::{
 
 use crate::grep::Grep;
 use crate::loader::Format;
+use crate::positions::{Position, Positions};
 use view::{Kind, View};
 use worker::{Update, Worker};
 
@@ -174,6 +175,10 @@ struct Gui {
 
     /// HTML を見た目通りに表示する WebView
     html: html::HtmlView,
+    /// ファイルごとに最後に読んだ位置
+    positions: Positions,
+    /// 開いたファイルで、まだ戻っていない前の位置
+    resume: Option<Position>,
     /// この描画で WebView を置く場所（HTML を見た目で表示していなければ None）
     html_rect: Option<Rect>,
 }
@@ -226,6 +231,8 @@ impl Gui {
             pdf_render_width: 0,
             hit_selected_at: None,
             html: html::HtmlView::new(),
+            positions: Positions::load(),
+            resume: None,
             html_rect: None,
         };
         gui.open_path(start);
@@ -328,9 +335,21 @@ impl Gui {
             self.apply_jump();
             return;
         }
+        self.remember_position();
         self.stash_pdf(&path);
         self.path = Some(path.clone());
         self.error = None;
+        // 横断検索の結果から開いた時は、その一致へ移る（前の位置には戻らない）
+        self.resume = if self.jump_line.is_none() {
+            self.positions.get(&path)
+        } else {
+            None
+        };
+        if let Some(y) = self.resume.and_then(|r| r.html_y)
+            && html::is_html(&path)
+        {
+            self.html.restore_scroll(&path, y);
+        }
         if let Some(pos) = self.cache.iter().position(|(p, ..)| *p == path) {
             let (p, format, view) = self.cache.remove(pos);
             self.cache.push((p, format, Arc::clone(&view)));
@@ -381,6 +400,88 @@ impl Gui {
         self.rematch();
         self.open_pdf_if_needed();
         self.apply_jump();
+    }
+
+    /// 文字の表示で、前に読んでいた行が読めたら、そこへ移る。
+    fn apply_resume_text(&mut self) {
+        let Some(r) = self.resume else {
+            return;
+        };
+        if r.line == 0 {
+            self.resume = None;
+            return;
+        }
+        let reached = self.view.items.last().is_some_and(|i| i.line >= r.line);
+        if !reached && self.loading.is_some() {
+            return;
+        }
+        let item = self.view.item_at_line(r.line);
+        if let Some(&top) = self.layout.tops.get(item) {
+            self.scroll_to_y = Some(top);
+            self.scroll_to_item = None;
+        }
+        self.resume = None;
+    }
+
+    /// いま開いているファイルの、読んでいる位置を覚える。
+    fn remember_position(&mut self) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        // まだ前の位置に戻っていない（すぐ別のファイルに移った）なら、前の位置のまま
+        if self.resume.is_some() || self.error.is_some() {
+            return;
+        }
+        let old = self.positions.get(&path).unwrap_or_default();
+        let pos = if self.html_active() {
+            let Some(y) = self.html.scroll_y(&path) else {
+                return;
+            };
+            Position {
+                html_y: Some(y),
+                ..old
+            }
+        } else if self.pdf_active() {
+            let Some(p) = &self.pdf else {
+                return;
+            };
+            if p.tops.len() < 2 {
+                return;
+            }
+            let page = p.page_at(self.view_top);
+            let (top, bottom) = (p.tops[page], p.tops[page + 1]);
+            let frac = ((self.view_top - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+            let line = self
+                .view
+                .page_items
+                .get(page)
+                .and_then(|&i| self.view.items.get(i))
+                .map_or(old.line, |i| i.line);
+            Position {
+                line,
+                page: Some((page, frac)),
+                ..old
+            }
+        } else {
+            if self.view.items.is_empty() || self.layout.tops.is_empty() {
+                return;
+            }
+            let item = self
+                .layout
+                .tops
+                .partition_point(|&t| t <= self.view_top + 0.5)
+                .saturating_sub(1)
+                .min(self.view.items.len() - 1);
+            let line = self.view.items[item].line;
+            let page = (self.format == Some(Format::Pdf)).then(|| (self.view.page_of(item), 0.0));
+            Position {
+                line,
+                page: page.or(old.page.filter(|_| line == old.line)),
+                ..old
+            }
+        };
+        self.positions.set(&path, pos);
+        self.positions.save();
     }
 
     /// 横断検索の結果から開いた時、その行へ移る。
@@ -980,6 +1081,8 @@ impl Gui {
             return;
         }
         if self.html_active() {
+            // 前の位置へは WebView の側で戻る
+            self.resume = None;
             // WebView はこの場所に重ねて置く（描画の終わりで）
             let rect = ui.available_rect_before_wrap();
             ui.allocate_rect(rect, Sense::hover());
@@ -996,6 +1099,7 @@ impl Gui {
         let width = (ui.available_width() - style.scrollbar).max(100.0);
         let height = ui.available_height();
         self.compute_layout(ui, &style, width, height);
+        self.apply_resume_text();
 
         let mut area = ScrollArea::both()
             .id_salt(("preview", self.path.clone()))
@@ -1313,6 +1417,11 @@ impl Gui {
 }
 
 impl eframe::App for Gui {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.remember_position();
+        self.positions.save();
+    }
+
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.html.take_keys(raw_input);
     }

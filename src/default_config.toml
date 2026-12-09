@@ -21,6 +21,9 @@ ambiguous_wide = false
 # 画像の表示方式: "auto"（端末に問い合わせる）、"kitty"、"sixel"、"iterm2"、"blocks"、"off"
 # 環境変数 WVIEWER_IMAGE があればそちらが優先されます
 image = "auto"
+# ファイルごとに最後に読んだ位置（スクロール位置、PDF のページなど）を覚え、次に開いた時にそこから表示する
+# 覚えた位置は ~/.local/state/wviewer/positions.tsv（Windows は %LOCALAPPDATA%\wviewer\positions.tsv）
+remember_position = true
 
 [colors]
 # 色は "red"、"light blue"、"dark gray" などの名前、"#rrggbb"、0〜255 の番号で書けます

@@ -200,6 +200,10 @@ mod stub {
             Vec::new()
         }
         pub fn open_fragment(&mut self, _: &Path, _: String) {}
+        pub fn restore_scroll(&mut self, _: &Path, _: f32) {}
+        pub fn scroll_y(&self, _: &Path) -> Option<f32> {
+            None
+        }
         pub fn end_frame(&mut self) {}
     }
 }
@@ -237,6 +241,10 @@ mod imp {
         dropped: Rc<RefCell<Vec<PathBuf>>>,
         /// クリックされたリンクの URL
         links: Rc<RefCell<Vec<String>>>,
+        /// ページから知らされた縦のスクロール量
+        page_y: Rc<std::cell::Cell<Option<f32>>>,
+        /// 読み終えたら戻す縦のスクロール量（前に読んでいた位置）
+        restore_y: Option<(PathBuf, f32)>,
         /// ページを読み終えたので、リンクを横取りするスクリプトを入れる
         inject: Arc<AtomicBool>,
         /// 次に開く時に `#` の後ろに付けるもの（リンクの行き先）
@@ -271,6 +279,8 @@ mod imp {
                 pending_find: None,
                 dropped: Rc::new(RefCell::new(Vec::new())),
                 links: Rc::new(RefCell::new(Vec::new())),
+                page_y: Rc::new(std::cell::Cell::new(None)),
+                restore_y: None,
                 inject: Arc::new(AtomicBool::new(false)),
                 fragment: None,
                 #[cfg(target_os = "linux")]
@@ -329,6 +339,7 @@ mod imp {
             let webview = self.webview.as_ref().unwrap();
             if self.shown.as_deref() != Some(path) {
                 self.loaded.store(false, Ordering::Relaxed);
+                self.page_y.set(None);
                 load_url(webview, &url);
                 self.shown = Some(path.to_path_buf());
             }
@@ -374,6 +385,7 @@ mod imp {
             let has = Rc::clone(&self.web_has_keys);
             let inject = Arc::clone(&self.inject);
             let links = Rc::clone(&self.links);
+            let page_y = Rc::clone(&self.page_y);
             let ctx_link = ctx.clone();
             let handlers = webkit::Handlers {
                 on_load: Box::new(move |finished, url| {
@@ -392,14 +404,7 @@ mod imp {
                     dropped.borrow_mut().extend(paths);
                     ctx_drop.request_repaint();
                 }),
-                on_link: Box::new(move |url| match link_message(url) {
-                    Some(target) => {
-                        links.borrow_mut().push(target);
-                        ctx_link.request_repaint();
-                        true
-                    }
-                    None => false,
-                }),
+                on_link: Box::new(move |url| receive(url, &links, &page_y, &ctx_link)),
             };
             WebView::new(lib, xlib_handle.window, url, bounds, handlers)
                 .map_err(|e| format!("WebView を作れません: {e}"))
@@ -420,6 +425,7 @@ mod imp {
             let ctx_drop = ctx.clone();
             let inject = Arc::clone(&self.inject);
             let (links, links_ipc) = (Rc::clone(&self.links), Rc::clone(&self.links));
+            let (page_y, page_y_ipc) = (Rc::clone(&self.page_y), Rc::clone(&self.page_y));
             let (ctx_link, ctx_ipc) = (ctx.clone(), ctx.clone());
             WebViewBuilder::new()
                 .with_url(url)
@@ -443,19 +449,9 @@ mod imp {
                 })
                 // クリックされたリンクは、ページを移らずに wviewer で開く
                 .with_ipc_handler(move |req| {
-                    if let Some(target) = req.body().strip_prefix(LINK_PREFIX) {
-                        links_ipc.borrow_mut().push(target.to_owned());
-                        ctx_ipc.request_repaint();
-                    }
+                    receive(req.body(), &links_ipc, &page_y_ipc, &ctx_ipc);
                 })
-                .with_navigation_handler(move |url| match link_message(&url) {
-                    Some(target) => {
-                        links.borrow_mut().push(target);
-                        ctx_link.request_repaint();
-                        false
-                    }
-                    None => true,
-                })
+                .with_navigation_handler(move |url| !receive(&url, &links, &page_y, &ctx_link))
                 .build_as_child(frame)
                 .map_err(|e| format!("WebView を作れません: {e}"))
         }
@@ -551,6 +547,23 @@ mod imp {
             }
         }
 
+        /// `path` を次に読み終えたら、縦のスクロール量 `y` の位置へ戻す。
+        /// `#` 付きのリンクで開く時は、そちらを優先する。
+        pub fn restore_scroll(&mut self, path: &Path, y: f32) {
+            if self.fragment.as_ref().is_some_and(|(p, _)| p == path) {
+                return;
+            }
+            self.restore_y = Some((path.to_path_buf(), y));
+        }
+
+        /// `path` を表示していれば、その縦のスクロール量。
+        pub fn scroll_y(&self, path: &Path) -> Option<f32> {
+            if self.shown.as_deref() != Some(path) {
+                return None;
+            }
+            self.page_y.get()
+        }
+
         pub fn take_dropped(&mut self) -> Vec<PathBuf> {
             std::mem::take(&mut *self.dropped.borrow_mut())
         }
@@ -569,7 +582,14 @@ mod imp {
                 self.give_focus_back();
             }
             if self.inject.swap(false, Ordering::Relaxed) {
-                self.eval(LINK_JS);
+                self.eval(PAGE_JS);
+                if let Some((p, y)) = self.restore_y.take() {
+                    if self.shown.as_ref() == Some(&p) {
+                        self.eval(&format!("window.scrollTo(0, {y})"));
+                    } else {
+                        self.restore_y = Some((p, y));
+                    }
+                }
             }
             if self.pending_find.is_some() && self.loaded.load(Ordering::Relaxed) && self.visible {
                 let (q, nth) = self.pending_find.take().unwrap();
@@ -741,16 +761,24 @@ mod imp {
         }
     }
 
-    /// リンクを横取りした時にページから送る印。
+    /// ページから wviewer に送る知らせの印。
     const LINK_PREFIX: &str = "wviewer-link:";
+    const SCROLL_PREFIX: &str = "wviewer-scroll:";
 
-    /// ページの中のリンクのクリックを横取りして、行き先を wviewer に渡すスクリプト。
+    /// ページを読み終えたら入れるスクリプト。
     ///
-    /// 同じページの中（`#` だけが違う）はそのまま動かし、ページ自身が処理したクリックは触らない。
-    /// wry（Windows / macOS）は IPC で、Linux は `wviewer-link:` への移動を止めて受け取る。
-    const LINK_JS: &str = r#"(function () {
-  if (window.__wviewerLinks) return;
-  window.__wviewerLinks = true;
+    /// - リンクのクリックを横取りして、行き先を wviewer に渡す。同じページの中（`#` だけが違う）は
+    ///   そのまま動かし、ページ自身が処理したクリックは触らない。
+    /// - スクロールが止まったら、その位置を知らせる（次に開いた時に続きから見せるため）。
+    ///
+    /// wry（Windows / macOS）は IPC で、Linux は `wviewer-…:` への移動を止めて受け取る。
+    const PAGE_JS: &str = r#"(function () {
+  if (window.__wviewer) return;
+  window.__wviewer = true;
+  function send(m) {
+    if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(m);
+    else location.href = m;
+  }
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0) return;
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
@@ -761,17 +789,35 @@ mod imp {
     if (u.protocol === here.protocol && u.host === here.host && u.pathname === here.pathname
         && u.search === here.search) return;
     e.preventDefault();
-    if (window.ipc && window.ipc.postMessage) {
-      window.ipc.postMessage('wviewer-link:' + u.href);
-    } else {
-      location.href = 'wviewer-link:' + encodeURIComponent(u.href);
-    }
+    send('wviewer-link:' + encodeURIComponent(u.href));
   }, false);
+  var timer = null;
+  window.addEventListener('scroll', function () {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () {
+      timer = null;
+      send('wviewer-scroll:' + Math.round(window.scrollY));
+    }, 300);
+  }, { passive: true });
 })();"#;
 
-    /// `wviewer-link:` への移動なら、その行き先。
-    fn link_message(url: &str) -> Option<String> {
-        url.strip_prefix(LINK_PREFIX).map(super::percent_decode)
+    /// ページからの知らせを受け取る。知らせだったら true（ページは移らない）。
+    fn receive(
+        msg: &str,
+        links: &RefCell<Vec<String>>,
+        page_y: &std::cell::Cell<Option<f32>>,
+        ctx: &egui::Context,
+    ) -> bool {
+        if let Some(target) = msg.strip_prefix(LINK_PREFIX) {
+            links.borrow_mut().push(super::percent_decode(target));
+            ctx.request_repaint();
+            true
+        } else if let Some(y) = msg.strip_prefix(SCROLL_PREFIX) {
+            page_y.set(y.parse::<f32>().ok().filter(|y| y.is_finite()));
+            true
+        } else {
+            false
+        }
     }
 
     /// URL の `#` の後ろに置けるようにする。

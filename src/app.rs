@@ -8,6 +8,7 @@ use crate::grep::Grep;
 use crate::images::Images;
 use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
+use crate::positions::{Position, Positions};
 use crate::preview_cache::{Preview, PreviewCache};
 
 /// ファイルを選んだ後、読み込みが終わるのを待つ時間。これより速く読めるファイルは
@@ -84,6 +85,10 @@ pub struct App {
     last_switch: Option<Instant>,
     /// 選択が止まるのを待っている読み込み（ファイルと、読み込みを始める時刻）
     deferred: Option<(PathBuf, Instant)>,
+    /// ファイルごとに最後に読んだ位置
+    positions: Positions,
+    /// 読み込みが進んだら戻る、前に読んでいた行
+    resume_line: Option<usize>,
 }
 
 impl App {
@@ -126,6 +131,8 @@ impl App {
             input_pending: false,
             last_switch: None,
             deferred: None,
+            positions: Positions::load(),
+            resume_line: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -192,8 +199,14 @@ impl App {
 
     /// `path` をプレビューに読み込む。None ならプレビューを空にする。
     fn open_preview(&mut self, path: Option<PathBuf>) {
+        self.remember_position();
         self.stash_preview();
         self.jump_line = None;
+        self.resume_line = path
+            .as_deref()
+            .and_then(|p| self.positions.get(p))
+            .map(|p| p.line)
+            .filter(|&l| l > 0);
         self.preview_scroll = 0;
         self.preview_hscroll = 0;
         self.page_starts.clear();
@@ -216,6 +229,7 @@ impl App {
             Some(path) => {
                 if let Some(preview) = self.cache.take(&path) {
                     self.restore_preview(preview);
+                    self.apply_resume();
                     return;
                 }
                 // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける。
@@ -326,6 +340,7 @@ impl App {
             }
             self.search.find_all(&self.preview_lines);
             self.apply_jump();
+            self.apply_resume();
         }
         changed
     }
@@ -342,6 +357,50 @@ impl App {
         if self.loading.is_none() {
             self.jump_line = None;
         }
+    }
+
+    /// 前に読んでいた行が読めたら、そこへ移る。横断検索で移る時は戻らない。
+    fn apply_resume(&mut self) {
+        let Some(line) = self.resume_line else {
+            return;
+        };
+        if self.jump_line.is_some() {
+            self.resume_line = None;
+            return;
+        }
+        if line + self.height <= self.preview_lines.len() || self.loading.is_none() {
+            self.scroll_to(line as isize, self.height);
+            self.resume_line = None;
+        }
+    }
+
+    /// いまのプレビューの位置を覚える（まだ前の位置に戻っていない時は、前の位置のまま）。
+    fn remember_position(&mut self) {
+        let Some(path) = self.preview_path.clone() else {
+            return;
+        };
+        if self.resume_line.is_some() || self.format.is_none() {
+            return;
+        }
+        let line = self.preview_scroll;
+        let old = self.positions.get(&path);
+        if old.map_or(0, |o| o.line) == line {
+            return;
+        }
+        self.positions.set(
+            &path,
+            Position {
+                line,
+                ..Default::default()
+            },
+        );
+        self.positions.save();
+    }
+
+    /// 終わる時に、いまの位置を書き出す。
+    pub fn on_exit(&mut self) {
+        self.remember_position();
+        self.positions.save();
     }
 
     /// 横断検索の結果で選んでいる一致を、プレビューに出す。
@@ -793,6 +852,29 @@ mod tests {
         std::fs::write(dir.join("b.pdf"), b"\x7fELF\x00").unwrap();
         let app = App::new(&dir).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn reopening_a_file_resumes_where_reading_stopped() {
+        let (dir, mut app) = setup("resume");
+        let long: String = (0..100).map(|i| format!("{i}\n")).collect();
+        std::fs::write(dir.join("long.txt"), long).unwrap();
+        app.height = 10;
+        let path = dir.join("long.txt");
+        app.open_preview(Some(path.clone()));
+        app.wait_loading(Duration::from_secs(5));
+        app.scroll_to(42, 10);
+        app.open_preview(Some(dir.join("a.txt")));
+        assert_eq!(app.preview_scroll, 0);
+        app.cache = PreviewCache::default();
+        app.open_preview(Some(path.clone()));
+        app.wait_loading(Duration::from_secs(5));
+        assert_eq!(app.preview_scroll, 42);
+        // 先頭に戻して離れたら、次は先頭から
+        app.scroll_to(0, 10);
+        app.open_preview(Some(dir.join("a.txt")));
+        assert!(app.positions.get(&path).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

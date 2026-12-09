@@ -77,6 +77,15 @@ wviewer --print-config > ~/.config/wviewer/config.toml
 - 結果一覧で `Backspace` / `h` を押すとファイル一覧に戻ります。`F` の後に何も入れずに `Enter` を押すと、前回の結果をもう一度開きます。
 - 隠しファイル（`.` で始まるもの）は、設定の `show_hidden` が有効な時だけ探します。一致が 10,000 件を超えたら打ち切ります。
 
+### 続きから読む
+
+ファイルごとに最後に読んでいた位置を覚えておき、次にそのファイルを開くとそこから表示します（TUI・GUI の両方）。
+文字の表示では行、GUI の PDF のページ表示ではページとその中の位置、HTML の見た目の表示ではスクロール位置を覚えます。
+先頭に戻してから離れたファイルは忘れます。横断検索の結果から開いた時は、一致した箇所を優先します。
+
+覚えた位置は `~/.local/state/wviewer/positions.tsv`（`$XDG_STATE_HOME` があればその下、Windows は `%LOCALAPPDATA%\wviewer\positions.tsv`）に、
+新しく読んだものから 1,000 件まで保存します。覚えないようにするには、設定の `remember_position = false` にします。
+
 ## 設定ファイル
 
 `~/.config/wviewer/config.toml`（Windows は `%APPDATA%\wviewer\config.toml`、環境変数 `WVIEWER_CONFIG` で場所を指定可）に書きます。
