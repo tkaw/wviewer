@@ -124,6 +124,10 @@ lib! {
     webkit_web_view_load_uri: fn(Ptr, *const c_char);
     webkit_web_view_get_uri: fn(Ptr) -> *const c_char;
     webkit_web_view_run_javascript: fn(Ptr, *const c_char, Ptr, Ptr, Ptr);
+    webkit_navigation_policy_decision_get_navigation_action: fn(Ptr) -> Ptr;
+    webkit_navigation_action_get_request: fn(Ptr) -> Ptr;
+    webkit_uri_request_get_uri: fn(Ptr) -> *const c_char;
+    webkit_policy_decision_ignore: fn(Ptr);
 }
 
 /// WebKitGTK を読み込む（2 回目からは前の結果を返す）。
@@ -182,6 +186,36 @@ type OnLoad = Box<dyn Fn(bool, String)>;
 type OnKey = Box<dyn Fn(Key) -> bool>;
 type OnPress = Box<dyn Fn()>;
 type OnDrop = Rc<Dropper>;
+type OnLink = Box<dyn Fn(&str) -> bool>;
+
+/// ページの移動を決める時。`on_link` が true を返した移動は止める。
+unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> GBool {
+    // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION = 0、NEW_WINDOW_ACTION = 1
+    if kind != 0 && kind != 1 {
+        return 0;
+    }
+    let f = unsafe { &*data.cast::<OnLink>() };
+    let lib = lib_unchecked();
+    unsafe {
+        let action = (lib.webkit_navigation_policy_decision_get_navigation_action)(decision);
+        if action.is_null() {
+            return 0;
+        }
+        let req = (lib.webkit_navigation_action_get_request)(action);
+        if req.is_null() {
+            return 0;
+        }
+        let uri = (lib.webkit_uri_request_get_uri)(req);
+        if uri.is_null() {
+            return 0;
+        }
+        if f(&CStr::from_ptr(uri).to_string_lossy()) {
+            (lib.webkit_policy_decision_ignore)(decision);
+            return 1;
+        }
+    }
+    0
+}
 
 unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
     let f = unsafe { &*data.cast::<OnLoad>() };
@@ -327,6 +361,8 @@ pub struct Handlers {
     pub on_key: Box<dyn Fn(Key) -> bool>,
     pub on_button_press: Box<dyn Fn()>,
     pub on_drop: Box<dyn Fn(Vec<PathBuf>)>,
+    /// ページを移ろうとした時に URL を受け取り、止めるなら true を返す
+    pub on_link: Box<dyn Fn(&str) -> bool>,
 }
 
 impl WebView {
@@ -411,6 +447,13 @@ impl WebView {
                 c"drag-drop",
                 on_drag_drop as *const () as Ptr,
                 dropper,
+            );
+            connect::<OnLink>(
+                lib,
+                view,
+                c"decide-policy",
+                on_decide_policy as *const () as Ptr,
+                h.on_link,
             );
             (lib.gtk_box_pack_start)(vbox, view, 1, 1, 0);
             (lib.webkit_web_view_load_uri)(view, url.as_ptr());

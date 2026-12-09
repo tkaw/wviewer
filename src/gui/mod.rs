@@ -256,6 +256,32 @@ impl Gui {
         }
     }
 
+    /// HTML の中のリンクの行き先を開く。手元のファイルは wviewer で、Web は OS のブラウザで開く。
+    fn follow_link(&mut self, url: &str) {
+        match html::parse_link(url) {
+            Some(html::Link::File { path, fragment }) => {
+                if !path.exists() {
+                    self.message = format!("リンク先が見つかりません: {}", path.display());
+                    return;
+                }
+                if let Some(f) = fragment
+                    && html::is_html(&path)
+                {
+                    self.html.open_fragment(&path, f);
+                }
+                self.tab = LeftTab::Files;
+                self.open_path(&path);
+            }
+            Some(html::Link::External(url)) => {
+                self.message = match html::open_external(&url) {
+                    Ok(()) => format!("ブラウザで開きました: {url}"),
+                    Err(e) => format!("{url} をブラウザで開けません: {e}"),
+                };
+            }
+            None => self.message = format!("このリンクは開けません: {url}"),
+        }
+    }
+
     fn change_dir(&mut self, dir: PathBuf) {
         let dir = dir.canonicalize().unwrap_or(dir);
         match list_dir(&dir) {
@@ -1314,6 +1340,10 @@ impl eframe::App for Gui {
         if let Some(p) = dropped.into_iter().chain(self.html.take_dropped()).next() {
             self.tab = LeftTab::Files;
             self.open_path(&p);
+        }
+        // HTML の中でクリックされたリンク
+        if let Some(url) = self.html.take_links().pop() {
+            self.follow_link(&url);
         }
         self.handle_keys(&ctx);
 

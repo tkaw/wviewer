@@ -167,6 +167,8 @@ Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` 
 `.html` / `.htm` / `.xhtml` のファイルは、OS に入っているブラウザのエンジンで表示します
 （Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK）。CSS や画像などの相対パスもそのまま読み込みます。
 
+- ページの中のリンクをクリックすると、行き先を wviewer で開きます。手元のファイル（HTML・PDF・Markdown など）は一覧もそのフォルダに移り、
+  `#` 付きのリンクはその場所を表示します。Web のリンク（http / https / mailto）は OS のブラウザで開きます。
 - 文書内検索（`Ctrl+F` → `Enter`、`n` / `N`）はページの中を探して選びます。横断検索の結果から開くと、その語の箇所に移ります。
 - `Space` / `PageDown` などのキーでページを送れます。ページをクリックすると、キー入力はページの側（矢印でのスクロールなど）に移り、一覧をクリックすると戻ります。
 - `P` か右上の「見た目で表示」で、これまでどおりの文字（HTML のソース）の表示に切り替えられます。
