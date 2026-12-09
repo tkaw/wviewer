@@ -24,13 +24,12 @@ unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# GUI 版で HTML を見た目通りに表示するための WebView（OS のブラウザエンジン）
+# GUI 版で HTML を見た目通りに表示するための WebView（OS のブラウザエンジン）。
+# Linux では wry を使わず、WebKitGTK を実行時に読み込む（src/gui/webkit.rs）ので、ビルドに開発用パッケージは要らない
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 wry = { version = "0.58", default-features = false, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Linux の WebView は WebKitGTK。GTK のイベントは eframe のイベントループとは別に回す
-wry = { version = "0.58", default-features = false, features = ["os-webview", "x11"], optional = true }
-gtk = { version = "0.19", optional = true }
 libc = { version = "0.2", optional = true }
 x11-dl = { version = "2.21", optional = true }
 # Wayland の上では XWayland（X11）で起動して WebView を埋め込む（eframe と同じ winit）
@@ -46,6 +45,6 @@ codegen-units = 1
 # GUI 版（wviewer --gui）。外すには --no-default-features でビルドする
 default = ["gui", "html"]
 gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
-# GUI 版で HTML を WebView で表示する。Linux ではビルドに libwebkit2gtk-4.1-dev が要る。
-# 外すには --no-default-features --features gui でビルドする（HTML は文字で表示する）
-html = ["gui", "dep:wry", "dep:gtk", "dep:libc", "dep:x11-dl", "dep:winit"]
+# GUI 版で HTML を WebView で表示する。Linux では実行時に WebKitGTK（libwebkit2gtk-4.1-0）があれば使い、
+# なければ文字で表示する。外すには --no-default-features --features gui でビルドする
+html = ["gui", "dep:wry", "dep:libc", "dep:x11-dl", "dep:winit"]

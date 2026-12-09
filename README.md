@@ -21,13 +21,13 @@ PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する�
 | Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
 
 Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
-GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください（HTML の表示に WebKitGTK を使うので、`libwebkit2gtk-4.1-0` が要ります）。
+GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください（HTML を見た目どおりに表示するには `libwebkit2gtk-4.1-0` が要ります。なければ HTML は文字で表示します）。
 macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer libpdfium.dylib` を実行してください。
 
 ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
 GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
-Linux で GUI 版をビルドするには WebKitGTK の開発用パッケージが要ります（Ubuntu / Debian なら `sudo apt install libwebkit2gtk-4.1-dev`）。
-入れずにビルドするなら `--no-default-features --features gui` を付けてください（HTML は文字で表示します）。
+Linux でも WebKitGTK や GTK の開発用パッケージなしでビルドできます。HTML の表示に使う WebKitGTK は起動後に探して読み込み、
+入っていれば見た目どおりに、なければ文字で表示します（Ubuntu / Debian なら `sudo apt install libwebkit2gtk-4.1-0`）。
 手元で試すときは `cargo run --release -- --gui` のようにリリースビルドで動かすと、大きなファイルでも軽く動きます。
 
 ## 使い方
@@ -172,7 +172,7 @@ Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` 
 - `P` か右上の「見た目で表示」で、これまでどおりの文字（HTML のソース）の表示に切り替えられます。
 - Linux の WebView は X11 の窓にしか埋め込めないため、Wayland のデスクトップでは XWayland で起動して表示します（XWayland と `libxkbcommon-x11` が要ります。たいていのデスクトップには入っています）。
   XWayland を使わず Wayland のまま起動したい時は、環境変数 `WVIEWER_WAYLAND=1` を付けます（HTML は文字で表示します）。
-- XWayland で起動できない時や、WebView を使えない時は文字で表示します（下のステータス欄に理由が出ます）。
+- XWayland で起動できない時や、WebKitGTK（`libwebkit2gtk-4.1-0`）が入っていない時などは文字で表示します（下のステータス欄に理由が出ます）。
 - ページは表示中の時だけ動き、ほかのファイルに移ると止めます。
 
 ## 計画

@@ -2,6 +2,7 @@
 //!
 //! WebView は egui の描画の上に重ねる子ウィンドウで、プレビューの場所に合わせて動かす。
 //! Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK（X11 のみ）を使う。
+//! Linux の WebKitGTK は実行時に読み込むので（`webkit`）、ビルドに開発用パッケージは要らない。
 //! Linux の Wayland では XWayland で起動して表示する（`prefer_x11`）。
 //! 作れない時（XWayland がない、ランタイムがない等）は `failed` に理由を入れ、文字の表示に戻す。
 
@@ -25,6 +26,7 @@ pub fn prefer_x11() -> bool {
     {
         wants_x11(|k| std::env::var_os(k).filter(|v| !v.is_empty()).is_some())
             && has_xkbcommon_x11()
+            && super::webkit::available()
     }
     #[cfg(not(all(feature = "html", target_os = "linux")))]
     false
@@ -114,7 +116,11 @@ mod imp {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[cfg(target_os = "linux")]
+    use crate::gui::webkit::{self, WebView};
+    #[cfg(not(target_os = "linux"))]
     use wry::dpi::{PhysicalPosition, PhysicalSize};
+    #[cfg(not(target_os = "linux"))]
     use wry::{DragDropEvent, PageLoadEvent, WebView, WebViewBuilder};
 
     pub struct HtmlView {
@@ -134,7 +140,7 @@ mod imp {
         /// WebView の上に落とされたファイル
         dropped: Rc<RefCell<Vec<PathBuf>>>,
         #[cfg(target_os = "linux")]
-        pump: Option<gtk_pump::Pump>,
+        pump: Option<webkit::pump::Pump>,
         /// eframe のウィンドウ（X11）と、入力を戻すための接続
         /// WebView に届いたキーのうち egui に回すもの（X11 ではポインタの下の子ウィンドウにキーが届く）
         #[cfg(target_os = "linux")]
@@ -211,19 +217,20 @@ mod imp {
             let webview = self.webview.as_ref().unwrap();
             if self.shown.as_deref() != Some(path) {
                 self.loaded.store(false, Ordering::Relaxed);
-                let _ = webview.load_url(&url);
+                load_url(webview, &url);
                 self.shown = Some(path.to_path_buf());
             }
             if self.bounds != Some(bounds) {
-                let _ = webview.set_bounds(to_rect(bounds));
+                set_bounds(webview, bounds);
                 self.bounds = Some(bounds);
             }
             if !self.visible {
-                let _ = webview.set_visible(true);
+                set_visible(webview, true);
                 self.visible = true;
             }
         }
 
+        #[cfg(target_os = "linux")]
         fn create(
             &mut self,
             frame: &eframe::Frame,
@@ -231,30 +238,63 @@ mod imp {
             url: &str,
             bounds: (i32, i32, u32, u32),
         ) -> Result<WebView, String> {
-            #[cfg(target_os = "linux")]
-            {
-                use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                let handle = frame.window_handle().map_err(|e| e.to_string())?;
-                let RawWindowHandle::Xlib(xlib_handle) = handle.as_raw() else {
-                    return Err(wayland_reason());
-                };
-                if let Ok(xlib) = x11_dl::xlib::Xlib::open() {
-                    let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
-                    if !display.is_null() {
-                        self.x11_focus = Some((xlib, display, xlib_handle.window));
-                    }
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let handle = frame.window_handle().map_err(|e| e.to_string())?;
+            let RawWindowHandle::Xlib(xlib_handle) = handle.as_raw() else {
+                return Err(wayland_reason());
+            };
+            let lib = webkit::init()?;
+            if let Ok(xlib) = x11_dl::xlib::Xlib::open() {
+                let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
+                if !display.is_null() {
+                    self.x11_focus = Some((xlib, display, xlib_handle.window));
                 }
-                gtk::gdk::set_allowed_backends("x11");
-                gtk::init().map_err(|e| format!("GTK を初期化できません: {e}"))?;
-                let ctx = ctx.clone();
-                self.pump = Some(gtk_pump::Pump::new(move || ctx.request_repaint()));
             }
+            let ctx_pump = ctx.clone();
+            self.pump = Some(webkit::pump::Pump::new(lib, move || {
+                ctx_pump.request_repaint()
+            }));
             let loaded = Arc::clone(&self.loaded);
             let refocus = Arc::clone(&self.refocus);
             let ctx_load = ctx.clone();
             let dropped = Rc::clone(&self.dropped);
             let ctx_drop = ctx.clone();
-            let builder = WebViewBuilder::new()
+            let has = Rc::clone(&self.web_has_keys);
+            let handlers = webkit::Handlers {
+                on_load: Box::new(move |finished, url| {
+                    if finished && url != "about:blank" {
+                        loaded.store(true, Ordering::Relaxed);
+                    }
+                    // 一覧を j/k で送っている途中で HTML を開いても、キーが egui に届くように
+                    refocus.store(true, Ordering::Relaxed);
+                    ctx_load.request_repaint();
+                }),
+                on_key: linux_keys::forward(ctx, &self.keys, &self.web_has_keys),
+                on_button_press: Box::new(move || has.set(true)),
+                // WebView の上に落とされたファイルは、ページの移動ではなく wviewer で開く
+                on_drop: Box::new(move |paths| {
+                    dropped.borrow_mut().extend(paths);
+                    ctx_drop.request_repaint();
+                }),
+            };
+            WebView::new(lib, xlib_handle.window, url, bounds, handlers)
+                .map_err(|e| format!("WebView を作れません: {e}"))
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        fn create(
+            &mut self,
+            frame: &eframe::Frame,
+            ctx: &egui::Context,
+            url: &str,
+            bounds: (i32, i32, u32, u32),
+        ) -> Result<WebView, String> {
+            let loaded = Arc::clone(&self.loaded);
+            let refocus = Arc::clone(&self.refocus);
+            let ctx_load = ctx.clone();
+            let dropped = Rc::clone(&self.dropped);
+            let ctx_drop = ctx.clone();
+            WebViewBuilder::new()
                 .with_url(url)
                 .with_bounds(to_rect(bounds))
                 .with_on_page_load_handler(move |event, url| {
@@ -272,13 +312,9 @@ mod imp {
                         ctx_drop.request_repaint();
                     }
                     true
-                });
-            let webview = builder
+                })
                 .build_as_child(frame)
-                .map_err(|e| format!("WebView を作れません: {e}"))?;
-            #[cfg(target_os = "linux")]
-            linux_keys::forward(&webview, ctx, &self.keys, &self.web_has_keys);
-            Ok(webview)
+                .map_err(|e| format!("WebView を作れません: {e}"))
         }
 
         /// WebView に届いたキーを egui の入力に足す。
@@ -291,9 +327,9 @@ mod imp {
             if self.visible
                 && let Some(w) = &self.webview
             {
-                let _ = w.set_visible(false);
+                set_visible(w, false);
                 // 次に別の HTML を出す時に前のページが一瞬見えないよう、空にしておく
-                let _ = w.load_url("about:blank");
+                load_url(w, "about:blank");
                 self.shown = None;
                 self.visible = false;
             }
@@ -335,24 +371,23 @@ mod imp {
         fn give_focus_back(&self) {
             #[cfg(target_os = "linux")]
             self.web_has_keys.set(false);
-            // Linux の wry は GTK の側のウィンドウに入力を移すだけなので、X11 で eframe のウィンドウに移す
+            // Linux は X11 で eframe のウィンドウに入力を移す
             #[cfg(target_os = "linux")]
             if let Some((xlib, display, window)) = &self.x11_focus {
                 unsafe {
                     // 入力が WebView（eframe のウィンドウの中）にある時だけ戻す。ほかのアプリからは取らない
-                    if !x11_focus_inside(xlib, *display, *window) {
-                        return;
+                    if x11_focus_inside(xlib, *display, *window) {
+                        (xlib.XSetInputFocus)(
+                            *display,
+                            *window,
+                            x11_dl::xlib::RevertToParent,
+                            x11_dl::xlib::CurrentTime,
+                        );
+                        (xlib.XFlush)(*display);
                     }
-                    (xlib.XSetInputFocus)(
-                        *display,
-                        *window,
-                        x11_dl::xlib::RevertToParent,
-                        x11_dl::xlib::CurrentTime,
-                    );
-                    (xlib.XFlush)(*display);
                 }
-                return;
             }
+            #[cfg(not(target_os = "linux"))]
             if let Some(w) = &self.webview {
                 let _ = w.focus_parent();
             }
@@ -366,7 +401,7 @@ mod imp {
             if self.visible
                 && let Some(w) = &self.webview
             {
-                let _ = w.evaluate_script(js);
+                evaluate(w, js);
             }
         }
 
@@ -396,72 +431,54 @@ mod imp {
     #[cfg(target_os = "linux")]
     mod linux_keys {
         use super::*;
-        use gtk::gdk;
-        use gtk::glib::Propagation;
-        use gtk::prelude::*;
-        use wry::WebViewExtUnix;
+        use crate::gui::webkit::Key;
 
+        /// WebView に届いたキーを `keys` に入れる関数。ページをクリックした後はページに任せる。
         pub fn forward(
-            webview: &WebView,
             ctx: &egui::Context,
             keys: &Rc<RefCell<Vec<egui::Event>>>,
             web_has_keys: &Rc<std::cell::Cell<bool>>,
-        ) {
-            let widget = webview.webview();
+        ) -> Box<dyn Fn(Key) -> bool> {
+            let keys = Rc::clone(keys);
             let has = Rc::clone(web_has_keys);
-            widget.connect_button_press_event(move |_, _| {
-                has.set(true);
-                Propagation::Proceed
-            });
-            for pressed in [true, false] {
-                let keys = Rc::clone(keys);
-                let has = Rc::clone(web_has_keys);
-                let ctx = ctx.clone();
-                let handler = move |e: &gdk::EventKey| {
-                    if has.get() {
-                        return Propagation::Proceed;
-                    }
-                    let state = e.state();
-                    let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-                    let modifiers = egui::Modifiers {
-                        alt: state.contains(gdk::ModifierType::MOD1_MASK),
-                        ctrl,
-                        shift: state.contains(gdk::ModifierType::SHIFT_MASK),
-                        mac_cmd: false,
-                        command: ctrl,
-                    };
-                    let mut out = keys.borrow_mut();
-                    if let Some(key) = egui_key(&e.keyval()) {
-                        out.push(egui::Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed,
-                            repeat: false,
-                            modifiers,
-                        });
-                    }
-                    if pressed
-                        && !ctrl
-                        && !modifiers.alt
-                        && let Some(c) = e.keyval().to_unicode()
-                        && !c.is_control()
-                    {
-                        out.push(egui::Event::Text(c.to_string()));
-                    }
-                    ctx.request_repaint();
-                    Propagation::Stop
-                };
-                if pressed {
-                    widget.connect_key_press_event(move |_, e| handler(e));
-                } else {
-                    widget.connect_key_release_event(move |_, e| handler(e));
+            let ctx = ctx.clone();
+            Box::new(move |e: Key| {
+                if has.get() {
+                    return false;
                 }
-            }
+                let modifiers = egui::Modifiers {
+                    alt: e.alt,
+                    ctrl: e.ctrl,
+                    shift: e.shift,
+                    mac_cmd: false,
+                    command: e.ctrl,
+                };
+                let mut out = keys.borrow_mut();
+                if let Some(key) = egui_key(&e.name) {
+                    out.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: e.pressed,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+                if e.pressed
+                    && !e.ctrl
+                    && !e.alt
+                    && let Some(c) = e.text
+                    && !c.is_control()
+                {
+                    out.push(egui::Event::Text(c.to_string()));
+                }
+                ctx.request_repaint();
+                true
+            })
         }
 
-        fn egui_key(k: &gdk::keys::Key) -> Option<egui::Key> {
-            let name = k.name()?;
-            let name = match name.as_str() {
+        /// GDK のキーの名前を egui のキーにする。
+        pub(super) fn egui_key(name: &str) -> Option<egui::Key> {
+            let name = match name {
                 "Return" | "KP_Enter" => "Enter",
                 "BackSpace" => "Backspace",
                 "Page_Down" => "PageDown",
@@ -518,132 +535,48 @@ mod imp {
         }
     }
 
+    // WebView の操作（Linux は webkit、ほかは wry）
+
+    #[cfg(target_os = "linux")]
+    fn load_url(w: &WebView, url: &str) {
+        w.load_url(url);
+    }
+    #[cfg(target_os = "linux")]
+    fn set_bounds(w: &WebView, bounds: (i32, i32, u32, u32)) {
+        w.set_bounds(bounds);
+    }
+    #[cfg(target_os = "linux")]
+    fn set_visible(w: &WebView, visible: bool) {
+        w.set_visible(visible);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn evaluate(w: &WebView, js: &str) {
+        w.evaluate_script(js);
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn evaluate(w: &WebView, js: &str) {
+        let _ = w.evaluate_script(js);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn load_url(w: &WebView, url: &str) {
+        let _ = w.load_url(url);
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn set_bounds(w: &WebView, bounds: (i32, i32, u32, u32)) {
+        let _ = w.set_bounds(to_rect(bounds));
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn set_visible(w: &WebView, visible: bool) {
+        let _ = w.set_visible(visible);
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn to_rect((x, y, w, h): (i32, i32, u32, u32)) -> wry::Rect {
         wry::Rect {
             position: PhysicalPosition::new(x, y).into(),
             size: PhysicalSize::new(w, h).into(),
-        }
-    }
-
-    /// GTK（GLib）のイベントを、忙しく回さずに eframe のイベントループで処理する。
-    ///
-    /// 描画のたびに GLib の待ち合わせ（prepare / query）だけをして、待つべきファイル記述子と
-    /// 時間を見張りのスレッドに渡す。見張りはそれを poll し、何か起きたら egui を起こす。
-    /// 起きた描画の終わりで check / dispatch をする。何も起きなければ CPU を使わない。
-    #[cfg(target_os = "linux")]
-    mod gtk_pump {
-        use gtk::glib::ffi as g;
-        use std::sync::mpsc::{Receiver, Sender, channel};
-
-        pub struct Pump {
-            ctx: *mut g::GMainContext,
-            fds: Vec<g::GPollFD>,
-            priority: i32,
-            /// prepare / query をして、check / dispatch をまだしていない
-            open: bool,
-            send: Sender<(Vec<g::GPollFD>, i32)>,
-            wake_write: i32,
-        }
-
-        impl Pump {
-            pub fn new(wake: impl Fn() + Send + 'static) -> Self {
-                let ctx = unsafe { g::g_main_context_default() };
-                // GTK の処理はこのスレッド（eframe の主スレッド）でしかしない
-                unsafe { g::g_main_context_acquire(ctx) };
-                let mut pipe = [0i32; 2];
-                unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
-                let (send, recv) = channel();
-                let wake_read = pipe[0];
-                std::thread::Builder::new()
-                    .name("gtk-watch".into())
-                    .spawn(move || watch(recv, wake_read, wake))
-                    .expect("thread");
-                Pump {
-                    ctx,
-                    fds: Vec::new(),
-                    priority: 0,
-                    open: false,
-                    send,
-                    wake_write: pipe[1],
-                }
-            }
-
-            pub fn run(&mut self) {
-                unsafe {
-                    if self.open {
-                        g::g_poll(self.fds.as_mut_ptr(), self.fds.len() as u32, 0);
-                        if g::g_main_context_check(
-                            self.ctx,
-                            self.priority,
-                            self.fds.as_mut_ptr(),
-                            self.fds.len() as i32,
-                        ) != 0
-                        {
-                            g::g_main_context_dispatch(self.ctx);
-                        }
-                        self.open = false;
-                    }
-                    // 溜まっているものを片付ける（回り続けるものがあっても上限で止める）
-                    for _ in 0..64 {
-                        if g::g_main_context_iteration(self.ctx, 0) == 0 {
-                            break;
-                        }
-                    }
-                    g::g_main_context_prepare(self.ctx, &mut self.priority);
-                    let mut timeout = -1;
-                    loop {
-                        let cap = self.fds.len().max(16);
-                        self.fds.resize(cap, std::mem::zeroed());
-                        let n = g::g_main_context_query(
-                            self.ctx,
-                            self.priority,
-                            &mut timeout,
-                            self.fds.as_mut_ptr(),
-                            cap as i32,
-                        ) as usize;
-                        if n <= cap {
-                            self.fds.truncate(n);
-                            break;
-                        }
-                        self.fds.resize(n, std::mem::zeroed());
-                    }
-                    self.open = true;
-                    // 見張りが古い待ち合わせで poll していたら起こしてから渡す
-                    libc::write(self.wake_write, [0u8].as_ptr().cast(), 1);
-                    let _ = self.send.send((self.fds.clone(), timeout));
-                }
-            }
-        }
-
-        fn watch(recv: Receiver<(Vec<g::GPollFD>, i32)>, wake_read: i32, wake: impl Fn()) {
-            let mut buf = [0u8; 64];
-            while let Ok(mut next) = recv.recv() {
-                while let Ok(n) = recv.try_recv() {
-                    next = n;
-                }
-                // 渡されたことを知らせる分は読み捨てる
-                while unsafe { libc::read(wake_read, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
-                let (fds, timeout) = next;
-                let mut pfds: Vec<libc::pollfd> = fds
-                    .iter()
-                    .map(|f| libc::pollfd {
-                        fd: f.fd,
-                        events: f.events as i16,
-                        revents: 0,
-                    })
-                    .collect();
-                pfds.push(libc::pollfd {
-                    fd: wake_read,
-                    events: libc::POLLIN,
-                    revents: 0,
-                });
-                let r = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, timeout) };
-                if r > 0 && pfds.last().unwrap().revents != 0 {
-                    // 新しい待ち合わせが来た（来るまで recv で待つ）
-                    continue;
-                }
-                wake();
-            }
         }
     }
 
@@ -694,6 +627,17 @@ mod imp {
         fn js_strings_are_escaped() {
             assert_eq!(js_string("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
             assert_eq!(js_string("日本"), "\"日本\"");
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn gdk_key_names_map_to_egui_keys() {
+            use super::linux_keys::egui_key;
+            assert_eq!(egui_key("Return"), Some(egui::Key::Enter));
+            assert_eq!(egui_key("Page_Down"), Some(egui::Key::PageDown));
+            assert_eq!(egui_key("j"), Some(egui::Key::J));
+            assert_eq!(egui_key("slash"), Some(egui::Key::Slash));
+            assert_eq!(egui_key("Down"), Some(egui::Key::ArrowDown));
         }
 
         #[cfg(unix)]
