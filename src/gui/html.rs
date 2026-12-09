@@ -2,7 +2,8 @@
 //!
 //! WebView は egui の描画の上に重ねる子ウィンドウで、プレビューの場所に合わせて動かす。
 //! Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK（X11 のみ）を使う。
-//! 作れない時（Wayland、ランタイムがない等）は `failed` に理由を入れ、文字の表示に戻す。
+//! Linux の Wayland では XWayland で起動して表示する（`prefer_x11`）。
+//! 作れない時（XWayland がない、ランタイムがない等）は `failed` に理由を入れ、文字の表示に戻す。
 
 use std::path::Path;
 
@@ -13,6 +14,50 @@ pub fn is_html(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml"))
+}
+
+/// Wayland の上で、HTML を見た目で表示するために X11（XWayland）で起動するか。
+///
+/// Linux の WebKitGTK は Wayland の窓に埋め込めないため、XWayland があればそちらで起動する。
+/// 環境変数 WVIEWER_WAYLAND を設定すると Wayland のまま起動する（HTML は文字で表示する）。
+pub fn prefer_x11() -> bool {
+    #[cfg(all(feature = "html", target_os = "linux"))]
+    {
+        wants_x11(|k| std::env::var_os(k).filter(|v| !v.is_empty()).is_some())
+            && has_xkbcommon_x11()
+    }
+    #[cfg(not(all(feature = "html", target_os = "linux")))]
+    false
+}
+
+/// winit の X11 はキー配置に libxkbcommon-x11 を使い、ないと起動できない（panic する）。
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn has_xkbcommon_x11() -> bool {
+    [c"libxkbcommon-x11.so.0", c"libxkbcommon-x11.so"]
+        .iter()
+        .any(|name| unsafe {
+            let h = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            if !h.is_null() {
+                libc::dlclose(h);
+            }
+            !h.is_null()
+        })
+}
+
+/// `set` は環境変数が空でなく設定されているか。
+#[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
+fn wants_x11(set: impl Fn(&str) -> bool) -> bool {
+    set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("WVIEWER_WAYLAND")
+}
+
+/// Wayland のまま起動していて HTML を埋め込めない時の説明。
+#[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
+fn wayland_reason() -> String {
+    if std::env::var_os("WVIEWER_WAYLAND").is_some_and(|v| !v.is_empty()) {
+        "WVIEWER_WAYLAND が設定されているため、HTML は文字で表示します（外して起動すると見た目で表示します）".into()
+    } else {
+        "XWayland（X11）で起動できないため、Wayland では HTML を文字で表示します（libxkbcommon-x11 と XWayland が要ります）".into()
+    }
 }
 
 /// ページの送り方。
@@ -191,7 +236,7 @@ mod imp {
                 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let handle = frame.window_handle().map_err(|e| e.to_string())?;
                 let RawWindowHandle::Xlib(xlib_handle) = handle.as_raw() else {
-                    return Err("Wayland では HTML を見た目通りに表示できません（X11 で起動すると表示できます）".into());
+                    return Err(wayland_reason());
                 };
                 if let Ok(xlib) = x11_dl::xlib::Xlib::open() {
                     let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
@@ -672,5 +717,18 @@ mod tests {
         assert!(is_html(Path::new("x.htm")));
         assert!(!is_html(Path::new("x.md")));
         assert!(!is_html(Path::new("html")));
+    }
+
+    #[test]
+    fn x11_is_chosen_only_on_wayland_with_xwayland() {
+        let env = |vars: &'static [&'static str]| move |k: &str| vars.contains(&k);
+        assert!(wants_x11(env(&["WAYLAND_DISPLAY", "DISPLAY"])));
+        assert!(!wants_x11(env(&["DISPLAY"])));
+        assert!(!wants_x11(env(&["WAYLAND_DISPLAY"])));
+        assert!(!wants_x11(env(&[
+            "WAYLAND_DISPLAY",
+            "DISPLAY",
+            "WVIEWER_WAYLAND"
+        ])));
     }
 }
