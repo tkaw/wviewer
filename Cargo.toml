@@ -30,8 +30,11 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # mac-proxy: 外への通信を止めるためのプロキシ設定（macOS 14 以降で使う。src/gui/html.rs）
 wry = { version = "0.58", default-features = false, features = ["mac-proxy"], optional = true }
 
+# 設定ファイルの持ち主の確認（src/private.rs）と、Linux の WebKitGTK の読み込み（src/gui/webkit.rs）に使う
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = { version = "0.2", optional = true }
 x11-dl = { version = "2.21", optional = true }
 # Wayland の上では XWayland（X11）で起動して WebView を埋め込む（eframe と同じ winit）
 winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
@@ -48,4 +51,4 @@ default = ["gui", "html"]
 gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
 # GUI 版で HTML を WebView で表示する。Linux では実行時に WebKitGTK（libwebkit2gtk-4.1-0）があれば使い、
 # なければ文字で表示する。外すには --no-default-features --features gui でビルドする
-html = ["gui", "dep:wry", "dep:libc", "dep:x11-dl", "dep:winit"]
+html = ["gui", "dep:wry", "dep:x11-dl", "dep:winit"]

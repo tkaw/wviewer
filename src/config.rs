@@ -173,8 +173,15 @@ pub fn load() -> (Config, Vec<String>) {
     let Some(path) = path() else {
         return (Config::default(), Vec::new());
     };
-    match std::fs::read_to_string(&path) {
-        Ok(text) => parse(&text),
+    match crate::private::read(&path) {
+        // ほかの利用者が書き換えられる設定は使わない（既定の設定で動く）
+        Ok(text) => match crate::private::untrusted(&path) {
+            Some(why) => (
+                Config::default(),
+                vec![format!("設定ファイルを使いません: {why}")],
+            ),
+            None => parse(&text),
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
         Err(e) => (
             Config::default(),
