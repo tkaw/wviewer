@@ -55,6 +55,12 @@ const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const OLE_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
 pub fn detect(path: &Path) -> io::Result<Format> {
+    // パイプ（FIFO）やデバイスは開かない。開くだけで止まったり、読み終わらなかったりする
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::other(
+            "ふつうのファイルではないので開きません（パイプやデバイスなど）",
+        ));
+    }
     let mut file = File::open(path)?;
     let mut head = Vec::with_capacity(SNIFF_LEN);
     (&mut file).take(SNIFF_LEN as u64).read_to_end(&mut head)?;

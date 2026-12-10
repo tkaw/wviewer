@@ -124,10 +124,11 @@ impl<R: Read + Seek> Package<R> {
             Err(zip::result::ZipError::FileNotFound) => return Ok(None),
             Err(e) => return Err(LoadError::Broken(e.to_string())),
         };
-        let mut s = String::new();
-        file.read_to_string(&mut s)
-            .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
-        Ok(Some(s))
+        let bytes =
+            super::limits::read_to_end_limited(&mut file, super::limits::MAX_ZIP_PART, name)?;
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|e| LoadError::Broken(format!("{name}: {e}")))
     }
 
     /// ZIP の中のファイルをバイト列で読む。なければ None。
@@ -137,10 +138,7 @@ impl<R: Read + Seek> Package<R> {
             Err(zip::result::ZipError::FileNotFound) => return Ok(None),
             Err(e) => return Err(LoadError::Broken(e.to_string())),
         };
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)
-            .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
-        Ok(Some(buf))
+        super::limits::read_to_end_limited(&mut file, super::limits::MAX_ZIP_PART, name).map(Some)
     }
 
     /// `.rels` ファイルから Id → 参照先パス（パッケージ内の絶対パス）を作る。

@@ -2,6 +2,7 @@
 
 mod detect;
 mod epub;
+mod limits;
 mod markdown;
 mod ooxml;
 mod pdf;
@@ -82,6 +83,13 @@ pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Docume
     {
         return Err(LoadError::Cancelled);
     }
+    // ZIP の形式は、展開した大きさを先に確かめる（zip 爆弾）
+    if matches!(
+        format,
+        Format::Docx | Format::Xlsx | Format::Pptx | Format::Epub
+    ) {
+        limits::check_zip(path)?;
+    }
     let doc = match format {
         Format::Text => text::load(path)?,
         Format::Markdown => markdown::load(path)?,
@@ -139,7 +147,11 @@ fn image_file(path: &Path) -> Result<Document, LoadError> {
             blocks: vec![crate::document::Block::Image(0)],
         }],
         encoding: None,
-        images: vec![std::fs::read(path)?],
+        images: vec![limits::read_to_end_limited(
+            std::fs::File::open(path)?,
+            limits::MAX_IMAGE_FILE,
+            "画像",
+        )?],
     })
 }
 

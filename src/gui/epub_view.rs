@@ -58,20 +58,6 @@ pub(super) fn is_epub(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
 }
 
-/// 展開する一時フォルダ。中身が変われば別のフォルダになる。
-fn extract_dir(path: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    path.canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf())
-        .hash(&mut h);
-    if let Ok(m) = std::fs::metadata(path) {
-        m.len().hash(&mut h);
-        m.modified().ok().hash(&mut h);
-    }
-    std::env::temp_dir().join(format!("wviewer-epub-{:016x}", h.finish()))
-}
-
 impl Gui {
     /// いまのファイルが EPUB で、章を見た目で表示しているか。
     pub(super) fn epub_active(&self) -> bool {
@@ -86,9 +72,16 @@ impl Gui {
         if self.epub.as_ref().is_some_and(|e| e.file == path) {
             return;
         }
-        let dir = extract_dir(&path);
         let book = Arc::new(OnceLock::new());
-        {
+        // 展開先は開くたびに作る、自分だけの新しいフォルダ（ほかの利用者に先回りされないように）
+        let dir = match crate::tempdir::create("wviewer-epub") {
+            Ok(dir) => dir,
+            Err(e) => {
+                let _ = book.set(Err(format!("一時フォルダを作れません: {e}")));
+                PathBuf::new()
+            }
+        };
+        if !dir.as_os_str().is_empty() {
             let (book, path, dir, ctx) =
                 (Arc::clone(&book), path.clone(), dir.clone(), ctx.clone());
             std::thread::Builder::new()
@@ -100,7 +93,7 @@ impl Gui {
                 })
                 .expect("thread");
         }
-        if !self.epub_dirs.contains(&dir) {
+        if !dir.as_os_str().is_empty() && !self.epub_dirs.contains(&dir) {
             self.epub_dirs.push(dir.clone());
         }
         // 前に読んでいた章とスクロール位置へ
