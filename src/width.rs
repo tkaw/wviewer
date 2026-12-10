@@ -21,28 +21,51 @@ fn grapheme_width(g: &str) -> usize {
 }
 
 /// 表示用に1行を整える。タブは表示幅で数えたタブ位置まで空白で埋め、
-/// その他の制御文字（端末を乱すもの）は空白にする。
+/// 制御文字・見えない文字・向きを変える文字（端末を乱したり、見せかけに使えたりするもの）は
+/// 目に見える代わりの記号（␛、`<U+202E>` など）にする（`crate::sanitize`）。
 pub fn sanitize(line: &str, tab_width: usize) -> String {
-    if !line.chars().any(char::is_control) {
+    if !crate::sanitize::needs(line) {
         return line.to_owned();
     }
     let tab_width = tab_width.max(1);
-    let mut out = String::with_capacity(line.len());
-    let mut col = 0;
-    for g in line.graphemes(true) {
-        if g == "\t" {
+    let chars: Vec<char> = line.chars().collect();
+    let escapes = crate::sanitize::escapes(&chars);
+    let mut out = String::with_capacity(line.len() + 8);
+    // 前のタブまでの桁数と、その後に足した部分の始まり（長い行でも数え直さない）
+    let (mut col, mut seg) = (0, 0);
+    for (c, e) in chars.iter().zip(escapes) {
+        if *c == '\t' {
+            col += width(&out[seg..]);
             let n = tab_width - col % tab_width;
             out.extend(std::iter::repeat_n(' ', n));
             col += n;
-        } else if g.chars().any(char::is_control) {
-            out.push(' ');
-            col += 1;
+            seg = out.len();
+        } else if let Some(e) = e {
+            out.push_str(&e);
         } else {
-            out.push_str(g);
-            col += grapheme_width(g);
+            out.push(*c);
         }
     }
     out
+}
+
+/// 表の 1 つのセルを 1 行にする。改行やタブは空白にし、ほかは `sanitize` と同じ。
+pub fn flatten(s: &str) -> String {
+    let t = s.trim();
+    if !crate::sanitize::needs(t) {
+        return t.to_owned();
+    }
+    let t: String = t
+        .chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    sanitize(t.trim(), 1)
 }
 
 /// 表示幅が `max` を超えるなら末尾を `ellipsis` にして切り詰める。
@@ -140,7 +163,9 @@ mod tests {
         assert_eq!(sanitize("a\tb", 4), "a   b");
         assert_eq!(sanitize("日本\tb", 4), "日本    b");
         assert_eq!(sanitize("日本語\tb", 4), "日本語  b");
-        assert_eq!(sanitize("x\x1b[31my", 4), "x [31my");
+        assert_eq!(sanitize("x\x1b[31my", 4), "x␛[31my");
+        assert_eq!(sanitize("a\u{202E}b\tc", 4), "a<U+202E>b  c");
+        assert_eq!(flatten(" a\nb\u{200B} "), "a b<U+200B>");
         assert_eq!(sanitize("改行なし", 4), "改行なし");
     }
 

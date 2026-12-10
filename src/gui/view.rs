@@ -207,9 +207,9 @@ impl View {
     }
 }
 
-/// タブを展開し、制御文字を空白にする。
+/// タブを展開し、制御文字や見えない文字を目に見える記号にする。
 fn clean(s: &str, tab_width: usize) -> String {
-    if s.chars().any(char::is_control) {
+    if crate::sanitize::needs(s) {
         width::sanitize(s, tab_width)
     } else {
         s.to_owned()
@@ -218,16 +218,7 @@ fn clean(s: &str, tab_width: usize) -> String {
 
 /// セル内の改行やタブを空白にする。
 fn flatten(s: &str) -> String {
-    let t = s.trim();
-    if t.chars().any(char::is_control) {
-        t.chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect::<String>()
-            .trim()
-            .to_owned()
-    } else {
-        t.to_owned()
-    }
+    width::flatten(s)
 }
 
 fn decode(raw: &[u8]) -> Option<Picture> {

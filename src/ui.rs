@@ -3,7 +3,7 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
@@ -107,11 +107,22 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
         .entries
         .iter()
         .map(|e| {
-            if e.is_dir {
-                ListItem::new(width::sanitize(&format!("{}/", e.name), 1))
-                    .style(Style::default().fg(colors.directory))
+            let name = if e.is_dir {
+                Span::styled(
+                    width::sanitize(&format!("{}/", e.name), 1),
+                    Style::default().fg(colors.directory),
+                )
             } else {
-                ListItem::new(width::sanitize(&e.name, 1))
+                Span::raw(width::sanitize(&e.name, 1))
+            };
+            // 見えない文字や向きを変える文字で見せかけた名前には、赤い ! を付ける
+            if crate::sanitize::is_suspicious(&e.name) {
+                ListItem::new(Line::from(vec![
+                    Span::styled("! ", Style::default().fg(Color::Red)),
+                    name,
+                ]))
+            } else {
+                ListItem::new(Line::from(name))
             }
         })
         .collect();

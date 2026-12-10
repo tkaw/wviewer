@@ -112,10 +112,10 @@ impl Document {
                 }
             }
         }
-        // タブを展開し、端末を乱す制御文字を消す
+        // タブを展開し、端末を乱す制御文字や見えない文字を目に見える記号にする
         let tab_width = config::get().tab_width;
         for line in &mut lines {
-            if line.chars().any(char::is_control) {
+            if crate::sanitize::needs(line) {
                 *line = width::sanitize(line, tab_width);
             }
         }
@@ -183,17 +183,10 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
 /// セル内の改行やタブを空白にする。
 fn flatten(s: &str) -> Cow<'_, str> {
     let trimmed = s.trim();
-    if !trimmed.chars().any(char::is_control) {
+    if !crate::sanitize::needs(trimmed) {
         return Cow::Borrowed(trimmed);
     }
-    Cow::Owned(
-        trimmed
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect::<String>()
-            .trim()
-            .to_owned(),
-    )
+    Cow::Owned(width::flatten(trimmed))
 }
 
 #[cfg(test)]

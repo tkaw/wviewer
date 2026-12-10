@@ -851,7 +851,9 @@ impl Gui {
                 let parent = parent.to_path_buf();
                 self.change_dir(parent);
             }
-            ui.label(RichText::new(self.dir.display().to_string()).strong());
+            ui.label(
+                RichText::new(crate::width::sanitize(&self.dir.display().to_string(), 1)).strong(),
+            );
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if self.pdf_active() {
                     if ui.small_button("＋").on_hover_text("拡大 (+)").clicked() {
@@ -950,7 +952,7 @@ impl Gui {
             if let Some(path) = &self.path {
                 let name = path
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
+                    .map(|n| crate::width::sanitize(&n.to_string_lossy(), 1))
                     .unwrap_or_default();
                 ui.label(RichText::new(name).strong());
             }
@@ -1007,7 +1009,10 @@ impl Gui {
                 ui.label("（行が多いので折り返していません）");
             }
             if !self.message.is_empty() {
-                ui.colored_label(ui.visuals().warn_fg_color, &self.message);
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    crate::width::sanitize(&self.message, 1),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.weak("↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  W 折り返し  Q 終了");
@@ -1051,10 +1056,20 @@ impl Gui {
             .auto_shrink(false)
             .show(ui, |ui| {
                 for (i, e) in self.entries.iter().enumerate() {
-                    let text = if e.is_dir {
-                        RichText::new(format!("📁 {}", e.name)).color(ui.visuals().hyperlink_color)
+                    // 見えない文字や向きを変える文字は目に見える記号にし、赤い ! を付ける
+                    let name = crate::width::sanitize(&e.name, 1);
+                    let mark = if crate::sanitize::is_suspicious(&e.name) {
+                        "! "
                     } else {
-                        RichText::new(format!("📄 {}", e.name))
+                        ""
+                    };
+                    let text = if e.is_dir {
+                        RichText::new(format!("{mark}📁 {name}"))
+                            .color(ui.visuals().hyperlink_color)
+                    } else if mark.is_empty() {
+                        RichText::new(format!("📄 {name}"))
+                    } else {
+                        RichText::new(format!("{mark}📄 {name}")).color(ui.visuals().warn_fg_color)
                     };
                     let selected = self.selected == Some(i);
                     let r = ui.add(
@@ -1112,9 +1127,12 @@ impl Gui {
                         last_file = Some(hit.file);
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(self.grep.display_path(hit.file))
-                                .strong()
-                                .color(ui.visuals().hyperlink_color),
+                            RichText::new(crate::width::sanitize(
+                                &self.grep.display_path(hit.file),
+                                1,
+                            ))
+                            .strong()
+                            .color(ui.visuals().hyperlink_color),
                         );
                     }
                     let selected = self.grep.selected == i;

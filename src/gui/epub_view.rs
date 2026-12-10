@@ -216,7 +216,7 @@ impl Gui {
             {
                 goto = Some((chapter - 1, None));
             }
-            let current = book.chapter_title(chapter);
+            let current = crate::width::sanitize(&book.chapter_title(chapter), 1);
             egui::ComboBox::from_id_salt("epub-toc")
                 .selected_text(&current)
                 .width(ui.available_width().min(420.0) - 120.0)
@@ -225,7 +225,10 @@ impl Gui {
                     if book.toc.is_empty() {
                         for i in 0..count {
                             if ui
-                                .selectable_label(i == chapter, book.chapter_title(i))
+                                .selectable_label(
+                                    i == chapter,
+                                    crate::width::sanitize(&book.chapter_title(i), 1),
+                                )
                                 .clicked()
                             {
                                 goto = Some((i, None));
@@ -233,7 +236,11 @@ impl Gui {
                         }
                     }
                     for t in &book.toc {
-                        let label = format!("{}{}", "\u{3000}".repeat(t.depth), t.title);
+                        let label = format!(
+                            "{}{}",
+                            "\u{3000}".repeat(t.depth),
+                            crate::width::sanitize(&t.title, 1)
+                        );
                         let here = t.chapter == chapter && t.fragment.is_none();
                         if ui.selectable_label(here, label).clicked() {
                             goto = Some((t.chapter, t.fragment.clone()));
