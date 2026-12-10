@@ -27,7 +27,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # GUI 版で HTML を見た目通りに表示するための WebView（OS のブラウザエンジン）。
 # Linux では wry を使わず、WebKitGTK を実行時に読み込む（src/gui/webkit.rs）ので、ビルドに開発用パッケージは要らない
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-wry = { version = "0.58", default-features = false, optional = true }
+# mac-proxy: 外への通信を止めるためのプロキシ設定（macOS 14 以降で使う。src/gui/html.rs）
+wry = { version = "0.58", default-features = false, features = ["mac-proxy"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "0.2", optional = true }
