@@ -13,6 +13,24 @@ use ratatui_image::{
     sliced::SlicedProtocol,
 };
 
+/// 画像をデコードする。細工した画像（縦横がとても大きいと書かれたものなど）で
+/// メモリを使い切らないよう、大きさと使うメモリに上限を付ける。
+pub fn decode(raw: &[u8]) -> Option<DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    limits.max_alloc = Some(MAX_ALLOC);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(raw))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// 画像の縦横と、デコードに使うメモリの上限。
+const MAX_DIMENSION: u32 = 20_000;
+const MAX_ALLOC: u64 = 512 << 20;
+
 enum Decoded {
     NotYet,
     Failed,
@@ -87,9 +105,9 @@ impl Images {
         if !matches!(self.cache.get(&index), Some((size, _)) if *size == max) {
             let slot = self.decoded.get_mut(index)?;
             if let Decoded::NotYet = slot {
-                *slot = match image::load_from_memory(&self.raw[index]) {
-                    Ok(img) => Decoded::Ok(img),
-                    Err(_) => Decoded::Failed,
+                *slot = match decode(&self.raw[index]) {
+                    Some(img) => Decoded::Ok(img),
+                    None => Decoded::Failed,
                 };
             }
             let Decoded::Ok(img) = slot else {
@@ -152,6 +170,19 @@ fn fit_within(natural: Size, max: Size) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_images_are_not_decoded() {
+        // 1×1 の PNG の IHDR を 100000×100000 に書き換える（CRC は合わせない＝壊れた画像でもよい）
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(decode(&png).is_some());
+        png[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        assert!(decode(&png).is_none());
+    }
 
     #[test]
     fn fit_keeps_aspect_ratio_and_never_upscales() {

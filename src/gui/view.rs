@@ -231,7 +231,7 @@ fn flatten(s: &str) -> String {
 }
 
 fn decode(raw: &[u8]) -> Option<Picture> {
-    let img = image::load_from_memory(raw).ok()?;
+    let img = crate::images::decode(raw)?;
     let img = if img.width() > MAX_PICTURE || img.height() > MAX_PICTURE {
         img.thumbnail(MAX_PICTURE, MAX_PICTURE)
     } else {

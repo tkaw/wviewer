@@ -243,8 +243,10 @@ fn run(root: &Path, query: &str, cancel: &AtomicBool, tx: &Sender<Event>) {
 
 /// `root` 以下のファイルを集める。各ディレクトリの中では、ファイルを名前順に並べてから
 /// サブディレクトリに入る。隠しファイルは設定で表示する時だけ。シンボリックリンクのディレクトリには入らない。
+/// 始めたディスクの外（ネットワークのドライブ、別のディスク、/proc などのカーネルのファイルシステム）には入らない。
 fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     let show_hidden = crate::config::get().show_hidden;
+    let root_dev = device(root);
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -266,6 +268,9 @@ fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
             };
             let path = entry.path();
             if kind.is_dir() {
+                if root_dev.is_some() && device(&path) != root_dev {
+                    continue;
+                }
                 subdirs.push(path);
             } else if path.is_file() {
                 here.push(path);
@@ -279,6 +284,20 @@ fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     }
     files.truncate(MAX_FILES);
     files
+}
+
+/// ファイルのあるディスク（Unix のデバイス番号）。分からなければ None（どこでも入る）。
+fn device(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(path).ok().map(|m| m.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// 1つのファイルを読み、一致した行の番号とページ番号、一覧に出す文字列を返す。読めないファイルは飛ばす。

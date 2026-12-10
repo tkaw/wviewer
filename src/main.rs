@@ -9,6 +9,7 @@ mod loader;
 mod loading;
 mod positions;
 mod preview_cache;
+mod tempdir;
 mod ui;
 mod width;
 

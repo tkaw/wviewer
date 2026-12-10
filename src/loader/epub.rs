@@ -103,16 +103,21 @@ pub fn load(path: &Path) -> Result<Document, LoadError> {
 }
 
 /// EPUB を `dest` に展開し、本の構成を返す（GUI で章を WebView に表示するため）。
+///
+/// `dest` は空の、自分だけが使うフォルダ（`crate::tempdir`）にする。中のファイルは新しく作るだけで、
+/// 前からあるファイルやリンクの先には書かない。`..` や絶対パスの名前は飛ばし、展開する量にも上限がある。
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
+    use super::limits::{MAX_ZIP_TOTAL, check_zip, too_large};
+    check_zip(path)?;
     let file = File::open(path)?;
     let mut pkg = Package::new(BufReader::new(file))?;
     let book = read_book(&mut pkg)?;
     let mut zip = zip::ZipArchive::new(BufReader::new(File::open(path)?))
         .map_err(|e| LoadError::Broken(e.to_string()))?;
-    std::fs::create_dir_all(dest)?;
+    let mut left = MAX_ZIP_TOTAL;
     for i in 0..zip.len() {
-        let mut entry = zip
+        let entry = zip
             .by_index(i)
             .map_err(|e| LoadError::Broken(e.to_string()))?;
         // 外に書き出す名前（`..` や絶対パス）は飛ばす
@@ -127,8 +132,20 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
         if let Some(dir) = out.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut f = File::create(&out)?;
-        std::io::copy(&mut entry, &mut f)?;
+        // 同じ名前が 2 度出てきても（あるいは何かが先に置かれていても）上書きしない
+        let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&out)
+        else {
+            continue;
+        };
+        // 中に書かれた大きさが嘘でも、合計の上限で止める
+        let copied = std::io::copy(&mut entry.take(left + 1), &mut f)?;
+        if copied > left {
+            return Err(too_large("展開した大きさ", MAX_ZIP_TOTAL));
+        }
+        left -= copied;
     }
     Ok(book)
 }
