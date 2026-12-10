@@ -7,6 +7,7 @@ mod gui;
 mod images;
 mod loader;
 mod loading;
+mod positions;
 mod preview_cache;
 mod ui;
 mod width;
@@ -89,6 +90,7 @@ fn main() -> std::io::Result<()> {
         app.images.set_picker(picker);
     }
     let result = run(&mut terminal, &mut app);
+    app.on_exit();
     ratatui::restore();
     result
 }

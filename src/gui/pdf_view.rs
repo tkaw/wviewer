@@ -475,6 +475,16 @@ impl Gui {
                 }
                 area = area.vertical_scroll_offset(p.tops[page] - PAGE_GAP);
             }
+        } else if let Some(y) = resume_pdf_offset(
+            &mut self.resume,
+            &self.view,
+            self.loading.is_some(),
+            &p.tops,
+        ) {
+            // 前に読んでいた位置へ
+            self.scroll_to_item = None;
+            self.scroll_to_y = None;
+            area = area.vertical_scroll_offset(y.clamp(0.0, (total - height).max(0.0)));
         } else if let Some(item) = self.scroll_to_item.take() {
             let page = self.view.page_of(item).min(sizes.len() - 1);
             super::trace(|| format!("pdf scroll to page {page}"));
@@ -590,4 +600,38 @@ impl Gui {
             .saturating_sub(1)
             .min(self.view.items.len().saturating_sub(1))
     }
+}
+
+/// 前に読んでいた位置（縦位置）。まだ決められなければ None。
+fn resume_pdf_offset(
+    resume: &mut Option<crate::positions::Position>,
+    view: &super::view::View,
+    loading: bool,
+    tops: &[f32],
+) -> Option<f32> {
+    let r = (*resume)?;
+    let pages = tops.len().checked_sub(1).filter(|&n| n > 0)?;
+    let (page, frac) = match r.page {
+        Some(pf) => pf,
+        None if r.line > 0 => {
+            // 文字の表示で覚えた位置：そのページが読めるまで待つ
+            let reached = view.items.last().is_some_and(|i| i.line >= r.line);
+            if !reached && loading {
+                return None;
+            }
+            (view.page_of(view.item_at_line(r.line)), 0.0)
+        }
+        None => {
+            *resume = None;
+            return None;
+        }
+    };
+    *resume = None;
+    let page = page.min(pages - 1);
+    let (top, bottom) = (tops[page], tops[page + 1]);
+    Some(if frac > 0.0 {
+        top + frac * (bottom - top)
+    } else {
+        top - PAGE_GAP
+    })
 }

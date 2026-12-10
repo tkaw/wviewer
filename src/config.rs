@@ -35,6 +35,8 @@ pub struct Config {
     /// 東アジアの「幅が曖昧な文字」を2桁で表示する端末向けに、罫線などを ASCII で描く
     pub ambiguous_wide: bool,
     pub image: ImageMode,
+    /// ファイルごとに最後に読んだ位置を覚え、次に開いた時にそこから見せる
+    pub remember_position: bool,
 }
 
 impl Default for Config {
@@ -48,6 +50,7 @@ impl Default for Config {
             tab_width: 8,
             ambiguous_wide: false,
             image: ImageMode::Auto,
+            remember_position: true,
         }
     }
 }
@@ -203,6 +206,7 @@ struct RawDisplay {
     tab_width: Option<usize>,
     ambiguous_wide: Option<bool>,
     image: Option<String>,
+    remember_position: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,6 +253,9 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     }
     if let Some(v) = d.ambiguous_wide {
         config.ambiguous_wide = v;
+    }
+    if let Some(v) = d.remember_position {
+        config.remember_position = v;
     }
     if let Some(v) = d.image {
         match parse_image_mode(&v) {
