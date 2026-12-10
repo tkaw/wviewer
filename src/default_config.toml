@@ -65,3 +65,5 @@ prev_page = ["["]
 scroll_left = ["<", "H"]
 scroll_right = [">", "L"]
 image_protocol = ["i"]
+rotate_right = ["r"]         # 画像を時計回りに 90° 回す（GUI 版でも効きます）
+rotate_left = ["R"]          # 画像を反時計回りに 90° 回す

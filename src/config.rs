@@ -365,6 +365,8 @@ const ACTIONS: &[(&str, Key)] = &[
     ("scroll_left", Key::ScrollLeft),
     ("scroll_right", Key::ScrollRight),
     ("image_protocol", Key::CycleImageProtocol),
+    ("rotate_right", Key::RotateRight),
+    ("rotate_left", Key::RotateLeft),
 ];
 
 fn action_from_name(name: &str) -> Option<Key> {
@@ -509,6 +511,8 @@ impl Default for KeyMap {
             (Key::ScrollLeft, &["<", "H"]),
             (Key::ScrollRight, &[">", "L"]),
             (Key::CycleImageProtocol, &["i"]),
+            (Key::RotateRight, &["r"]),
+            (Key::RotateLeft, &["R"]),
         ];
         KeyMap {
             bindings: defaults

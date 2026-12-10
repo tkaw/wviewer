@@ -479,7 +479,10 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains('▀') || screen.contains('▄'));
         assert!(!screen.contains("[画像]"));
-        assert_eq!(app.status_text(), "画像（画像: 文字ブロック、i で切替）");
+        assert_eq!(
+            app.status_text(),
+            "画像（画像: 文字ブロック、i で切替、r で回転）"
+        );
 
         // Word の中の画像: 画像の位置までスクロールすると描かれる
         let mut app = App::new(&fixtures.join("sample.docx")).unwrap();
