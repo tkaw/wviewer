@@ -51,6 +51,46 @@ pub fn parse_link(url: &str) -> Option<Link> {
         .then(|| Link::External(url.to_owned()))
 }
 
+/// ページから wviewer に送る知らせの印。
+const LINK_PREFIX: &str = "wviewer-link:";
+const SCROLL_PREFIX: &str = "wviewer-scroll:";
+
+/// WebView の外への通信を行き止まりにするプロキシ（このポートで待つものはふつうないので、すぐ失敗する）。
+#[cfg_attr(any(not(feature = "html"), target_os = "linux"), allow(dead_code))]
+const NO_NETWORK_HOST: &str = "127.0.0.1";
+#[cfg_attr(any(not(feature = "html"), target_os = "linux"), allow(dead_code))]
+const NO_NETWORK_PORT: &str = "1";
+
+/// WebView のページの移動をどう扱うか。
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(feature = "html"), allow(dead_code))]
+enum Navigation {
+    /// ページの中でクリックされたリンク（行き先の URL）
+    Link(String),
+    /// スクロール位置の知らせ
+    Scroll(Option<f32>),
+    /// そのまま移ってよい（手元のファイル、空のページ）
+    Allow,
+    /// 止める（Web など外への移動）
+    Block,
+}
+
+#[cfg_attr(not(feature = "html"), allow(dead_code))]
+fn classify_navigation(url: &str) -> Navigation {
+    if let Some(target) = url.strip_prefix(LINK_PREFIX) {
+        return Navigation::Link(percent_decode(target));
+    }
+    if let Some(y) = url.strip_prefix(SCROLL_PREFIX) {
+        return Navigation::Scroll(y.parse::<f32>().ok().filter(|y| y.is_finite()));
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("file:") || lower == "about:blank" {
+        Navigation::Allow
+    } else {
+        Navigation::Block
+    }
+}
+
 /// %XX を戻す（UTF-8 として読めない分は置き換える）。
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -223,6 +263,27 @@ mod imp {
     use wry::dpi::{PhysicalPosition, PhysicalSize};
     #[cfg(not(target_os = "linux"))]
     use wry::{DragDropEvent, PageLoadEvent, WebView, WebViewBuilder};
+
+    /// WebView にプロキシを設定できるか（macOS は 14 から。それより前に設定すると落ちる）。
+    #[cfg(target_os = "macos")]
+    fn proxy_supported() -> bool {
+        std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .split('.')
+                    .next()
+                    .and_then(|m| m.parse::<u32>().ok())
+            })
+            .is_some_and(|major| major >= 14)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn proxy_supported() -> bool {
+        true
+    }
 
     pub struct HtmlView {
         webview: Option<WebView>,
@@ -405,7 +466,7 @@ mod imp {
                     dropped.borrow_mut().extend(paths);
                     ctx_drop.request_repaint();
                 }),
-                on_link: Box::new(move |url| receive(url, &links, &page_y, &ctx_link)),
+                on_link: Box::new(move |url, user| navigate(url, user, &links, &page_y, &ctx_link)),
             };
             WebView::new(lib, xlib_handle.window, url, bounds, handlers)
                 .map_err(|e| format!("WebView を作れません: {e}"))
@@ -428,7 +489,14 @@ mod imp {
             let (links, links_ipc) = (Rc::clone(&self.links), Rc::clone(&self.links));
             let (page_y, page_y_ipc) = (Rc::clone(&self.page_y), Rc::clone(&self.page_y));
             let (ctx_link, ctx_ipc) = (ctx.clone(), ctx.clone());
-            WebViewBuilder::new()
+            let mut builder = WebViewBuilder::new();
+            if proxy_supported() {
+                builder = builder.with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
+                    host: NO_NETWORK_HOST.into(),
+                    port: NO_NETWORK_PORT.into(),
+                }));
+            }
+            builder
                 .with_url(url)
                 .with_bounds(to_rect(bounds))
                 .with_on_page_load_handler(move |event, url| {
@@ -450,9 +518,17 @@ mod imp {
                 })
                 // クリックされたリンクは、ページを移らずに wviewer で開く
                 .with_ipc_handler(move |req| {
-                    receive(req.body(), &links_ipc, &page_y_ipc, &ctx_ipc);
+                    navigate(req.body(), false, &links_ipc, &page_y_ipc, &ctx_ipc);
                 })
-                .with_navigation_handler(move |url| !receive(&url, &links, &page_y, &ctx_link))
+                // ページの移動は手元のファイルの中だけ。外へのリンクは知らせとして受け取る
+                .with_navigation_handler(move |url| {
+                    !navigate(&url, false, &links, &page_y, &ctx_link)
+                })
+                // ページの中身は動かさない・新しいウィンドウを開かない・ダウンロードしない・外と通信しない
+                .with_javascript_disabled()
+                .with_devtools(false)
+                .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+                .with_download_started_handler(|_, _| false)
                 .build_as_child(frame)
                 .map_err(|e| format!("WebView を作れません: {e}"))
         }
@@ -772,10 +848,6 @@ mod imp {
         }
     }
 
-    /// ページから wviewer に送る知らせの印。
-    const LINK_PREFIX: &str = "wviewer-link:";
-    const SCROLL_PREFIX: &str = "wviewer-scroll:";
-
     /// ページを読み終えたら入れるスクリプト。
     ///
     /// - リンクのクリックを横取りして、行き先を wviewer に渡す。同じページの中（`#` だけが違う）は
@@ -812,22 +884,35 @@ mod imp {
   }, { passive: true });
 })();"#;
 
-    /// ページからの知らせを受け取る。知らせだったら true（ページは移らない）。
-    fn receive(
-        msg: &str,
+    /// ページが移ろうとした時（ページからの知らせも、`wviewer-…:` への移動で届く）。止めるなら true。
+    ///
+    /// 移ってよいのは手元のファイル（`file:`）と空のページだけ。外へ移ろうとしたら止め、
+    /// 利用者がクリックした移動（`user`）なら行き先をリンクとして渡す（開く前に確かめる）。
+    fn navigate(
+        url: &str,
+        user: bool,
         links: &RefCell<Vec<String>>,
         page_y: &std::cell::Cell<Option<f32>>,
         ctx: &egui::Context,
     ) -> bool {
-        if let Some(target) = msg.strip_prefix(LINK_PREFIX) {
-            links.borrow_mut().push(super::percent_decode(target));
-            ctx.request_repaint();
-            true
-        } else if let Some(y) = msg.strip_prefix(SCROLL_PREFIX) {
-            page_y.set(y.parse::<f32>().ok().filter(|y| y.is_finite()));
-            true
-        } else {
-            false
+        match super::classify_navigation(url) {
+            super::Navigation::Link(target) => {
+                links.borrow_mut().push(target);
+                ctx.request_repaint();
+                true
+            }
+            super::Navigation::Scroll(y) => {
+                page_y.set(y);
+                true
+            }
+            super::Navigation::Allow => false,
+            super::Navigation::Block => {
+                if user {
+                    links.borrow_mut().push(url.to_owned());
+                    ctx.request_repaint();
+                }
+                true
+            }
         }
     }
 
@@ -918,6 +1003,34 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_stays_on_local_files() {
+        assert_eq!(classify_navigation("file:///tmp/a.html"), Navigation::Allow);
+        assert_eq!(classify_navigation("about:blank"), Navigation::Allow);
+        for url in [
+            "https://example.com/",
+            "http://127.0.0.1/x",
+            "data:text/html,<script>1</script>",
+            "javascript:alert(1)",
+            "blob:null/1",
+            "ftp://example.com/",
+        ] {
+            assert_eq!(classify_navigation(url), Navigation::Block, "{url}");
+        }
+        assert_eq!(
+            classify_navigation("wviewer-link:https%3A%2F%2Fexample.com%2F"),
+            Navigation::Link("https://example.com/".into())
+        );
+        assert_eq!(
+            classify_navigation("wviewer-scroll:120"),
+            Navigation::Scroll(Some(120.0))
+        );
+        assert_eq!(
+            classify_navigation("wviewer-scroll:NaN"),
+            Navigation::Scroll(None)
+        );
+    }
 
     #[test]
     fn links_are_parsed() {

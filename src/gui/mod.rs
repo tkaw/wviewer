@@ -152,6 +152,8 @@ struct Gui {
     view_top: f32,
     view_height: f32,
     message: String,
+    /// ブラウザで開いてよいか確かめている Web のリンク
+    confirm_url: Option<String>,
 
     /// PDF をページの画像で描くスレッド
     renderer: pdf::Renderer,
@@ -228,6 +230,7 @@ impl Gui {
             view_top: 0.0,
             view_height: 0.0,
             message: String::new(),
+            confirm_url: None,
             renderer: pdf::Renderer::new(move || ctx3.request_repaint()),
             pdfium: None,
             pdf: None,
@@ -296,12 +299,8 @@ impl Gui {
                 self.tab = LeftTab::Files;
                 self.open_path(&path);
             }
-            Some(html::Link::External(url)) => {
-                self.message = match html::open_external(&url) {
-                    Ok(()) => format!("ブラウザで開きました: {url}"),
-                    Err(e) => format!("{url} をブラウザで開けません: {e}"),
-                };
-            }
+            // 外へのリンクは、行き先を見せて確かめてから開く（既定は「開かない」）
+            Some(html::Link::External(url)) => self.confirm_url = Some(url),
             None => self.message = format!("このリンクは開けません: {url}"),
         }
     }
@@ -1530,7 +1529,11 @@ impl eframe::App for Gui {
         if let Some(url) = self.html.take_links().pop() {
             self.follow_link(&url);
         }
-        self.handle_keys(&ctx);
+        if self.confirm_url.is_some() {
+            self.confirm_external(&ctx);
+        } else {
+            self.handle_keys(&ctx);
+        }
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(2.0);
@@ -1549,6 +1552,64 @@ impl eframe::App for Gui {
 }
 
 impl Gui {
+    /// ページの中の Web のリンクを、ブラウザで開いてよいか確かめる。
+    ///
+    /// 行き先はページの見た目の文字ではなく本当の URL を、制御文字などを見える形にして出す。
+    /// Enter と Esc は「開かない」。開くのは「開く」を押すか Y の時だけ。
+    fn confirm_external(&mut self, ctx: &egui::Context) {
+        let Some(url) = self.confirm_url.clone() else {
+            return;
+        };
+        let (yes, no) = ctx.input(|i| {
+            (
+                i.key_pressed(Key::Y),
+                i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter) || i.key_pressed(Key::N),
+            )
+        });
+        let mut choice = if yes {
+            Some(true)
+        } else if no {
+            Some(false)
+        } else {
+            None
+        };
+        let shown = crate::width::sanitize(&url, 1);
+        let modal = egui::Modal::new(egui::Id::unique("confirm-external")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading("ブラウザで開きますか？");
+            ui.add_space(6.0);
+            ui.label("このページの中のリンクは、次の場所を指しています。");
+            ui.add(egui::Label::new(egui::RichText::new(&shown).monospace()).wrap());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let no = ui.button("開かない (N)");
+                if ui.button("ブラウザで開く (Y)").clicked() {
+                    choice = Some(true);
+                }
+                if no.clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(false);
+        }
+        match choice {
+            Some(true) => {
+                self.confirm_url = None;
+                self.message = match html::open_external(&url) {
+                    Ok(()) => format!("ブラウザで開きました: {shown}"),
+                    Err(e) => format!("{shown} をブラウザで開けません: {e}"),
+                };
+            }
+            Some(false) => {
+                self.confirm_url = None;
+                self.message = format!("開きませんでした: {shown}");
+            }
+            None => {}
+        }
+    }
+
     /// WebView を HTML の表示場所に合わせる（HTML でなければ隠す）。
     fn place_html(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let target = if self.epub_active() {
@@ -1558,7 +1619,9 @@ impl Gui {
         };
         match (self.html_rect, target) {
             // 一覧などのポップアップ（EPUB の目次）は WebView の下になって見えないので、開いている間は隠す
-            (Some(_), Some(_)) if egui::Popup::is_any_open(ctx) => self.html.conceal(),
+            (Some(_), Some(_)) if egui::Popup::is_any_open(ctx) || self.confirm_url.is_some() => {
+                self.html.conceal()
+            }
             (Some(rect), Some(path)) => {
                 self.html.show(frame, ctx, &path, rect);
                 if let Some(e) = &self.html.failed {

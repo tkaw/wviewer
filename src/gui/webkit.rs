@@ -128,6 +128,16 @@ lib! {
     webkit_navigation_action_get_request: fn(Ptr) -> Ptr;
     webkit_uri_request_get_uri: fn(Ptr) -> *const c_char;
     webkit_policy_decision_ignore: fn(Ptr);
+    webkit_navigation_action_is_user_gesture: fn(Ptr) -> GBool;
+    webkit_response_policy_decision_is_mime_type_supported: fn(Ptr) -> GBool;
+    webkit_web_view_get_settings: fn(Ptr) -> Ptr;
+    webkit_settings_set_enable_javascript_markup: fn(Ptr, GBool);
+    webkit_settings_set_enable_developer_extras: fn(Ptr, GBool);
+    webkit_settings_set_javascript_can_open_windows_automatically: fn(Ptr, GBool);
+    webkit_web_view_get_website_data_manager: fn(Ptr) -> Ptr;
+    webkit_website_data_manager_set_network_proxy_settings: fn(Ptr, c_int, Ptr);
+    webkit_network_proxy_settings_new: fn(*const c_char, *const *const c_char) -> Ptr;
+    webkit_network_proxy_settings_free: fn(Ptr);
 }
 
 /// WebKitGTK を読み込む（2 回目からは前の結果を返す）。
@@ -186,35 +196,84 @@ type OnLoad = Box<dyn Fn(bool, String)>;
 type OnKey = Box<dyn Fn(Key) -> bool>;
 type OnPress = Box<dyn Fn()>;
 type OnDrop = Rc<Dropper>;
-type OnLink = Box<dyn Fn(&str) -> bool>;
+type OnLink = Box<dyn Fn(&str, bool) -> bool>;
 
-/// ページの移動を決める時。`on_link` が true を返した移動は止める。
+/// ページの移動や、ファイルを受け取る時。
+///
+/// 移動は `on_link`（URL と、利用者の操作によるか）に任せ、true が返った移動は止める。
+/// 表示できない種類のファイルは受け取らない（ダウンロードさせない）。
 unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> GBool {
+    let lib = lib_unchecked();
+    // WEBKIT_POLICY_DECISION_TYPE_RESPONSE = 2
+    if kind == 2 {
+        unsafe {
+            if (lib.webkit_response_policy_decision_is_mime_type_supported)(decision) == 0 {
+                (lib.webkit_policy_decision_ignore)(decision);
+                return 1;
+            }
+        }
+        return 0;
+    }
     // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION = 0、NEW_WINDOW_ACTION = 1
     if kind != 0 && kind != 1 {
         return 0;
     }
     let f = unsafe { &*data.cast::<OnLink>() };
-    let lib = lib_unchecked();
     unsafe {
         let action = (lib.webkit_navigation_policy_decision_get_navigation_action)(decision);
         if action.is_null() {
-            return 0;
+            (lib.webkit_policy_decision_ignore)(decision);
+            return 1;
         }
         let req = (lib.webkit_navigation_action_get_request)(action);
         if req.is_null() {
-            return 0;
+            (lib.webkit_policy_decision_ignore)(decision);
+            return 1;
         }
         let uri = (lib.webkit_uri_request_get_uri)(req);
         if uri.is_null() {
-            return 0;
+            (lib.webkit_policy_decision_ignore)(decision);
+            return 1;
         }
-        if f(&CStr::from_ptr(uri).to_string_lossy()) {
+        let user = (lib.webkit_navigation_action_is_user_gesture)(action) != 0;
+        // 新しいウィンドウは開かない（行き先はリンクとして扱う）
+        if f(&CStr::from_ptr(uri).to_string_lossy(), user) || kind == 1 {
             (lib.webkit_policy_decision_ignore)(decision);
             return 1;
         }
     }
     0
+}
+
+/// 外への通信を行き止まりにするプロキシ（このポートで待つものはふつうないので、すぐ失敗する）。
+const NO_NETWORK_PROXY: &CStr = c"http://127.0.0.1:1";
+
+/// ページの中身が何かを動かしたり、外と通信したりしないようにする（見るだけで何も起きない）。
+///
+/// - ページの中のスクリプトは動かさない（wviewer が入れるスクリプトだけ動く）
+/// - 開発者ツールと、スクリプトによる新しいウィンドウを止める
+/// - http(s) の通信は、どこにもつながらないプロキシに向ける（外の画像や CSS を読みに行かない）
+unsafe fn lock_down(lib: &Lib, view: Ptr) {
+    unsafe {
+        let settings = (lib.webkit_web_view_get_settings)(view);
+        if !settings.is_null() {
+            (lib.webkit_settings_set_enable_javascript_markup)(settings, 0);
+            (lib.webkit_settings_set_enable_developer_extras)(settings, 0);
+            (lib.webkit_settings_set_javascript_can_open_windows_automatically)(settings, 0);
+        }
+        let manager = (lib.webkit_web_view_get_website_data_manager)(view);
+        if !manager.is_null() {
+            let proxy = (lib.webkit_network_proxy_settings_new)(
+                NO_NETWORK_PROXY.as_ptr(),
+                std::ptr::null(),
+            );
+            if !proxy.is_null() {
+                // WEBKIT_NETWORK_PROXY_MODE_CUSTOM = 2
+                (lib.webkit_website_data_manager_set_network_proxy_settings)(manager, 2, proxy);
+                (lib.webkit_network_proxy_settings_free)(proxy);
+            }
+        }
+    }
 }
 
 unsafe extern "C" fn on_load_changed(view: Ptr, event: c_int, data: Ptr) {
@@ -361,8 +420,8 @@ pub struct Handlers {
     pub on_key: Box<dyn Fn(Key) -> bool>,
     pub on_button_press: Box<dyn Fn()>,
     pub on_drop: Box<dyn Fn(Vec<PathBuf>)>,
-    /// ページを移ろうとした時に URL を受け取り、止めるなら true を返す
-    pub on_link: Box<dyn Fn(&str) -> bool>,
+    /// ページを移ろうとした時に URL と、利用者の操作によるかを受け取り、止めるなら true を返す
+    pub on_link: OnLink,
 }
 
 impl WebView {
@@ -405,6 +464,7 @@ impl WebView {
             (lib.gtk_container_add)(window, vbox);
 
             let view = (lib.webkit_web_view_new)();
+            lock_down(lib, view);
             connect::<OnLoad>(
                 lib,
                 view,
