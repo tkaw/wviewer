@@ -51,7 +51,7 @@ impl Positions {
     pub fn at(file: Option<PathBuf>) -> Positions {
         let entries = file
             .as_deref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|f| crate::private::read(f).ok())
             .map(|t| parse(&t))
             .unwrap_or_default();
         Positions {
@@ -91,7 +91,7 @@ impl Positions {
         if self.changed.is_empty() {
             return;
         }
-        let mut entries = std::fs::read_to_string(file)
+        let mut entries = crate::private::read(file)
             .map(|t| parse(&t))
             .unwrap_or_default();
         for (key, pos) in self.changed.drain(..) {
@@ -100,15 +100,8 @@ impl Positions {
         if entries.len() > MAX_ENTRIES {
             entries.drain(..entries.len() - MAX_ENTRIES);
         }
-        let text = format_entries(&entries);
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // 書きかけのファイルを残さないよう、別名で書いてから置き換える
-        let tmp = file.with_extension(format!("tmp{}", std::process::id()));
-        if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, file).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        // 読んだ文書の場所の一覧なので、自分だけが読めるようにする（書きかけも残さない）
+        let _ = crate::private::write(file, &format_entries(&entries));
         self.entries = entries;
     }
 }
