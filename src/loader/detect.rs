@@ -11,6 +11,8 @@ pub enum Format {
     Docx,
     Xlsx,
     Pptx,
+    /// 電子書籍（EPUB）
+    Epub,
     /// 旧形式のOffice文書（.doc / .xls / .ppt）
     LegacyOffice,
     /// Office以外のZIP
@@ -32,6 +34,7 @@ impl Format {
             Format::Docx => "Word",
             Format::Xlsx => "Excel",
             Format::Pptx => "PowerPoint",
+            Format::Epub => "EPUB",
             Format::LegacyOffice => "旧形式のOffice文書",
             Format::Zip => "ZIPアーカイブ",
             Format::Csv => "CSV",
@@ -98,6 +101,7 @@ fn detect_zip<R: Read + Seek>(reader: R) -> Format {
             "word/document.xml" => return Format::Docx,
             "xl/workbook.xml" => return Format::Xlsx,
             "ppt/presentation.xml" => return Format::Pptx,
+            "META-INF/container.xml" => return Format::Epub,
             _ => {}
         }
     }
@@ -168,6 +172,10 @@ mod tests {
             Format::Zip
         );
         assert_eq!(detect_bytes("e.xls", OLE_MAGIC), Format::LegacyOffice);
+        assert_eq!(
+            detect_bytes("f.zip", &zip_with(&["mimetype", "META-INF/container.xml"])),
+            Format::Epub
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
 //! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
 
+mod epub_view;
 mod html;
 mod pdf;
 mod pdf_view;
@@ -179,6 +180,14 @@ struct Gui {
     positions: Positions,
     /// 開いたファイルで、まだ戻っていない前の位置
     resume: Option<Position>,
+    /// 見た目で表示している EPUB
+    epub: Option<epub_view::EpubState>,
+    /// EPUB を展開した一時フォルダ（終わる時に消す）
+    epub_dirs: Vec<PathBuf>,
+    /// 横断検索の結果から開いた EPUB で移る章
+    epub_jump: Option<(usize, Option<String>)>,
+    /// EPUB を開いた時に戻る、章の中のスクロール位置
+    epub_resume_y: Option<f32>,
     /// この描画で WebView を置く場所（HTML を見た目で表示していなければ None）
     html_rect: Option<Rect>,
 }
@@ -233,6 +242,10 @@ impl Gui {
             html: html::HtmlView::new(),
             positions: Positions::load(),
             resume: None,
+            epub: None,
+            epub_dirs: Vec::new(),
+            epub_jump: None,
+            epub_resume_y: None,
             html_rect: None,
         };
         gui.open_path(start);
@@ -267,6 +280,10 @@ impl Gui {
     fn follow_link(&mut self, url: &str) {
         match html::parse_link(url) {
             Some(html::Link::File { path, fragment }) => {
+                // EPUB の中の別の章へ
+                if self.epub_follow(&path, fragment.clone()) {
+                    return;
+                }
                 if !path.exists() {
                     self.message = format!("リンク先が見つかりません: {}", path.display());
                     return;
@@ -407,15 +424,26 @@ impl Gui {
         let Some(r) = self.resume else {
             return;
         };
-        if r.line == 0 {
+        // ページ表示（PDF）や EPUB の章で覚えた位置なら、そのページの先頭
+        let item = if r.line > 0 {
+            let reached = self.view.items.last().is_some_and(|i| i.line >= r.line);
+            if !reached && self.loading.is_some() {
+                return;
+            }
+            Some(self.view.item_at_line(r.line))
+        } else if let Some((p, _)) = r.page.filter(|&(p, _)| p > 0) {
+            match self.view.page_items.get(p) {
+                Some(&i) => Some(i),
+                None if self.loading.is_some() => return,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let Some(item) = item else {
             self.resume = None;
             return;
-        }
-        let reached = self.view.items.last().is_some_and(|i| i.line >= r.line);
-        if !reached && self.loading.is_some() {
-            return;
-        }
-        let item = self.view.item_at_line(r.line);
+        };
         if let Some(&top) = self.layout.tops.get(item) {
             self.scroll_to_y = Some(top);
             self.scroll_to_item = None;
@@ -433,7 +461,26 @@ impl Gui {
             return;
         }
         let old = self.positions.get(&path).unwrap_or_default();
-        let pos = if self.html_active() {
+        let pos = if self.epub_active() {
+            let Some(e) = &self.epub else {
+                return;
+            };
+            let Some(target) = e.chapter_path() else {
+                return;
+            };
+            // 文字の表示（TUI も）では、その章の先頭の行
+            let line = self
+                .view
+                .page_items
+                .get(e.chapter)
+                .and_then(|&i| self.view.items.get(i))
+                .map_or(0, |i| i.line);
+            Position {
+                line,
+                page: Some((e.chapter, 0.0)),
+                html_y: Some(self.html.scroll_y(&target).unwrap_or(0.0)),
+            }
+        } else if self.html_active() {
             let Some(y) = self.html.scroll_y(&path) else {
                 return;
             };
@@ -473,11 +520,16 @@ impl Gui {
                 .saturating_sub(1)
                 .min(self.view.items.len() - 1);
             let line = self.view.items[item].line;
-            let page = (self.format == Some(Format::Pdf)).then(|| (self.view.page_of(item), 0.0));
+            let paged = matches!(self.format, Some(Format::Pdf | Format::Epub));
+            let page = paged.then(|| (self.view.page_of(item), 0.0));
+            let page = page.or(old.page.filter(|_| line == old.line));
             Position {
                 line,
-                page: page.or(old.page.filter(|_| line == old.line)),
-                ..old
+                page,
+                // 章が変われば、章の中のスクロール位置は使えない
+                html_y: old
+                    .html_y
+                    .filter(|_| page.map(|p| p.0) == old.page.map(|p| p.0)),
             }
         };
         self.positions.set(&path, pos);
@@ -606,7 +658,11 @@ impl Gui {
             .filter(|h| h.file == hit.file && h.page == hit.page)
             .count();
         self.pdf_jump = Some((hit.page, rank));
-        if html::is_html(&path) {
+        if epub_view::is_epub(&path) {
+            // その章を開き、章の中で何番目の一致かを探す
+            self.epub_jump = Some((hit.page, None));
+            self.html.find_after_load(&self.grep.query, rank);
+        } else if html::is_html(&path) {
             let nth = self.grep.hits[..i]
                 .iter()
                 .filter(|h| h.file == hit.file)
@@ -631,6 +687,10 @@ impl Gui {
     }
 
     fn jump_page(&mut self, forward: bool) {
+        if self.epub_active() {
+            self.epub_step(forward);
+            return;
+        }
         if self.pdf_active() {
             self.pdf_jump_page(forward);
             return;
@@ -895,7 +955,14 @@ impl Gui {
                     .unwrap_or_default();
                 ui.label(RichText::new(name).strong());
             }
-            if self.html_active() {
+            if self.epub_active() {
+                ui.label("EPUB");
+                if let Some(e) = &self.epub
+                    && let Some(book) = e.book()
+                {
+                    ui.label(format!("{}/{} 章", e.chapter + 1, book.chapters.len()));
+                }
+            } else if self.html_active() {
                 ui.label("HTML");
             } else if let Some(f) = self.format {
                 ui.label(f.label());
@@ -910,7 +977,7 @@ impl Gui {
                 }
                 let zoom = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
                 ui.label(format!("{:.0}%", zoom * 100.0));
-            } else {
+            } else if !self.epub_active() {
                 let pages = self.view.page_items.len();
                 if pages > 1 {
                     let cur = self.view.page_of(self.top_item()) + 1;
@@ -1080,6 +1147,10 @@ impl Gui {
             self.pdf_preview(ui);
             return;
         }
+        if self.epub_active() {
+            self.epub_preview(ui);
+            return;
+        }
         if self.html_active() {
             // 前の位置へは WebView の側で戻る
             self.resume = None;
@@ -1145,7 +1216,11 @@ impl Gui {
 
     /// いまのファイルが HTML で、見た目で表示できるか。
     fn html_available(&self) -> bool {
-        self.html.failed.is_none() && self.path.as_deref().is_some_and(html::is_html)
+        self.html.failed.is_none()
+            && self
+                .path
+                .as_deref()
+                .is_some_and(|p| html::is_html(p) || epub_view::is_epub(p))
     }
 
     /// HTML を見た目で表示しているか。
@@ -1420,6 +1495,7 @@ impl eframe::App for Gui {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.remember_position();
         self.positions.save();
+        self.epub_cleanup();
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -1475,9 +1551,15 @@ impl eframe::App for Gui {
 impl Gui {
     /// WebView を HTML の表示場所に合わせる（HTML でなければ隠す）。
     fn place_html(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        match (self.html_rect, &self.path) {
+        let target = if self.epub_active() {
+            self.epub_target()
+        } else {
+            self.path.clone()
+        };
+        match (self.html_rect, target) {
+            // 一覧などのポップアップ（EPUB の目次）は WebView の下になって見えないので、開いている間は隠す
+            (Some(_), Some(_)) if egui::Popup::is_any_open(ctx) => self.html.conceal(),
             (Some(rect), Some(path)) => {
-                let path = path.clone();
                 self.html.show(frame, ctx, &path, rect);
                 if let Some(e) = &self.html.failed {
                     self.message = e.clone();

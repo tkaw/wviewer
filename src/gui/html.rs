@@ -188,6 +188,7 @@ mod stub {
         }
         pub fn show(&mut self, _: &eframe::Frame, _: &egui::Context, _: &Path, _: egui::Rect) {}
         pub fn hide(&mut self) {}
+        pub fn conceal(&mut self) {}
         pub fn find(&mut self, _: &str, _: bool) {}
         pub fn find_after_load(&mut self, _: &str, _: usize) {}
         pub fn scroll(&self, _: Scroll) {}
@@ -462,8 +463,18 @@ mod imp {
             _raw.events.append(&mut self.keys.borrow_mut());
         }
 
-        pub fn hide(&mut self) {
+        /// ページはそのままにして、一時的に隠す（egui のポップアップを WebView の下に隠さないため）。
+        pub fn conceal(&mut self) {
             if self.visible
+                && let Some(w) = &self.webview
+            {
+                set_visible(w, false);
+                self.visible = false;
+            }
+        }
+
+        pub fn hide(&mut self) {
+            if (self.visible || self.shown.is_some())
                 && let Some(w) = &self.webview
             {
                 set_visible(w, false);

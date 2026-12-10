@@ -17,16 +17,16 @@ use super::LoadError;
 // 共通部分
 
 /// XML を読みやすくしたイベント。要素名は名前空間を外した名前。
-enum Node<'a> {
+pub(super) enum Node<'a> {
     Start(&'a str, &'a Attrs),
     End(&'a str),
     Text(&'a str),
 }
 
 /// 属性。キーは名前空間付きのまま（例: `w:val`, `r:id`）。
-type Attrs = HashMap<String, String>;
+pub(super) type Attrs = HashMap<String, String>;
 
-fn local(name: &str) -> &str {
+pub(super) fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
@@ -47,7 +47,7 @@ fn attrs_of(e: &BytesStart) -> Attrs {
 }
 
 /// XML を先頭から読み、ノードごとに `f` を呼ぶ。空要素は開始と終了の両方を呼ぶ。
-fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
+pub(super) fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
     let mut reader = quick_xml::Reader::from_str(xml);
     loop {
         let event = reader
@@ -80,6 +80,22 @@ fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
                         "gt" => ">".into(),
                         "quot" => "\"".into(),
                         "apos" => "'".into(),
+                        // XHTML（EPUB）でよく使われるもの
+                        "nbsp" => "\u{a0}".into(),
+                        "ensp" | "emsp" | "thinsp" => " ".into(),
+                        "mdash" => "—".into(),
+                        "ndash" => "–".into(),
+                        "hellip" => "…".into(),
+                        "lsquo" => "‘".into(),
+                        "rsquo" => "’".into(),
+                        "ldquo" => "“".into(),
+                        "rdquo" => "”".into(),
+                        "laquo" => "«".into(),
+                        "raquo" => "»".into(),
+                        "copy" => "©".into(),
+                        "reg" => "®".into(),
+                        "middot" => "·".into(),
+                        "times" => "×".into(),
                         _ => String::new(),
                     },
                 };
@@ -91,18 +107,18 @@ fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
     }
 }
 
-struct Package<R> {
+pub(super) struct Package<R> {
     zip: zip::ZipArchive<R>,
 }
 
 impl<R: Read + Seek> Package<R> {
-    fn new(reader: R) -> Result<Self, LoadError> {
+    pub(super) fn new(reader: R) -> Result<Self, LoadError> {
         let zip = zip::ZipArchive::new(reader).map_err(|e| LoadError::Broken(e.to_string()))?;
         Ok(Package { zip })
     }
 
     /// ZIP の中のファイルを文字列で読む。なければ None。
-    fn read(&mut self, name: &str) -> Result<Option<String>, LoadError> {
+    pub(super) fn read(&mut self, name: &str) -> Result<Option<String>, LoadError> {
         let mut file = match self.zip.by_name(name) {
             Ok(f) => f,
             Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -115,7 +131,7 @@ impl<R: Read + Seek> Package<R> {
     }
 
     /// ZIP の中のファイルをバイト列で読む。なければ None。
-    fn read_bytes(&mut self, name: &str) -> Result<Option<Vec<u8>>, LoadError> {
+    pub(super) fn read_bytes(&mut self, name: &str) -> Result<Option<Vec<u8>>, LoadError> {
         let mut file = match self.zip.by_name(name) {
             Ok(f) => f,
             Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -172,7 +188,7 @@ fn read_images<R: Read + Seek>(
 }
 
 /// 相対パスをパッケージ内のパスにする（`../` も解決する）。
-fn resolve(base_dir: &str, target: &str) -> String {
+pub(super) fn resolve(base_dir: &str, target: &str) -> String {
     if let Some(abs) = target.strip_prefix('/') {
         return abs.to_owned();
     }

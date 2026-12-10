@@ -87,8 +87,8 @@ pub struct App {
     deferred: Option<(PathBuf, Instant)>,
     /// ファイルごとに最後に読んだ位置
     positions: Positions,
-    /// 読み込みが進んだら戻る、前に読んでいた行
-    resume_line: Option<usize>,
+    /// 読み込みが進んだら戻る、前に読んでいた位置
+    resume: Option<Position>,
 }
 
 impl App {
@@ -132,7 +132,7 @@ impl App {
             last_switch: None,
             deferred: None,
             positions: Positions::load(),
-            resume_line: None,
+            resume: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -202,11 +202,10 @@ impl App {
         self.remember_position();
         self.stash_preview();
         self.jump_line = None;
-        self.resume_line = path
+        self.resume = path
             .as_deref()
             .and_then(|p| self.positions.get(p))
-            .map(|p| p.line)
-            .filter(|&l| l > 0);
+            .filter(|p| p.line > 0 || p.page.is_some_and(|(page, _)| page > 0));
         self.preview_scroll = 0;
         self.preview_hscroll = 0;
         self.page_starts.clear();
@@ -361,16 +360,28 @@ impl App {
 
     /// 前に読んでいた行が読めたら、そこへ移る。横断検索で移る時は戻らない。
     fn apply_resume(&mut self) {
-        let Some(line) = self.resume_line else {
+        let Some(r) = self.resume else {
             return;
         };
         if self.jump_line.is_some() {
-            self.resume_line = None;
+            self.resume = None;
             return;
         }
-        if line + self.height <= self.preview_lines.len() || self.loading.is_none() {
-            self.scroll_to(line as isize, self.height);
-            self.resume_line = None;
+        // GUI のページ表示（PDF）や EPUB の章で覚えた位置なら、そのページの先頭
+        let line = if r.line > 0 {
+            Some(r.line)
+        } else {
+            r.page.and_then(|(p, _)| self.page_starts.get(p).copied())
+        };
+        match line {
+            Some(line)
+                if line + self.height <= self.preview_lines.len() || self.loading.is_none() =>
+            {
+                self.scroll_to(line as isize, self.height);
+                self.resume = None;
+            }
+            None if self.loading.is_none() => self.resume = None,
+            _ => {}
         }
     }
 
@@ -379,7 +390,7 @@ impl App {
         let Some(path) = self.preview_path.clone() else {
             return;
         };
-        if self.resume_line.is_some() || self.format.is_none() {
+        if self.resume.is_some() || self.format.is_none() {
             return;
         }
         let line = self.preview_scroll;
