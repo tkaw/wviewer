@@ -220,6 +220,16 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
+Release には各ファイルの SHA-256 を `SHA256SUMS.txt` として載せます。取ったファイルは次のように確かめられます。
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS.txt
+# リポジトリを公開した後は、GitHub Actions で作られたことも確かめられる（provenance）
+gh attestation verify wviewer-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wviewer
+```
+
+依存のクレートは CI の `cargo deny`（規則は `deny.toml`）で、既知の脆弱性・保守終了・ライセンス・出どころを push ごとと毎週調べます。
+
 ## 画像の表示方式
 
 起動時に端末へ問い合わせて、Kitty・Sixel・iTerm2・文字ブロックのどれで描くかを決めます。

@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # ワークフローが固定している Action のコミット SHA を新しく保つ
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        update-types: [minor, patch]
