@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧する軽量な TUI ドキュメントビューア"
 repository = "https://github.com/tkaw/wviewer"
+license = "MIT"
 
 [dependencies]
 calamine = "0.40"
