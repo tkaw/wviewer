@@ -1,10 +1,10 @@
 # wviewer
 
-PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧専用で表示する、軽量なTUIドキュメントビューア。
+PDF・Word・Excel・PowerPoint・EPUB・CSV・Markdown を閲覧専用で表示する、軽量なTUIドキュメントビューア。
 左にファイル一覧、右にプレビューを並べる2画面UIで、1画面表示にも切り替えられます。
 `wviewer --gui` で起動すると、同じ機能をウィンドウ（GUI）で使えます（下記）。
 
-> 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF、画像（PNG・JPEG・GIF・BMP・WebP）を表示できます。
+> 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF、EPUB（DRM なし）、画像（PNG・JPEG・GIF・BMP・WebP）を表示できます。
 > Word・PowerPoint に埋め込まれた図も表示します。Kitty・WezTerm・iTerm2・Sixel 対応端末ではそのまま、それ以外の端末では文字ブロックで描きます。
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
 > 形式は拡張子ではなくファイルの中身で判定します。
@@ -72,7 +72,7 @@ wviewer --print-config > ~/.config/wviewer/config.toml
 `F` で検索語を入れて `Enter` を押すと、今のディレクトリ以下（サブディレクトリも含む）の全ファイルを裏で検索し、
 左のペインに一致した行をファイルごとに並べます。`j` / `k` で一致を選ぶと、右のプレビューがそのファイルの一致した行に移ります。
 
-- Word・Excel・PowerPoint・PDF も、表示されるテキストの中を探します（Shift_JIS などのテキストも同様）。大文字小文字は区別しません。
+- Word・Excel・PowerPoint・PDF・EPUB も、表示されるテキストの中を探します（Shift_JIS などのテキストも同様）。大文字小文字は区別しません。
 - `Enter` でプレビューに入り、`n` / `N` でそのファイルの中の一致を順に見られます。`Backspace` / `h` で結果一覧に戻ります。
 - 結果一覧で `Backspace` / `h` を押すとファイル一覧に戻ります。`F` の後に何も入れずに `Enter` を押すと、前回の結果をもう一度開きます。
 - 隠しファイル（`.` で始まるもの）は、設定の `show_hidden` が有効な時だけ探します。一致が 10,000 件を超えたら打ち切ります。
@@ -185,6 +185,16 @@ Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` 
   XWayland を使わず Wayland のまま起動したい時は、環境変数 `WVIEWER_WAYLAND=1` を付けます（HTML は文字で表示します）。
 - XWayland で起動できない時や、WebKitGTK（`libwebkit2gtk-4.1-0`）が入っていない時などは文字で表示します（下のステータス欄に理由が出ます）。
 - ページは表示中の時だけ動き、ほかのファイルに移ると止めます。
+
+### EPUB の表示
+
+EPUB（DRM のかかっていないもの）は、TUI では章ごとの文字で表示します（`[` / `]` で前後の章へ。ルビの読みは外します）。
+GUI では HTML と同じしくみで、章を本のとおりの見た目（CSS・画像・ルビ）で表示します。
+
+- 章の上の帯で、前後の章へ移ったり（`[` / `]` でも）、目次から章や節を選んだりできます。
+- 章の中のリンク（注や別の章へのリンク）も、そのまま本の中で移ります。
+- 横断検索の結果から開くと、その章の該当箇所に移って選びます。続きから読む位置は、章と章の中のスクロール位置を覚えます。
+- 表示のために一時フォルダへ展開し、終わる時に消します。DRM で保護された本は「表示できません」と出します。
 
 ## 計画
 

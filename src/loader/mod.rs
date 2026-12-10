@@ -1,6 +1,7 @@
 //! ファイル形式ごとのローダー。拡張子で振り分ける。
 
 mod detect;
+mod epub;
 mod markdown;
 mod ooxml;
 mod pdf;
@@ -12,6 +13,8 @@ use std::path::Path;
 use crate::document::{Document, Page};
 
 pub use detect::Format;
+#[allow(unused_imports)]
+pub use epub::{Book, TocEntry, chapter_path, extract as extract_epub};
 
 /// 読み込みの失敗。
 #[derive(Debug)]
@@ -89,6 +92,7 @@ pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Docume
         Format::Image => image_file(path)?,
         Format::Docx => ooxml::load_docx(path)?,
         Format::Pptx => ooxml::load_pptx(path)?,
+        Format::Epub => epub::load(path)?,
         // 旧形式のうち、Excel（.xls）だけは読める
         Format::LegacyOffice if has_extension(path, "xls") => {
             table::load_workbook(path, table::Workbook::Xls, progress)?
