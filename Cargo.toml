@@ -42,7 +42,9 @@ x11-dl = { version = "2.21", optional = true }
 winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
 
 [profile.release]
-# 配布用バイナリを小さくする
+# 配布用バイナリを小さくする。opt-level = "s" と lto = true にすると TUI 版（musl）は
+# 10.7 MiB → 8.5 MiB になるが、大きなファイルを読み終えるまでが 5〜30% 遅くなるので使わない
+# （README の「速さと大きさ」、scripts/bench.py で測った）
 strip = true
 lto = "thin"
 codegen-units = 1
