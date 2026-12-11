@@ -213,7 +213,8 @@ GUI では HTML と同じしくみで、章を本のとおりの見た目（CSS�
 
 ## リリースの作り方
 
-`Cargo.toml` の `version` を上げてコミットし、同じ版のタグを push すると、GitHub Actions が各 OS 向けのバイナリを作って Release に載せます。
+`Cargo.toml` の `version` を上げてコミットし、同じ版のタグを push すると、GitHub Actions が各 OS 向けのバイナリを作り、Release を**下書き**で作ります。
+中身とチェックサムを確かめてから、GitHub の Releases の画面で「Publish release」を押して公開します。
 
 ```sh
 git tag v0.2.0
