@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::document::ImageSlot;
 use crate::grep::Grep;
-use crate::images::Images;
+use crate::images::{Images, Turn};
 use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
 use crate::positions::{Position, Positions};
@@ -504,7 +504,22 @@ impl App {
         }
         let has_images = self.format == Some(Format::Image) || !self.image_slots.is_empty();
         let image_mode = match self.images.protocol_name() {
-            Some(name) if has_images => format!("（画像: {name}、i で切替）"),
+            Some(name) if has_images => {
+                let keys = &crate::config::get().keys;
+                let mut s = format!("（画像: {name}");
+                if let Some(k) = keys.label(Key::CycleImageProtocol) {
+                    s.push_str(&format!("、{k} で切替"));
+                }
+                if let Some(k) = keys.label(Key::RotateRight) {
+                    s.push_str(&format!("、{k} で回転"));
+                }
+                match self.images.rotation_degrees() {
+                    0 => {}
+                    deg => s.push_str(&format!("、{deg}°")),
+                }
+                s.push('）');
+                s
+            }
             _ => String::new(),
         };
         if self.format == Some(Format::Image) {
@@ -748,6 +763,8 @@ impl App {
                 self.preview_hscroll = self.preview_hscroll.saturating_sub(HSCROLL_STEP)
             }
             Key::CycleImageProtocol => self.images.cycle_protocol(),
+            Key::RotateRight => self.images.rotate(Turn::Right),
+            Key::RotateLeft => self.images.rotate(Turn::Left),
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
@@ -787,6 +804,10 @@ pub enum Key {
     ScrollLeft,
     ScrollRight,
     CycleImageProtocol,
+    /// 画像を時計回りに 90° 回す
+    RotateRight,
+    /// 画像を反時計回りに 90° 回す
+    RotateLeft,
 }
 
 /// 横スクロール1回で動かす桁数。
