@@ -246,3 +246,10 @@ WVIEWER_IMAGE=kitty wviewer   # kitty / sixel / iterm2 / blocks
 写真に書かれた向き（EXIF の Orientation）は、開いた時に自動で反映します。
 
 tmux の中では、画像の表示がうまくいかないことがあります。
+
+## ライセンス
+
+[MIT License](LICENSE) です。
+
+GUI 版の配布物に同梱している pdfium（[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries)）は、
+それ自身のライセンスに従います（同梱の `LICENSE-pdfium.txt` を見てください）。

@@ -45,7 +45,7 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# wviewer 自身はまだライセンスを決めていない（crates.io には公開しない）
+# wviewer 自身（MIT）は crates.io には公開しないので、自分のクレートの確認は省く
 [licenses.private]
 ignore = true
 
