@@ -34,9 +34,10 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             flags: --no-default-features
-          # GUI 入りの Linux 版
+          # GUI 入りの Linux 版。glibc はビルドした OS の版以上が要るので、新しすぎるランナーでは作らない
+          # （ubuntu-latest の 26.04 で作ると glibc 2.43 が要り、Ubuntu 24.04 や Debian 12 で動かない）
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
             pdfium: linux-x64
           - target: x86_64-apple-darwin
             os: macos-latest
