@@ -89,7 +89,7 @@ jobs:
         run: |
           name="wviewer-${TAG}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/wviewer" README.md "$name/"
+          cp "target/${{ matrix.target }}/release/wviewer" README.md README.ja.md LICENSE "$name/"
           if [ -d extra ]; then cp extra/* "$name/"; fi
           tar czf "$name.tar.gz" "$name"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
@@ -100,7 +100,7 @@ jobs:
         run: |
           $name = "wviewer-$env:TAG-${{ matrix.target }}"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/wviewer.exe", README.md $name
+          Copy-Item "target/${{ matrix.target }}/release/wviewer.exe", README.md, README.ja.md, LICENSE $name
           if (Test-Path extra) { Copy-Item extra/* $name }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
