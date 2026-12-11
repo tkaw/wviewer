@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Color32, FontId, Key, Label, Rect, RichText, ScrollArea, Sense, TextFormat,
+    self, Align, Color32, FontId, Key, Label, Pos2, Rect, RichText, ScrollArea, Sense, TextFormat,
     TextWrapMode, TextureHandle, TextureOptions, Ui, Vec2, pos2, text::LayoutJob, vec2,
 };
 
@@ -104,7 +104,7 @@ enum LeftTab {
 #[derive(Default)]
 struct Layout {
     /// 幅（折り返す時）・折り返し・文書・高さ（画像がある時）・文字の大きさ
-    key: Option<(u32, bool, u64, u32, u32)>,
+    key: Option<(u32, bool, u64, u32, u32, u8)>,
     tops: Vec<f32>,
     total: f32,
     content_width: f32,
@@ -127,6 +127,8 @@ struct Gui {
     error: Option<String>,
     cache: Vec<(PathBuf, Format, Arc<View>)>,
     textures: HashMap<usize, TextureHandle>,
+    /// 表示中の文書の画像を、時計回りに 90° を何回回して見せるか（別のファイルを開くと 0 に戻す）
+    image_rotation: u8,
     layout: Layout,
     wrap: bool,
 
@@ -212,6 +214,7 @@ impl Gui {
             error: None,
             cache: Vec::new(),
             textures: HashMap::new(),
+            image_rotation: 0,
             layout: Layout::default(),
             wrap: true,
             search: String::new(),
@@ -353,6 +356,9 @@ impl Gui {
         }
         self.remember_position();
         self.stash_pdf(&path);
+        if self.path.as_ref() != Some(&path) {
+            self.image_rotation = 0;
+        }
         self.path = Some(path.clone());
         self.error = None;
         // 横断検索の結果から開いた時は、その一致へ移る（前の位置には戻らない）
@@ -713,7 +719,7 @@ impl Gui {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
-        let (pressed, ctrl, shift) = ctx.input(|i| {
+        let (pressed, ctrl, alt, shift) = ctx.input(|i| {
             let keys: Vec<Key> = i
                 .events
                 .iter()
@@ -724,7 +730,12 @@ impl Gui {
                     _ => None,
                 })
                 .collect();
-            (keys, i.modifiers.command, i.modifiers.shift)
+            (
+                keys,
+                i.modifiers.command,
+                i.modifiers.alt,
+                i.modifiers.shift,
+            )
         });
         for key in pressed {
             // 入力欄に関係なく効くもの
@@ -752,6 +763,14 @@ impl Gui {
                 _ => {}
             }
             if typing {
+                continue;
+            }
+            // 画像を回すキーは設定ファイル（[keys] の rotate_right / rotate_left）に従う。
+            // 画像のない文書では r は従来どおり再読み込み
+            if self.has_images()
+                && let Some(turn) = rotate_key(key, ctrl, alt, shift)
+            {
+                self.image_rotation = crate::images::turned(self.image_rotation, turn);
                 continue;
             }
             let page = (self.view_height * 0.9).max(40.0);
@@ -1262,6 +1281,7 @@ impl Gui {
             } else {
                 0
             },
+            self.image_rotation,
         );
         if self.layout.key == Some(key) {
             return;
@@ -1296,7 +1316,7 @@ impl Gui {
                         .pictures
                         .get(*i)
                         .and_then(|p| p.as_ref())
-                        .map(|p| p.size);
+                        .map(|p| rotated_size(p.size, self.image_rotation));
                     match size {
                         Some(s) => {
                             picture_size(s, ui.ctx().pixels_per_point(), width, height * 0.95).y
@@ -1412,18 +1432,31 @@ impl Gui {
                     )
                 });
                 let size = picture_size(
-                    pic.size,
+                    rotated_size(pic.size, self.image_rotation),
                     ui.ctx().pixels_per_point(),
                     rect.width(),
                     rect.height() - 8.0,
                 );
                 let r = Rect::from_min_size(rect.min + vec2(0.0, 4.0), size);
-                ui.painter().image(
-                    tex.id(),
-                    r,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                // 画素は作り直さず、貼り付ける時のテクスチャ座標を回す
+                let mut mesh = egui::Mesh::with_texture(tex.id());
+                let corners = [
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                ];
+                let uvs = rotated_uvs(self.image_rotation);
+                for (pos, uv) in corners.into_iter().zip(uvs) {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos,
+                        uv,
+                        color: Color32::WHITE,
+                    });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                ui.painter().add(egui::Shape::mesh(mesh));
             }
         }
     }
@@ -1780,6 +1813,51 @@ fn looks_numeric(s: &str) -> bool {
 }
 
 /// 画像の表示サイズ。元の大きさより大きくせず、`max_w` × `max_h` に収める。
+/// 時計回りに 90° × `quarters` 回した時の縦横。
+fn rotated_size(px: [usize; 2], quarters: u8) -> [usize; 2] {
+    if quarters % 2 == 1 {
+        [px[1], px[0]]
+    } else {
+        px
+    }
+}
+
+/// 時計回りに 90° × `quarters` 回して貼る時、画面上の左上・右上・右下・左下に来るテクスチャ座標。
+fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
+    let corners = [
+        pos2(0.0, 0.0),
+        pos2(1.0, 0.0),
+        pos2(1.0, 1.0),
+        pos2(0.0, 1.0),
+    ];
+    // 時計回りに回すと、画面の左上には元の左下が来る
+    let shift = usize::from(4 - quarters % 4);
+    std::array::from_fn(|i| corners[(i + shift) % 4])
+}
+
+/// 押されたキーが画像を回すキー（設定ファイルの rotate_right / rotate_left）なら、その向き。
+fn rotate_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::images::Turn> {
+    use crate::app::Key as Action;
+    use ratatui::crossterm::event::KeyModifiers;
+    let spec = key.symbol_or_name();
+    // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
+    let spec = match spec.chars().count() {
+        1 if shift => spec.to_uppercase(),
+        1 => spec.to_lowercase(),
+        _ => spec.to_owned(),
+    };
+    let binding = crate::config::KeyBinding::parse(&spec)?;
+    let mut mods = KeyModifiers::NONE;
+    mods.set(KeyModifiers::CONTROL, ctrl);
+    mods.set(KeyModifiers::ALT, alt);
+    mods.set(KeyModifiers::SHIFT, shift);
+    match crate::config::get().keys.lookup(binding.code, mods)? {
+        Action::RotateRight => Some(crate::images::Turn::Right),
+        Action::RotateLeft => Some(crate::images::Turn::Left),
+        _ => None,
+    }
+}
+
 fn picture_size(px: [usize; 2], ppp: f32, max_w: f32, max_h: f32) -> Vec2 {
     let natural = vec2(px[0] as f32 / ppp, px[1] as f32 / ppp);
     let scale = (max_w / natural.x)
@@ -1828,6 +1906,29 @@ mod tests {
         );
         assert_eq!(match_ranges("日本語の日本", "日本"), vec![(0, 6), (12, 18)]);
         assert!(match_ranges("abc", "").is_empty());
+    }
+
+    #[test]
+    fn rotation_swaps_size_and_turns_texture_corners() {
+        assert_eq!(rotated_size([40, 20], 0), [40, 20]);
+        assert_eq!(rotated_size([40, 20], 1), [20, 40]);
+        assert_eq!(rotated_size([40, 20], 2), [40, 20]);
+        assert_eq!(rotated_uvs(0)[0], pos2(0.0, 0.0));
+        // 時計回り 90°: 左上に元の左下、右上に元の左上
+        assert_eq!(rotated_uvs(1)[0], pos2(0.0, 1.0));
+        assert_eq!(rotated_uvs(1)[1], pos2(0.0, 0.0));
+        // 反時計回り 90°: 左上に元の右上
+        assert_eq!(rotated_uvs(3)[0], pos2(1.0, 0.0));
+    }
+
+    #[test]
+    fn rotate_keys_follow_the_config() {
+        use crate::images::Turn;
+        assert_eq!(rotate_key(Key::R, false, false, false), Some(Turn::Right));
+        assert_eq!(rotate_key(Key::R, false, false, true), Some(Turn::Left));
+        // Ctrl+R は再読み込みのまま
+        assert_eq!(rotate_key(Key::R, true, false, false), None);
+        assert_eq!(rotate_key(Key::J, false, false, false), None);
     }
 
     #[test]
