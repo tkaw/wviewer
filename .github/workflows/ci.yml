@@ -1,16 +1,12 @@
 name: CI
 
-# macOS（10 倍）と Windows（2 倍）のランナーは非公開リポジトリの無料枠を大きく使うので、
-# PR と main への push では Linux だけで試験し、全 OS での試験はリリース（v* タグの push）と
-# 手動実行（workflow_dispatch）のときだけ行う。
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
-# PR に新しい push があったら、古い実行は止めて時間を節約する（main とタグは最後まで走らせる）
+# PR に新しい push があったら、古い実行は止めて結果を早く出す（main は最後まで走らせる）
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
