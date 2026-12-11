@@ -11,6 +11,58 @@ PDF・Word・Excel・PowerPoint・EPUB・CSV・Markdown を閲覧専用で表示
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
 > 形式は拡張子ではなくファイルの中身で判定します。
 
+## 速さと大きさ
+
+wviewer は、すぐに起動し、大きなファイルでも最初の画面をすぐに出し、小さな一つのプログラムであることを目指しています。
+
+次の数値は 2026-12-11 に、配布している Linux 版（TUI 版は静的リンクの x86-64 musl、GUI 版は x86-64 glibc）で測ったものです。
+環境はクラウドの仮想マシン（Intel Xeon 2.3 GHz の 4 vCPU）で、ファイルは OS のファイルキャッシュに載った状態（2 回目以降の実行）です。
+計測には `scripts/bench.py`（[速度の計測](#速度の計測)）を使いました。160×48 の tmux の画面で実際のプログラムを動かして測るので、
+描画と画面の読み取りの時間（約 15 ms。小さなファイルを `less` で開いても同じ）を含みます。実際の数値はマシンやディスクで変わります。
+
+| ファイル（TUI） | 最初の画面 | 全体の読み込み | メモリ（読み込み後 / 最大） |
+| --- | --- | --- | --- |
+| テキスト 4 KB | 15 ms | 17 ms | 5 MB / 5 MB |
+| Markdown 0.2 MB（2,000 節） | 21〜26 ms | 24〜28 ms | 6 MB / 7 MB |
+| Word 3,000 段落 | 22〜25 ms | 25〜28 ms | 5 MB / 5 MB |
+| PowerPoint 200 枚 | 26 ms | 28〜30 ms | 5 MB / 5 MB |
+| PDF 500 ページ | 0.25 秒 | 0.77〜0.79 秒 | 10 MB / 20 MB |
+| Excel 20 万行 | 65 ms | 0.97 秒 | 24 MB / 96 MB |
+| CSV 40 MB（90 万行） | 63〜64 ms | 2.0 秒 | 106 MB / 522 MB |
+| テキスト 128 MB | 63〜66 ms | 0.61 秒 | 192 MB / 320 MB |
+
+- **大きなファイルの読み込み中**も、先頭はもう表示されていてスクロールでき、キーはふつうに効きます。
+  PageDown の反映はファイルの大きさによらず 4〜5 ms（計測の下限）です。
+- **ファイル一覧の移動**（`j`）では、次のファイルが開いた時と同じ速さ（上の表）で表示されます。
+  最近の 16 ファイル（128 MB まで）はメモリに残すので、戻るとすぐに出ます。
+- **プログラムの大きさ**: Linux x86-64 の TUI 版（musl）は 10.7 MiB（11,232,992 バイト）のファイル一つです。
+  GUI 版（glibc）は 21.9 MiB（22,949,136 バイト）で、同梱の `libpdfium.so` が 7.9 MiB あります。
+  TUI 版のコードの約 3 分の 1 は PDF の読み込み（pdf_oxide）で、次が Rust の標準ライブラリと画像の読み込みです。
+- **GUI 版**は起動から 90〜125 ms でウィンドウが出ます。メモリは Xvfb 上で 128 MB（PDF のページ表示中は 170 MB）で、
+  そのうち約 70 MB はこの仮想マシンのソフトウェア OpenGL（Mesa llvmpipe）です。GPU のドライバでは変わります。
+- glibc 版は musl 版より大きなファイルを速く読みます（CSV 40 MB で 1.36 秒、Excel 0.57 秒、PDF 0.43 秒）。
+  musl のメモリ確保が遅いためです。ただし読み込み後に持ったままのメモリは多くなります（CSV で 488 MB）。
+
+### 速度の計測
+
+`scripts/bench.py` はテスト用のファイルを作り、実際のプログラムでそれぞれを開く時間を測ります。
+Python 3 と tmux が要ります。ファイルを作るには `pip install openpyxl python-docx python-pptx reportlab` が要ります。
+
+```sh
+python3 scripts/bench.py corpus /tmp/wvcorpus
+cargo build --release
+python3 scripts/bench.py tui target/release/wviewer /tmp/wvcorpus
+# GUI: ウィンドウが出るまでの時間とメモリ（X サーバーと xdotool が要る）
+Xvfb :99 & DISPLAY=:99 python3 scripts/bench.py gui target/release/wviewer /tmp/wvcorpus
+```
+
+配布している Linux 版（musl）を測るには、`rustup target add x86_64-unknown-linux-musl` の後
+`cargo build --release --no-default-features --target x86_64-unknown-linux-musl` でビルドします。
+行・ページごとに動くコードを変えたときは、musl 版でも測ってください。
+
+リリースビルドは速さ優先の最適化（`opt-level = 3`）です。`opt-level = "s"` と `lto = true` にすると TUI 版は
+21% 小さく（8.5 MiB）なりますが、大きなファイルの読み込みが 5〜30% 遅くなるので使っていません。
+
 ## インストール
 
 [Releases](https://github.com/tkaw/wviewer/releases) から OS に合ったファイルを取って展開し、
