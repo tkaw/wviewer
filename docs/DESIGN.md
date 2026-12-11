@@ -1,88 +1,93 @@
-# wviewer の設計
+# wviewer design
 
-この文書は wviewer がどう組み立てられていて、とくに **なぜ** そうしているのかを書きます。
-コードを変える人（後のメンテナ、協力者、リポジトリで作業する AI アシスタント）向けです。
-機能の使い方は [README](../README.md) にあります。
+**English** | [日本語](DESIGN.ja.md)
 
-考え方は、同じ作者のファイラ [wfiler](https://github.com/tkaw/wfiler) の設計（とくに安全の方針）にそろえています。
+This document explains how wviewer is put together and, above all, *why*.
+It is for anyone who changes the code: the maintainer later on, a contributor, or an AI assistant working in the repository.
+How to use each feature is in the [README](../README.md).
 
-## 目標
+The approach follows the design (especially the safety policy) of [wfiler](https://github.com/tkaw/wfiler), a file manager by the same author.
 
-1. **閲覧専用で、見るだけでは何も起きない。** 知らない人から届いた文書を開いても、PC が危なくならないこと。
-   ふつうの文書の表示を遅くしたり、確認で邪魔したりはしない。
-2. **軽くて速い。** 大きなファイルでも最初の画面はすぐ出す。
-3. **キーボード中心。** TUI と GUI で同じキーが使え、キーは設定ファイルで変えられる。
-4. **Windows・Linux・macOS で同じように動く。**
+## Goals
 
-## セキュリティ方針
+1. **Read-only: looking never makes anything happen.** Opening a document from a stranger must not put the computer at risk.
+   This must not slow down ordinary documents or get in the way with confirmations.
+2. **Light and fast.** Even for large files, the first screen appears right away.
+3. **Keyboard-first.** The TUI and GUI share the same keys, and keys can be changed in the config file.
+4. **Works the same on Windows, Linux and macOS.**
 
-### 原則
+## Safety policy
 
-1. **見るだけでは何も起きない。** 表示するだけで、プログラムやページの中のスクリプトを動かさない。
-   外と通信しない（Web 上の画像・CSS・フォントも読みに行かない）。ダウンロードしない。
-   一覧を送っている途中で止まったり、ほかの場所へ勝手に移ったりしない。
-2. **外へ出る操作は、先に見せて確かめる。既定は「しない」。**
-   Web のリンクをブラウザで開く時は、ページの見た目の文字ではなく本当の行き先を見せて確かめる。
-   `Enter` / `Esc` は「開かない」。
-3. **見えているものが本物。** ファイル名や中身の文字が、端末を操ったり、別のものに見せかけたりできない。
-4. **細工したファイルを、ふつうのファイルと同じに扱わない。** 中身は信用しない前提で読み、
-   壊れていても、とても大きくても、落ちたり固まったり、PC の資源を使い切ったりしない。
-5. **自分の設定と状態は自分だけのもの。** ほかの人が書き換えられる設定は使わない。
-6. **チェックは手元だけで行い、理由を利用者の言葉で説明する。**
+### Principles
 
-### 脅威と対策
+1. **Looking never makes anything happen.** Showing a document never runs a program or a script in the page.
+   It does not talk to the network (it does not fetch images, CSS or fonts from the web) and does not download anything.
+   Moving through the list never stalls or jumps somewhere else by itself.
+2. **Anything that goes outside is shown and confirmed first, and the default is No.**
+   Before a web link is opened in the browser, the real target is shown and confirmed, not the text the page displays.
+   `Enter` / `Esc` mean "do not open".
+3. **What you see is what is there.** Characters in file names or content cannot control the terminal or disguise something as something else.
+4. **Crafted files are not treated like ordinary ones.** Content is read on the assumption that it cannot be trusted;
+   broken or huge files must not crash, hang, or use up the computer's resources.
+5. **Your settings and state are yours alone.** A config that other users can change is not used.
+6. **Checks run locally only, and the reason is explained in the user's words.**
 
-| 脅威 | 対策 | 場所 |
+### Threats and measures
+
+| Threat | Measure | Where |
 |---|---|---|
-| HTML / EPUB の中のスクリプトが、開いただけで動く | ページのスクリプトは止める（Linux は `enable-javascript-markup` を切る、Windows / macOS は wry の `with_javascript_disabled`）。wviewer が入れるスクリプト（リンクの横取り、スクロール位置）だけ動く | `src/gui/webkit.rs`、`src/gui/html.rs` |
-| 開いただけで Web 上の画像や CSS を読みに行く（開いたことが相手に分かる、IP が漏れる） | WebView の http(s) の通信を、どこにもつながらないプロキシ（`127.0.0.1:1`）に向ける | `webkit.rs`、`html.rs` |
-| ページが勝手に Web やほかの場所へ移る（`<meta http-equiv="refresh">` など）、新しいウィンドウを開く、ダウンロードする | 移ってよいのは手元のファイルと空のページだけ。ほかは止め、クリックによるものだけをリンクとして扱う。新しいウィンドウとダウンロードは断る | `html.rs`（`classify_navigation`）、`webkit.rs`（`decide-policy`） |
-| ページからの「リンクがクリックされた」という知らせが偽物で、勝手にブラウザが開く | Web のリンクは、本当の URL（制御文字は見える形にして）を見せて確かめてから開く。既定は「開かない」 | `src/gui/mod.rs`（`confirm_external`） |
-| URL やファイル名がシェルに解釈される | シェルを使わない。ブラウザは `xdg-open` / `open` / `rundll32` に引数として URL を渡す | `html.rs`（`open_external`） |
-| EPUB を展開する一時フォルダに、ほかの利用者が先にフォルダやリンクを置いて、別の場所に書かせる・中身をすり替える | 展開先は開くたびにランダムな名前で新しく作る（Unix は 0700）。すでにあるものは使わず、中のファイルも新しく作るだけで上書きしない。`..` や絶対パスの名前は飛ばす | `src/tempdir.rs`、`src/loader/epub.rs`（`extract`） |
-| zip 爆弾（小さな Office 文書・EPUB が、展開するととても大きくなる） | 中に書かれた大きさで先に確かめる（合計 1 GiB、50,000 個まで）。読む時もその大きさまでしか読まない（1 つ 256 MiB まで。書かれた大きさが嘘でも止まる） | `src/loader/limits.rs`、`ooxml.rs`、`epub.rs` |
-| 縦横がとても大きいと書かれた画像で、メモリを使い切る | 縦横 20,000 ピクセル、メモリ 512 MiB までしかデコードしない。画像ファイルは 256 MiB まで | `src/images.rs`（`decode`）、`src/loader/mod.rs` |
-| パイプ（FIFO）やデバイスを選ぶと、読み込みが終わらない・止まる | ふつうのファイルでなければ開かない（中身の判定の前に確かめる） | `src/loader/detect.rs` |
-| 横断検索が、ネットワークのドライブ・別のディスク・`/proc` などに入り込む | Unix では始めたディスクの外に入らない。シンボリックリンクのフォルダにも入らない | `src/grep.rs`（`collect_files`） |
-| ファイル名や中身の制御文字・エスケープシーケンスが端末を操る。右から左への上書き（`fdp.exe` を `exe.pdf` に見せる）や見えない文字・タグ文字で、名前や文章を見せかける・指示を隠す | 目に見える代わりの記号（␛、`<U+202E>` など）にする。規則は wfiler と同じで、絵文字の結合やアラビア文字の ZWJ / ZWNJ、漢字の異体字セレクタなど、ふつうの文章の使い方はそのまま。そういう名前には一覧で赤い `!` を付ける。TUI・GUI の一覧、本文、表のセル、検索結果、EPUB の目次、ステータス欄、確認画面の URL に使う | `src/sanitize.rs`、`src/width.rs`（`sanitize`、`flatten`）、`src/ui.rs`、`src/gui/mod.rs` |
-| ほかの利用者が設定ファイルを書き換えて、動きを変える | Unix では、設定ファイルとその上のフォルダが自分か root の持ち物で、ほかの人が書けない時だけ使う（OpenSSH・wfiler と同じ。スティッキーなフォルダはよい）。使わない時は既定値で動き、理由を出す | `src/private.rs`（`untrusted`）、`src/config.rs` |
-| とても大きな設定・状態ファイルで固まる | 1 MiB までしか読まない | `src/private.rs`（`read`） |
-| 続きから読む位置のファイル（読んだ文書の場所の一覧）を、ほかの利用者に読まれる | 自分だけが読み書きできるように書く（Unix はファイル 0600、新しく作るフォルダ 0700）。書きかけを残さないよう、別名で書いてから置き換える | `src/private.rs`（`write`）、`src/positions.rs` |
-| 改ざんされたリリースや依存のクレート、乗っ取られた GitHub Action | リリースに SHA-256（`SHA256SUMS.txt`）と、公開リポジトリでは署名つきの provenance を付ける。`cargo deny` で既知の脆弱性・保守終了・ライセンス・出どころ（crates.io だけ）を push ごとと毎週調べる。Action はコミットの SHA で固定し、Dependabot で更新する。ワークフローのトークンは読み取りだけで、リリースを作るジョブだけが書ける。`--locked` でビルドする | `deny.toml`、`.github/workflows/`、`.github/dependabot.yml` |
+| Scripts in an HTML / EPUB page run just by opening it | Page scripts are disabled (on Linux `enable-javascript-markup` is turned off; on Windows / macOS wry's `with_javascript_disabled`). Only the scripts wviewer injects (link interception, scroll position) run | `src/gui/webkit.rs`, `src/gui/html.rs` |
+| Opening a page fetches images or CSS from the web (telling the sender it was opened, leaking the IP address) | The WebView's http(s) traffic is sent to a proxy that leads nowhere (`127.0.0.1:1`) | `webkit.rs`, `html.rs` |
+| The page moves to the web or elsewhere by itself (`<meta http-equiv="refresh">` and so on), opens new windows or downloads | Only local files and the blank page may be navigated to. Everything else is stopped, and only navigation caused by a click is treated as a link. New windows and downloads are refused | `html.rs` (`classify_navigation`), `webkit.rs` (`decide-policy`) |
+| A forged "link clicked" message from the page opens the browser by itself | A web link is opened only after showing the real URL (with control characters made visible) and confirming. The default is "do not open" | `src/gui/mod.rs` (`confirm_external`) |
+| A URL or file name is interpreted by a shell | No shell is used. The URL is passed as an argument to `xdg-open` / `open` / `rundll32` | `html.rs` (`open_external`) |
+| Another user plants a folder or link in the temporary folder where an EPUB is unpacked, to redirect writes or swap the content | The folder is created fresh with a random name each time (0700 on Unix). Nothing existing is reused, files inside are only newly created and never overwritten, and names with `..` or absolute paths are skipped | `src/tempdir.rs`, `src/loader/epub.rs` (`extract`) |
+| Zip bombs (a small Office document or EPUB that becomes huge when unpacked) | The sizes recorded inside are checked first (1 GiB total, 50,000 entries). Reading also stops at that size (256 MiB per entry, even if the recorded size is a lie) | `src/loader/limits.rs`, `ooxml.rs`, `epub.rs` |
+| An image claiming huge dimensions uses up memory | Only images up to 20,000 pixels per side and 512 MiB of memory are decoded. Image files are limited to 256 MiB | `src/images.rs` (`decode`), `src/loader/mod.rs` |
+| Selecting a pipe (FIFO) or device makes loading never finish or hang | Only regular files are opened (checked before content detection) | `src/loader/detect.rs` |
+| The cross-file search wanders into network drives, other disks, `/proc` and so on | On Unix it does not leave the disk it started on. It does not follow symbolic links to folders | `src/grep.rs` (`collect_files`) |
+| Control characters and escape sequences in file names or content control the terminal. Right-to-left overrides (making `fdp.exe` look like `exe.pdf`), invisible characters or tag characters disguise names and text or hide instructions | They are replaced with visible stand-ins (␛, `<U+202E>` and so on). The rules are the same as wfiler's, so ordinary uses such as emoji sequences, ZWJ / ZWNJ in Arabic script and variation selectors for kanji are kept. Such names get a red `!` in the list. Applied to the TUI and GUI lists, document text, table cells, search results, the EPUB table of contents, the status bar and the URL in the confirmation | `src/sanitize.rs`, `src/width.rs` (`sanitize`, `flatten`), `src/ui.rs`, `src/gui/mod.rs` |
+| Another user changes the config file to change wviewer's behavior | On Unix the config file is used only if it and the folders above it belong to you or root and others cannot write to them (as OpenSSH and wfiler do; sticky folders are fine). Otherwise the defaults are used and the reason is shown | `src/private.rs` (`untrusted`), `src/config.rs` |
+| A huge config or state file makes wviewer hang | Only up to 1 MiB is read | `src/private.rs` (`read`) |
+| Other users read the resume-position file (a list of where your documents are) | It is written so only you can read and write it (file 0600 and newly created folders 0700 on Unix). It is written under another name and then renamed, so no half-written file is left | `src/private.rs` (`write`), `src/positions.rs` |
+| Tampered releases or dependency crates, hijacked GitHub Actions | Releases carry SHA-256 checksums (`SHA256SUMS.txt`) and, for the public repository, signed provenance. `cargo deny` checks known vulnerabilities, unmaintained crates, licenses and sources (crates.io only) on every push and weekly. Actions are pinned to commit SHAs and updated by Dependabot. Workflow tokens are read-only; only the job that creates the release can write. Builds use `--locked` | `deny.toml`, `.github/workflows/`, `.github/dependabot.yml` |
 
-### 意図した限界
+### Deliberate limits
 
-- チェックは知らせるためのもので、ウイルス対策ではありません。
-- Excel（calamine）と PDF（pdf_oxide / pdfium）の中の読み方には上限を付けていません（ライブラリに任せています）。
-  Excel の .xlsx は ZIP として、展開した大きさだけは先に確かめます。
-- Windows の横断検索は、ネットワークのドライブに入るのを止めません。
-- Windows では、設定ファイルをほかの利用者が書き換えられるかどうか（ACL）はまだ確かめません。
-- リリースのバイナリにはコード署名をしていません（費用）。代わりにチェックサムと provenance を付けます。
-- `deny.toml` で、pdf_oxide が使う ttf-parser と chrono の「保守終了」の知らせだけは理由を書いて外しています（脆弱性ではなく、代わりの版がない）。
-- WebView で見た目どおりに表示している HTML / EPUB のページの中の文字は、そのまま表示します（ブラウザと同じ）。
-  文字の表示（`P`）に切り替えると、見えない文字も記号で見えます。
-- macOS 13 以前の WKWebView にはプロキシを設定できないため、Web 上の画像などは止められません
-  （ページのスクリプトは止めます）。
-- 手元のファイルの CSS・画像・ほかの HTML は、ページから読み込めます（相対パスで本や資料を表示するため）。
-  スクリプトも外への通信も止めているので、読んだ内容を外へ送ることはできません。
+- The checks are there to inform; they are not antivirus.
+- There are no limits on how Excel (calamine) and PDF (pdf_oxide / pdfium) are parsed internally (that is left to the libraries).
+  For .xlsx, only the unpacked size of the ZIP is checked first.
+- On Windows, the cross-file search does not stop at network drives.
+- On Windows, whether other users can change the config file (ACLs) is not checked yet.
+- Release binaries are not code-signed (cost). Checksums and provenance are provided instead.
+- In `deny.toml`, only the "unmaintained" notices for ttf-parser and chrono, used by pdf_oxide, are ignored, with the reason written down (they are not vulnerabilities, and there is no replacement version).
+- Text in HTML / EPUB pages shown as they look in the WebView is shown as it is (as in a browser).
+  Switching to the text view (`P`) shows invisible characters as stand-ins too.
+- WKWebView on macOS 13 and earlier cannot be given a proxy, so images and other resources on the web cannot be blocked there
+  (page scripts are still disabled).
+- A page can load CSS, images and other HTML from local files (to show books and documents with relative paths).
+  Since scripts and network access are both blocked, what it reads cannot be sent anywhere.
 
-## 決定の記録
+## Decision record
 
-新しいものを下に足します。古い行は書き換えず、何を置き換えるかを書いた行を足します。
+New entries go at the bottom. Old rows are not rewritten; add a row saying what it replaces.
 
-| いつ | 決定 | 理由 |
+| When | Decision | Reason |
 |---|---|---|
-| 2026-12 | wfiler の安全の方針を取り入れる。HTML / EPUB はページのスクリプトと外への通信を止め、外へのリンクは確かめてから開く | 閲覧専用のビューアが、開いただけでスクリプトを動かしたり通信したりするのは、利用者の思う「見るだけ」と違う |
-| 2026-12 | 通信の遮断はリクエストを一つずつ止めるのではなく、行き止まりのプロキシで行う | WebKitGTK・WebView2・WKWebView の 3 つで同じ形で使え、取りこぼし（CSS の中の画像、フォント、iframe）がない |
-| 2026-12 | 一時フォルダは毎回ランダムな名前で新しく作る（同じ本を開き直しても使い回さない） | 決まった名前は先回りされる。展開は速いので、使い回しの得は小さい |
-| 2026-12 | 細工したファイルの上限は、ふつうの文書が引っかからない大きさにする（ZIP 合計 1 GiB、画像 20,000 ピクセル） | ふつうの文書を邪魔しない（wfiler の原則 1）。止めたい相手は桁違いに大きい |
-| 2026-12 | 見えない文字の規則は wfiler と同じにし、本文にも使う（消さずに記号で見せる） | 隠れた指示や見せかけは、本文にあっても読む人をだます。消すと「何かあった」ことが分からない。2 つのアプリで判定が違わないようにする |
-| 2026-12 | ほかの人が書ける設定ファイルは、直せる方法を添えて使わない（読み込みを止めるのではなく既定値で動く） | 設定はキーの割り当てなど動きを変える。閲覧は止めずに、危ない設定だけ外す |
-| 2026-12 | cargo-deny、Action の SHA 固定、読み取りだけのトークン、provenance を wfiler と同じ形で入れる。リリースはタグから下書きで作り、メンテナが手で公開する | サプライチェーンの安全。乗っ取られたワークフローや間違ったタグが、そのまま利用者に届かないようにする |
+| 2026-12 | Adopt wfiler's safety policy. HTML / EPUB pages run no scripts and make no network requests, and external links are confirmed before opening | A read-only viewer that runs scripts or talks to the network just by opening a file is not the "just looking" the user expects |
+| 2026-12 | Block network access with a dead-end proxy rather than stopping requests one by one | It works the same way on WebKitGTK, WebView2 and WKWebView, and misses nothing (images in CSS, fonts, iframes) |
+| 2026-12 | Create the temporary folder with a new random name every time (not reused even when the same book is reopened) | A fixed name can be planted in advance. Unpacking is fast, so reuse gains little |
+| 2026-12 | Set limits for crafted files where ordinary documents never hit them (1 GiB total for ZIP, 20,000 pixels for images) | Do not get in the way of ordinary documents (wfiler's principle 1). The files we want to stop are orders of magnitude larger |
+| 2026-12 | Use the same invisible-character rules as wfiler, and apply them to document text too (shown as stand-ins, not removed) | Hidden instructions and disguises fool the reader even in the text. Removing them would hide that something was there. The two apps should not judge differently |
+| 2026-12 | A config file that others can write is not used, with a way to fix it shown (wviewer runs with the defaults rather than refusing to start) | The config changes behavior such as key bindings. Keep viewing working and drop only the risky config |
+| 2026-12 | Adopt cargo-deny, SHA-pinned Actions, read-only tokens and provenance in the same form as wfiler. Releases are created as drafts from tags and published by hand by the maintainer | Supply-chain safety: a hijacked workflow or a wrong tag must not reach users directly |
+| 2026-12 | Keep the README, design document and security policy in both English and Japanese (English in `README.md` / `DESIGN.md`, Japanese in `*.ja.md`; SECURITY.md holds both in one file — the same layout as wfiler) | With the repository public, people who do not read Japanese use it too. Each reader can read one language. The two are kept in step |
 
-## この文書を最新に保つ
+## Keeping this document current
 
-次の時は、同じプルリクエストでこの文書も直してください。
+Update this document in the same pull request when you:
 
-- 安全のための対策を足す・変える・外す（「脅威と対策」の表）
-- 後の変更でうっかり元に戻されそうな決定をした（「決定の記録」）
+- add, change or remove a safety measure (the "Threats and measures" table);
+- make a decision that a later change could easily undo by accident ("Decision record").
+
+The English and Japanese versions keep the same sections in the same order.
