@@ -23,7 +23,7 @@ and put the `wviewer` inside (`wviewer.exe` on Windows) somewhere on your `PATH`
 | Windows (x64 / ARM64) | `wviewer-<version>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
 
 The Linux build (musl) is statically linked, so it runs on any distribution, but it does not include the GUI.
-For the GUI, get `wviewer-<version>-x86_64-unknown-linux-gnu.tar.gz` instead (showing HTML as it looks needs `libwebkit2gtk-4.1-0`; without it, HTML is shown as text).
+For the GUI, get `wviewer-<version>-x86_64-unknown-linux-gnu.tar.gz` instead (showing HTML as it looks needs `libwebkit2gtk-4.1-0`; without it, HTML is shown as text). It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 or newer).
 If macOS stops it with "the developer cannot be verified", run `xattr -d com.apple.quarantine wviewer libpdfium.dylib`.
 
 To build from source: `cargo install --git https://github.com/tkaw/wviewer`.
