@@ -22,22 +22,22 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
     let broken = |e: pdf_oxide::Error| LoadError::Broken(e.to_string());
     let doc = pdf_oxide::PdfDocument::from_bytes(bytes).map_err(broken)?;
     let count = doc.page_count().map_err(broken)?;
+    // pdf_oxide は最初にページの文字を取り出す時、ヘッダー・フッターを見分けるために
+    // 全ページを一度読む（500ページで 0.2 秒ほど）。それを待たずに見せられるよう、
+    // 1ページ目だけは手早く取り出した下書きを先に渡す。読み終えたページで差し替わる。
+    if count >= 2
+        && let Some(text) = quick_text(&doc, 0)
+        && !progress(&[page(text, 0, count)], Some((0, count)))
+    {
+        return Err(LoadError::Cancelled);
+    }
     let mut pages = Vec::with_capacity(count);
     for i in 0..count {
         let text = match doc.extract_text(i) {
             Ok(t) => clean(&t),
             Err(e) => format!("（このページは読めませんでした: {e}）"),
         };
-        let blocks = if text.is_empty() {
-            // 文字のないページ（スキャン画像など）
-            vec![Block::Paragraph("（文字のないページ）".into())]
-        } else {
-            vec![Block::Paragraph(text)]
-        };
-        pages.push(Page {
-            title: Some(format!("ページ {}/{count}", i + 1)),
-            blocks,
-        });
+        pages.push(page(text, i, count));
         if !progress(&pages, Some((i + 1, count))) {
             return Err(LoadError::Cancelled);
         }
@@ -47,6 +47,67 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
         encoding: None,
         images: Vec::new(),
     })
+}
+
+fn page(text: String, index: usize, count: usize) -> Page {
+    let blocks = if text.is_empty() {
+        // 文字のないページ（スキャン画像など）
+        vec![Block::Paragraph("（文字のないページ）".into())]
+    } else {
+        vec![Block::Paragraph(text)]
+    };
+    Page {
+        title: Some(format!("ページ {}/{count}", index + 1)),
+        blocks,
+    }
+}
+
+/// ページの文字を、ヘッダー・フッターの判定や段組みの解析をせずに手早く取り出す。
+/// 文字の断片を上から順に並べ、同じ高さのものを1行にまとめるだけ。文字がなければ None。
+fn quick_text(doc: &pdf_oxide::PdfDocument, index: usize) -> Option<String> {
+    let spans = doc
+        .extract_spans_filtered_with_reading_order(
+            index,
+            pdf_oxide::ReadingOrder::TopToBottom,
+            Default::default(),
+            Default::default(),
+        )
+        .ok()?;
+    let mut lines: Vec<(f32, f32, Vec<&pdf_oxide::layout::TextSpan>)> = Vec::new();
+    for span in spans.iter().filter(|s| !s.text.trim().is_empty()) {
+        let (y, h) = (span.bbox.y, span.bbox.height.abs().max(1.0));
+        match lines.last_mut() {
+            // 縦の位置が文字の高さの半分以内なら同じ行
+            Some((ly, lh, line)) if (*ly - y).abs() < lh.min(h) / 2.0 => line.push(span),
+            _ => lines.push((y, h, vec![span])),
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut prev: Option<(f32, f32)> = None;
+    for (y, h, mut line) in lines {
+        if let Some((py, ph)) = prev {
+            out.push('\n');
+            // 行の間が大きく空いていれば段落の切れ目
+            if (py - y).abs() > ph.max(h) * 2.0 {
+                out.push('\n');
+            }
+        }
+        prev = Some((y, h));
+        line.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+        let mut end: Option<f32> = None;
+        for span in line {
+            if end.is_some_and(|e| span.bbox.x - e > h * 0.2) {
+                out.push(' ');
+            }
+            out.push_str(&span.text);
+            end = Some(span.bbox.x + span.bbox.width);
+        }
+    }
+    let text = clean(&out);
+    (!text.is_empty()).then_some(text)
 }
 
 /// 取り出した文字を見やすく整える。
@@ -108,10 +169,25 @@ mod tests {
             true
         })
         .unwrap();
-        assert_eq!(seen, vec![(1, Some((1, 2))), (2, Some((2, 2)))]);
+        // 1ページ目の下書き、読み終えた1ページ目、2ページ目の順
+        assert_eq!(
+            seen,
+            vec![(1, Some((0, 2))), (1, Some((1, 2))), (2, Some((2, 2)))]
+        );
 
         let stopped = load(&fixture("sample.pdf"), &mut |_, _| false);
         assert!(matches!(stopped, Err(LoadError::Cancelled)));
+    }
+
+    #[test]
+    fn quick_first_page_matches_full_text() {
+        let path = fixture("sample.pdf");
+        let doc = pdf_oxide::PdfDocument::from_bytes(std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            quick_text(&doc, 0).as_deref(),
+            Some("一ページ目の日本語テキスト\n\nHello PDF")
+        );
+        assert_eq!(quick_text(&doc, 1).as_deref(), Some("二ページ目"));
     }
 
     #[test]

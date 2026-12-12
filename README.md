@@ -27,13 +27,16 @@ Your numbers will differ with the machine and the disk.
 | Markdown, 0.2 MB (2,000 sections) | 21-26 ms | 24-28 ms | 6 MB / 7 MB |
 | Word, 3,000 paragraphs | 22-25 ms | 25-28 ms | 5 MB / 5 MB |
 | PowerPoint, 200 slides | 26 ms | 28-30 ms | 5 MB / 5 MB |
-| PDF, 500 pages | 0.25 s | 0.77-0.79 s | 10 MB / 20 MB |
+| PDF, 500 pages | 55 ms | 0.77-0.79 s | 10 MB / 20 MB |
 | Excel, 200,000 rows | 65 ms | 0.97 s | 23 MB / 64 MB |
 | CSV, 40 MB (900,000 rows) | 63-64 ms | 2.0 s | 97 MB / 195 MB |
 | Text, 128 MB | 63-66 ms | 0.61 s | 192 MB / 320 MB |
 
 - **While a large file loads**, the first part is already on screen and you can scroll; keys work as usual.
   A PageDown takes 4-5 ms to show (the measuring floor) whatever the file size.
+- **PDF**: the first page is shown as a quick draft (text in top-to-bottom order, without the header/footer
+  and layout analysis), then replaced by the full text once pdf_oxide has read every page.
+  This cut the first screen from 0.25 s to about 55 ms (measured on a slower day: 0.35 s → 75 ms).
 - **Moving through the file list** (`j`) shows the next file as fast as opening it does (the table above).
   Up to 16 files (128 MB) stay in memory, so going back is instant.
 - **Tables** (CSV, TSV, Excel) keep all cell text in one string with offsets, not one string per cell,
