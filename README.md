@@ -11,6 +11,59 @@ Start it with `wviewer --gui` to use the same features in a window (GUI) (see be
 > The text encoding (UTF-8, Shift_JIS, EUC-JP, UTF-16) is detected automatically.
 > The format is detected from the file's content, not its extension.
 
+## Speed and size
+
+wviewer is meant to start at once, show the first screen of a large file right away, and stay one small program.
+
+These numbers were measured on 2026-12-11 with the Linux release builds (TUI: static x86-64 musl; GUI: x86-64 glibc)
+on a cloud virtual machine: 4 vCPUs of an Intel Xeon at 2.3 GHz, files already in the OS file cache (second and later runs).
+The tool is `scripts/bench.py` ([Measuring speed](#measuring-speed)). It drives the real program in a 160×48 tmux window,
+so the times include drawing and reading the screen back (about 15 ms: `less` on a small file measures the same).
+Your numbers will differ with the machine and the disk.
+
+| File (TUI) | First screen | Fully loaded | Memory when loaded / peak |
+| --- | --- | --- | --- |
+| Text, 4 KB | 15 ms | 17 ms | 5 MB / 5 MB |
+| Markdown, 0.2 MB (2,000 sections) | 21-26 ms | 24-28 ms | 6 MB / 7 MB |
+| Word, 3,000 paragraphs | 22-25 ms | 25-28 ms | 5 MB / 5 MB |
+| PowerPoint, 200 slides | 26 ms | 28-30 ms | 5 MB / 5 MB |
+| PDF, 500 pages | 0.25 s | 0.77-0.79 s | 10 MB / 20 MB |
+| Excel, 200,000 rows | 65 ms | 0.97 s | 24 MB / 96 MB |
+| CSV, 40 MB (900,000 rows) | 63-64 ms | 2.0 s | 106 MB / 522 MB |
+| Text, 128 MB | 63-66 ms | 0.61 s | 192 MB / 320 MB |
+
+- **While a large file loads**, the first part is already on screen and you can scroll; keys work as usual.
+  A PageDown takes 4-5 ms to show (the measuring floor) whatever the file size.
+- **Moving through the file list** (`j`) shows the next file as fast as opening it does (the table above).
+  Up to 16 files (128 MB) stay in memory, so going back is instant.
+- **Program size**: the TUI build for Linux x86-64 (musl) is 10.7 MiB (11,232,992 bytes), as one file.
+  The GUI build (glibc) is 21.9 MiB (22,949,136 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
+  About a third of the TUI's code is the PDF reader (pdf_oxide), then the Rust standard library and the image decoders.
+- **GUI**: the window appears 90-125 ms after start. It uses 128 MB (170 MB showing a PDF page) under Xvfb,
+  of which about 70 MB is the software OpenGL driver (Mesa llvmpipe) of this virtual machine; with a GPU driver it differs.
+- The glibc build loads large files faster than the musl build (CSV 40 MB 1.36 s, Excel 0.57 s, PDF 0.43 s),
+  because musl's memory allocator is slower. It keeps more memory after loading, though (CSV 488 MB).
+
+### Measuring speed
+
+`scripts/bench.py` makes test files and times the real program on each of them.
+It needs Python 3 and tmux; making the files needs `pip install openpyxl python-docx python-pptx reportlab`.
+
+```sh
+python3 scripts/bench.py corpus /tmp/wvcorpus
+cargo build --release
+python3 scripts/bench.py tui target/release/wviewer /tmp/wvcorpus
+# GUI: window time and memory (needs an X server and xdotool)
+Xvfb :99 & DISPLAY=:99 python3 scripts/bench.py gui target/release/wviewer /tmp/wvcorpus
+```
+
+To measure the Linux release build (musl), build it with
+`rustup target add x86_64-unknown-linux-musl` and `cargo build --release --no-default-features --target x86_64-unknown-linux-musl`.
+When you change code that runs per line, per row or per page, measure the musl build too.
+
+The release profile optimizes for speed (`opt-level = 3`). With `opt-level = "s"` and `lto = true` the TUI build
+is 21% smaller (8.5 MiB), but loading large files takes 5-30% longer, so it is not used.
+
 ## Install
 
 Download the file for your OS from [Releases](https://github.com/tkaw/wviewer/releases), unpack it,
