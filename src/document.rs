@@ -14,10 +14,116 @@ pub enum Block {
     Heading(u8, String),
     /// 段落
     Paragraph(String),
-    /// 表（行の配列、各行はセルの配列）
-    Table(Vec<Vec<String>>),
+    /// 表
+    Table(Table),
     /// 画像（`Document::images` の添字）
     Image(usize),
+}
+
+/// 表。全セルの文字を1つの文字列にまとめて持つ。
+///
+/// セルごとに `String` を持つと、大きな CSV では元のファイルの数倍のメモリを使う
+/// （40 MB・90 万行の CSV で約 200 MB）。まとめて持つと元の大きさに近くなる。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    text: String,
+    /// 各セルの終わりの位置（`text` の中）。セルの始まりは前のセルの終わり
+    ends: Vec<usize>,
+    /// 各行の最初のセル（`ends` の添字）
+    starts: Vec<usize>,
+}
+
+impl Table {
+    /// 行を1つ足す。
+    pub fn push_row<S: AsRef<str>>(&mut self, cells: impl IntoIterator<Item = S>) {
+        self.starts.push(self.ends.len());
+        for cell in cells {
+            self.text.push_str(cell.as_ref());
+            self.ends.push(self.text.len());
+        }
+    }
+
+    /// 行数。
+    pub fn len(&self) -> usize {
+        self.starts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.starts.is_empty()
+    }
+
+    /// いちばん多い行のセル数。
+    pub fn columns(&self) -> usize {
+        self.rows().map(|r| r.len()).max().unwrap_or(0)
+    }
+
+    /// `i` 行目。
+    pub fn row(&self, i: usize) -> Row<'_> {
+        let first = self.starts[i];
+        let end = self.starts.get(i + 1).copied().unwrap_or(self.ends.len());
+        Row {
+            table: self,
+            first,
+            end,
+        }
+    }
+
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = Row<'_>> {
+        (0..self.len()).map(|i| self.row(i))
+    }
+
+    /// 読み終えた後の余分な確保を返す。
+    pub fn shrink_to_fit(&mut self) {
+        self.text.shrink_to_fit();
+        self.ends.shrink_to_fit();
+        self.starts.shrink_to_fit();
+    }
+}
+
+impl From<Vec<Vec<String>>> for Table {
+    fn from(rows: Vec<Vec<String>>) -> Self {
+        let mut table = Table::default();
+        for row in rows {
+            table.push_row(row);
+        }
+        table
+    }
+}
+
+/// 表の1行。
+#[derive(Clone, Copy)]
+pub struct Row<'a> {
+    table: &'a Table,
+    first: usize,
+    end: usize,
+}
+
+impl<'a> Row<'a> {
+    /// セル数。
+    pub fn len(&self) -> usize {
+        self.end - self.first
+    }
+
+    /// `c` 列目のセル。
+    pub fn get(&self, c: usize) -> Option<&'a str> {
+        let k = self.first + c;
+        if k >= self.end {
+            return None;
+        }
+        let start = if k == 0 { 0 } else { self.table.ends[k - 1] };
+        Some(&self.table.text[start..self.table.ends[k]])
+    }
+
+    /// セルを `sep` でつないだ文字列。
+    #[cfg(feature = "gui")]
+    pub fn join(&self, sep: &str) -> String {
+        self.iter().collect::<Vec<_>>().join(sep)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        let row = *self;
+        (0..row.len()).filter_map(move |c| row.get(c))
+    }
 }
 
 /// ページ、シート、スライドなどの区切り。
@@ -131,48 +237,37 @@ impl Document {
 const MAX_COLUMN_WIDTH: usize = 40;
 
 /// 列幅をそろえた表の行を作る。1行目は見出しとして下に区切り線を引く。
-fn render_table(rows: &[Vec<String>]) -> Vec<String> {
-    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+///
+/// 全セルの幅を取っておくと大きな表でメモリを多く使うので、列幅を決める時と行を作る時に
+/// 2度数える。
+fn render_table(table: &Table) -> Vec<String> {
+    let cols = table.columns();
     if cols == 0 {
         return Vec::new();
     }
-    // セルごとの文字と表示幅。幅は列幅決めと埋め草の両方で使うので一度だけ数える
-    let cells: Vec<Vec<(Cow<str>, usize)>> = rows
-        .iter()
-        .map(|row| {
-            (0..cols)
-                .map(|c| {
-                    let text = row.get(c).map(|s| flatten(s)).unwrap_or_default();
-                    let w = width::width(&text);
-                    (text, w)
-                })
-                .collect()
-        })
-        .collect();
-    let widths: Vec<usize> = (0..cols)
-        .map(|c| {
-            cells
-                .iter()
-                .map(|row| row[c].1)
-                .max()
-                .unwrap_or(0)
-                .min(MAX_COLUMN_WIDTH)
-        })
-        .collect();
+    let mut widths = vec![0; cols];
+    for row in table.rows() {
+        for (c, cell) in row.iter().enumerate() {
+            widths[c] = widths[c].max(width::width(&flatten(cell)).min(MAX_COLUMN_WIDTH));
+        }
+    }
 
     let g = config::get().glyphs();
     let sep_col = format!(" {} ", g.vbar);
-    let mut lines = Vec::with_capacity(cells.len() + 1);
-    for (i, row) in cells.iter().enumerate() {
-        let line: Vec<String> = row
-            .iter()
-            .zip(&widths)
-            .map(|((cell, cw), &w)| width::pad_measured(cell, *cw, w, g.ellipsis))
-            .collect();
-        let mut line = line.join(&sep_col);
-        line.truncate(line.trim_end().len());
-        lines.push(line);
-        if i == 0 && cells.len() > 1 {
+    let mut lines = Vec::with_capacity(table.len() + 1);
+    let mut line = String::new();
+    for (i, row) in table.rows().enumerate() {
+        line.clear();
+        for (c, &w) in widths.iter().enumerate() {
+            if c > 0 {
+                line.push_str(&sep_col);
+            }
+            let text = row.get(c).map(flatten).unwrap_or_default();
+            let cw = width::width(&text);
+            line.push_str(&width::pad_measured(&text, cw, w, g.ellipsis));
+        }
+        lines.push(line.trim_end().to_owned());
+        if i == 0 && table.len() > 1 {
             let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
             lines.push(sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar)));
         }
@@ -215,7 +310,7 @@ mod tests {
             pages: vec![
                 Page {
                     title: Some("Sheet1".into()),
-                    blocks: vec![Block::Table(vec![vec!["a".into(), "b".into()]])],
+                    blocks: vec![Block::Table(vec![vec!["a".into(), "b".into()]].into())],
                 },
                 Page::default(),
             ],
@@ -231,11 +326,11 @@ mod tests {
 
     #[test]
     fn table_columns_are_aligned_by_display_width() {
-        let rows = vec![
+        let rows = Table::from(vec![
             vec!["名前".into(), "年齢".into()],
             vec!["Alice".into(), "30".into()],
             vec!["山田\n太郎".into()],
-        ];
+        ]);
         assert_eq!(
             render_table(&rows),
             vec![
@@ -248,9 +343,24 @@ mod tests {
     }
 
     #[test]
+    fn table_keeps_rows_of_different_lengths() {
+        let mut t = Table::default();
+        t.push_row(["a", "", "c"]);
+        t.push_row(Vec::<String>::new());
+        t.push_row(["ｄ"]);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t.columns(), 3);
+        assert_eq!(t.row(0).iter().collect::<Vec<_>>(), vec!["a", "", "c"]);
+        assert_eq!(t.row(1).len(), 0);
+        assert_eq!(t.row(1).get(0), None);
+        assert_eq!(t.row(2).get(0), Some("ｄ"));
+        assert_eq!(t.row(2).get(1), None);
+    }
+
+    #[test]
     fn long_cells_are_truncated() {
         let long = "あ".repeat(30);
-        let line = &render_table(&[vec![long, "x".into()]])[0];
+        let line = &render_table(&vec![vec![long, "x".into()]].into())[0];
         assert_eq!(width::width(line), MAX_COLUMN_WIDTH + 4);
         assert!(line.contains("…"));
     }
