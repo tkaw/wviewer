@@ -36,7 +36,8 @@ pub struct Item {
 /// 表。列幅は表示幅（半角1・全角2）で持つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
-    pub rows: Vec<Vec<String>>,
+    /// 改行やタブを空白にしたセル
+    pub rows: crate::document::Table,
     pub widths: Vec<usize>,
 }
 
@@ -125,25 +126,22 @@ impl View {
         *line += 1;
     }
 
-    fn push_table(&mut self, rows: &[Vec<String>], line: &mut usize) {
-        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    fn push_table(&mut self, table: &crate::document::Table, line: &mut usize) {
+        let cols = table.columns();
         if cols == 0 {
             return;
         }
-        let rows: Vec<Vec<String>> = rows
-            .iter()
-            .map(|r| r.iter().map(|c| flatten(c)).collect())
-            .collect();
-        let widths = (0..cols)
-            .map(|c| {
-                rows.iter()
-                    .filter_map(|r| r.get(c))
-                    .map(|s| width::width(s))
-                    .max()
-                    .unwrap_or(0)
-                    .clamp(1, MAX_COLUMN_WIDTH)
-            })
-            .collect();
+        let mut rows = crate::document::Table::default();
+        let mut widths = vec![1; cols];
+        for row in table.rows() {
+            rows.push_row(row.iter().map(flatten));
+        }
+        rows.shrink_to_fit();
+        for row in rows.rows() {
+            for (c, cell) in row.iter().enumerate() {
+                widths[c] = widths[c].max(width::width(cell).min(MAX_COLUMN_WIDTH));
+            }
+        }
         let table = self.tables.len();
         for row in 0..rows.len() {
             self.items.push(Item {
@@ -164,7 +162,9 @@ impl View {
         use std::borrow::Cow;
         match &item.kind {
             Kind::PageTitle(s) | Kind::Heading(_, s) | Kind::Text(s) => Some(Cow::Borrowed(s)),
-            Kind::Row { table, row } => Some(Cow::Owned(self.tables[*table].rows[*row].join(" "))),
+            Kind::Row { table, row } => {
+                Some(Cow::Owned(self.tables[*table].rows.row(*row).join(" ")))
+            }
             Kind::Gap | Kind::Image(_) => None,
         }
     }
@@ -247,10 +247,13 @@ mod tests {
                     title: Some("Sheet1".into()),
                     blocks: vec![
                         Block::Heading(1, "題名".into()),
-                        Block::Table(vec![
-                            vec!["名前".into(), "年齢".into()],
-                            vec!["Alice".into(), "30".into()],
-                        ]),
+                        Block::Table(
+                            vec![
+                                vec!["名前".into(), "年齢".into()],
+                                vec!["Alice".into(), "30".into()],
+                            ]
+                            .into(),
+                        ),
                         Block::Paragraph("一行目\n二行目\tタブ".into()),
                     ],
                 },

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use calamine::{Data, Reader};
 
-use crate::document::{Block, Document, Page};
+use crate::document::{Block, Document, Page, Table};
 
 use super::text::decode;
 use super::{LoadError, Progress};
@@ -26,16 +26,18 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
         .has_headers(false)
         .flexible(true)
         .from_reader(text.as_bytes());
-    let rows: Vec<Vec<String>> = reader
-        .records()
-        // 壊れた行は読み飛ばさず、そこで打ち切る
-        .map_while(Result::ok)
-        .map(|r| r.iter().map(str::to_owned).collect())
-        .collect();
+    // 行ごとに同じ入れ物を使い回し、セルは表の1つの文字列に足していく
+    let mut table = Table::default();
+    let mut record = csv::StringRecord::new();
+    // 壊れた行は読み飛ばさず、そこで打ち切る
+    while let Ok(true) = reader.read_record(&mut record) {
+        table.push_row(record.iter());
+    }
+    table.shrink_to_fit();
     Document {
         pages: vec![Page {
             title: None,
-            blocks: vec![Block::Table(rows)],
+            blocks: vec![Block::Table(table)],
         }],
         encoding: Some(encoding.name()),
         images: Vec::new(),
@@ -67,7 +69,7 @@ pub fn load_workbook(
                 calamine::open_workbook_from_rs(file).map_err(broken)?;
             if let Some(name) = workbook.sheet_names().first().cloned() {
                 let rows = xlsx_head(&mut workbook, &name).map_err(broken)?;
-                let page = table_page(name, rows);
+                let page = table_page(name, rows.into());
                 if !progress(&[page], None) {
                     return Err(LoadError::Cancelled);
                 }
@@ -122,7 +124,7 @@ fn xlsx_head<RS: Read + Seek>(
 }
 
 /// シートの中身を1ページにする。
-fn table_page(name: String, rows: Vec<Vec<String>>) -> Page {
+fn table_page(name: String, rows: Table) -> Page {
     let blocks = if rows.is_empty() {
         vec![Block::Paragraph("（空のシート）".into())]
     } else {
@@ -145,10 +147,12 @@ where
     let mut pages = Vec::new();
     for name in names.iter().cloned() {
         let range = workbook.worksheet_range(&name).map_err(broken)?;
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .map(|row| row.iter().map(cell_text).collect())
-            .collect();
+        let mut rows = Table::default();
+        for row in range.rows() {
+            rows.push_row(row.iter().map(cell_text));
+        }
+        drop(range);
+        rows.shrink_to_fit();
         pages.push(table_page(name, rows));
         if !progress(&pages, Some((pages.len(), names.len()))) {
             return Err(LoadError::Cancelled);
@@ -217,11 +221,14 @@ mod tests {
         assert_eq!(doc.encoding, Some("Shift_JIS"));
         assert_eq!(
             doc.pages[0].blocks[0],
-            Block::Table(vec![
-                vec!["品名".into(), "数量".into(), "備考".into()],
-                vec!["りんご".into(), "3".into(), "赤い, 大きい".into()],
-                vec!["みかん".into(), "10".into()],
-            ])
+            Block::Table(
+                vec![
+                    vec!["品名".into(), "数量".into(), "備考".into()],
+                    vec!["りんご".into(), "3".into(), "赤い, 大きい".into()],
+                    vec!["みかん".into(), "10".into()],
+                ]
+                .into()
+            )
         );
     }
 
@@ -274,21 +281,24 @@ mod tests {
         assert_eq!(titles, vec!["売上", "メモ", "空"]);
         assert_eq!(
             doc.pages[0].blocks[0],
-            Block::Table(vec![
-                vec!["日付".into(), "品名".into(), "数量".into(), "単価".into()],
+            Block::Table(
                 vec![
-                    "2025-01-01".into(),
-                    "りんご".into(),
-                    "3".into(),
-                    "120.5".into()
-                ],
-                vec![
-                    "2025-01-02 09:30:00".into(),
-                    "みかん".into(),
-                    "10".into(),
-                    "80".into()
-                ],
-            ])
+                    vec!["日付".into(), "品名".into(), "数量".into(), "単価".into()],
+                    vec![
+                        "2025-01-01".into(),
+                        "りんご".into(),
+                        "3".into(),
+                        "120.5".into()
+                    ],
+                    vec![
+                        "2025-01-02 09:30:00".into(),
+                        "みかん".into(),
+                        "10".into(),
+                        "80".into()
+                    ],
+                ]
+                .into()
+            )
         );
         assert_eq!(
             doc.pages[2].blocks[0],

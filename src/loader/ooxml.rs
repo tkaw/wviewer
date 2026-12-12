@@ -328,7 +328,7 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             }
             "tbl" | "tr" | "tc" => {
                 if let Some(rows) = table.node(name, false) {
-                    out.blocks.push(Block::Table(rows));
+                    out.blocks.push(Block::Table(rows.into()));
                 }
             }
             _ => {}
@@ -624,7 +624,7 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
             }
             "tbl" | "tr" | "tc" => {
                 if let Some(rows) = table.node(name, false) {
-                    slide.blocks.push(Block::Table(rows));
+                    slide.blocks.push(Block::Table(rows.into()));
                 }
             }
             _ => {}
@@ -658,10 +658,13 @@ mod tests {
                     "これは一段落目です。\n太字と普通\n\n・ 箇条書き一\n  ・ 箇条書き二".into()
                 ),
                 Block::Heading(2, "数字".into()),
-                Block::Table(vec![
-                    vec!["項目".into(), "値".into()],
-                    vec!["売上".into(), "100".into()],
-                ]),
+                Block::Table(
+                    vec![
+                        vec!["項目".into(), "値".into()],
+                        vec!["売上".into(), "100".into()],
+                    ]
+                    .into()
+                ),
                 Block::Image(0),
                 Block::Paragraph("最後の段落".into()),
             ]
@@ -690,10 +693,9 @@ mod tests {
         );
         assert_eq!(
             doc.pages[1].blocks,
-            vec![Block::Table(vec![
-                vec!["A".into(), "B".into()],
-                vec!["1".into(), "2".into()],
-            ])]
+            vec![Block::Table(
+                vec![vec!["A".into(), "B".into()], vec!["1".into(), "2".into()],].into()
+            )]
         );
     }
 

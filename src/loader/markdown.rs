@@ -155,7 +155,7 @@ impl Builder {
             }
             TagEnd::Table => {
                 if let Some(rows) = self.table.take() {
-                    self.push(Block::Table(rows));
+                    self.push(Block::Table(rows.into()));
                 }
             }
             TagEnd::Image => self.text.push(']'),
@@ -250,10 +250,13 @@ let x = 1;
                 Block::Paragraph("1. 一番\n2. 二番".into()),
                 Block::Paragraph("│ 引用です".into()),
                 Block::Paragraph("    let x = 1;".into()),
-                Block::Table(vec![
-                    vec!["名前".into(), "値".into()],
-                    vec!["a".into(), "1".into()],
-                ]),
+                Block::Table(
+                    vec![
+                        vec!["名前".into(), "値".into()],
+                        vec!["a".into(), "1".into()],
+                    ]
+                    .into()
+                ),
                 Block::Paragraph("・ ☑ 済み".into()),
             ]
         );

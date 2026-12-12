@@ -1499,12 +1499,13 @@ impl Gui {
             visuals.text_color()
         };
         let mut x = rect.left();
-        let cells = &t.rows[row];
+        let cells = t.rows.row(row);
         for (c, &w) in t.widths.iter().enumerate() {
             let cw = style.col_width(w);
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cw, rect.height()));
             if let Some(text) = cells.get(c).filter(|s| !s.is_empty()) {
-                let galley = painter.layout_no_wrap(text.clone(), style.body.clone(), text_color);
+                let galley =
+                    painter.layout_no_wrap(text.to_owned(), style.body.clone(), text_color);
                 let clip = cell.shrink2(vec2(4.0, 0.0));
                 // 数値は右寄せ
                 let numeric = !header && looks_numeric(text) && galley.size().x <= clip.width();
