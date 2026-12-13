@@ -3,6 +3,7 @@
 //! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
 //! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
 
+mod bookmarks_view;
 mod epub_view;
 mod html;
 mod pdf;
@@ -117,6 +118,7 @@ struct Entry {
 enum LeftTab {
     Files,
     Grep,
+    Bookmarks,
 }
 
 /// 項目の縦位置。幅や文書が変わった時だけ計り直す。
@@ -213,6 +215,11 @@ struct Gui {
     epub_resume_y: Option<f32>,
     /// この描画で WebView を置く場所（HTML を見た目で表示していなければ None）
     html_rect: Option<Rect>,
+    /// フォルダのブックマーク
+    bookmarks: crate::bookmarks::Bookmarks,
+    bm_tab: bookmarks_view::BookmarkTab,
+    /// 入力中のブックマークの名前
+    bm_name: Option<bookmarks_view::NameEdit>,
 }
 
 impl Gui {
@@ -272,6 +279,9 @@ impl Gui {
             epub_jump: None,
             epub_resume_y: None,
             html_rect: None,
+            bookmarks: crate::bookmarks::Bookmarks::load_default(),
+            bm_tab: Default::default(),
+            bm_name: None,
         };
         gui.open_path(start);
         gui
@@ -781,8 +791,27 @@ impl Gui {
                 }
                 _ => {}
             }
+            if self.bookmark_key(key, ctrl, alt, typing) {
+                continue;
+            }
             if typing {
                 continue;
+            }
+            // ブックマークのキーは設定ファイル（[keys] の bookmarks など）に従う
+            match config_action(key, ctrl, alt, shift) {
+                Some(crate::app::Key::Bookmarks) => {
+                    self.open_bookmarks();
+                    continue;
+                }
+                Some(crate::app::Key::AddBookmark) => {
+                    self.add_bookmark();
+                    continue;
+                }
+                Some(crate::app::Key::GoBookmark(n)) => {
+                    self.go_bookmark_number(n);
+                    continue;
+                }
+                _ => {}
             }
             // 画像を回すキーは設定ファイル（[keys] の rotate_right / rotate_left）に従う。
             // 画像のない文書では r は従来どおり再読み込み
@@ -804,7 +833,7 @@ impl Gui {
                     }
                 }
                 Key::Backspace | Key::ArrowLeft | Key::H => {
-                    if self.tab == LeftTab::Grep {
+                    if self.tab != LeftTab::Files {
                         self.tab = LeftTab::Files;
                     } else if let Some(parent) = self.dir.parent() {
                         let parent = parent.to_path_buf();
@@ -862,6 +891,14 @@ impl Gui {
                 if Some(next) != self.selected {
                     self.select(next);
                 }
+            }
+            LeftTab::Bookmarks => {
+                let key = if delta < 0 {
+                    Key::ArrowUp
+                } else {
+                    Key::ArrowDown
+                };
+                self.bookmark_key(key, false, false, false);
             }
             LeftTab::Grep => {
                 if self.grep.hits.is_empty() {
@@ -1053,7 +1090,7 @@ impl Gui {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.weak("↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  W 折り返し  Q 終了");
+                ui.weak("↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  b ブックマーク  W 折り返し  Q 終了");
             });
         });
     }
@@ -1077,11 +1114,20 @@ impl Gui {
             ui.add_enabled_ui(!self.grep.query.is_empty(), |ui| {
                 ui.selectable_value(&mut self.tab, LeftTab::Grep, label);
             });
+            if ui
+                .selectable_label(self.tab == LeftTab::Bookmarks, "ブックマーク")
+                .on_hover_text("フォルダのブックマーク (B で一覧、Shift+B で追加、1〜9 で移動)")
+                .clicked()
+                && self.tab != LeftTab::Bookmarks
+            {
+                self.open_bookmarks();
+            }
         });
         ui.separator();
         match self.tab {
             LeftTab::Files => self.file_list(ui),
             LeftTab::Grep => self.grep_list(ui),
+            LeftTab::Bookmarks => self.bookmark_list(ui),
         }
     }
 
@@ -1622,6 +1668,8 @@ impl eframe::App for Gui {
         }
         if self.confirm_url.is_some() {
             self.confirm_external(&ctx);
+        } else if self.bm_name.is_some() {
+            self.bookmark_name_dialog(&ctx);
         } else {
             self.handle_keys(&ctx);
         }
@@ -1710,7 +1758,11 @@ impl Gui {
         };
         match (self.html_rect, target) {
             // 一覧などのポップアップ（EPUB の目次）は WebView の下になって見えないので、開いている間は隠す
-            (Some(_), Some(_)) if egui::Popup::is_any_open(ctx) || self.confirm_url.is_some() => {
+            (Some(_), Some(_))
+                if egui::Popup::is_any_open(ctx)
+                    || self.confirm_url.is_some()
+                    || self.bm_name.is_some() =>
+            {
                 self.html.conceal()
             }
             (Some(rect), Some(path)) => {
@@ -1878,6 +1930,15 @@ fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
 /// 押されたキーが画像を回すキー（設定ファイルの rotate_right / rotate_left）なら、その向き。
 fn rotate_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::images::Turn> {
     use crate::app::Key as Action;
+    match config_action(key, ctrl, alt, shift)? {
+        Action::RotateRight => Some(crate::images::Turn::Right),
+        Action::RotateLeft => Some(crate::images::Turn::Left),
+        _ => None,
+    }
+}
+
+/// 押されたキーに設定ファイル（[keys]）で割り当てた操作。
+fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::app::Key> {
     use ratatui::crossterm::event::KeyModifiers;
     let spec = key.symbol_or_name();
     // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
@@ -1891,11 +1952,7 @@ fn rotate_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::ima
     mods.set(KeyModifiers::CONTROL, ctrl);
     mods.set(KeyModifiers::ALT, alt);
     mods.set(KeyModifiers::SHIFT, shift);
-    match crate::config::get().keys.lookup(binding.code, mods)? {
-        Action::RotateRight => Some(crate::images::Turn::Right),
-        Action::RotateLeft => Some(crate::images::Turn::Left),
-        _ => None,
-    }
+    crate::config::get().keys.lookup(binding.code, mods)
 }
 
 fn picture_size(px: [usize; 2], ppp: f32, max_w: f32, max_h: f32) -> Vec2 {
