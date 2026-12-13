@@ -24,23 +24,37 @@ pub enum Block {
 ///
 /// セルごとに `String` を持つと、大きな CSV では元のファイルの数倍のメモリを使う
 /// （40 MB・90 万行の CSV で約 200 MB）。まとめて持つと元の大きさに近くなる。
+/// 位置は 4 バイトで持つので、表の文字は合わせて 4 GiB まで（それを超える行は足さない）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Table {
     text: String,
     /// 各セルの終わりの位置（`text` の中）。セルの始まりは前のセルの終わり
-    ends: Vec<usize>,
+    ends: Vec<u32>,
     /// 各行の最初のセル（`ends` の添字）
-    starts: Vec<usize>,
+    starts: Vec<u32>,
 }
 
+/// 表に入れられる文字の量とセルの数の上限（位置を `u32` で持つため）。
+const MAX_TABLE: usize = u32::MAX as usize;
+
+/// 表が上限に達して、行を足せなかったことを示す文。
+pub const TABLE_TRUNCATED: &str = "（表が大きすぎるため、ここまでで打ち切りました）";
+
 impl Table {
-    /// 行を1つ足す。
-    pub fn push_row<S: AsRef<str>>(&mut self, cells: impl IntoIterator<Item = S>) {
-        self.starts.push(self.ends.len());
+    /// 行を1つ足す。表の上限（4 GiB）を超える行は足さずに false を返す。
+    pub fn push_row<S: AsRef<str>>(&mut self, cells: impl IntoIterator<Item = S>) -> bool {
+        let (text_len, cells_len) = (self.text.len(), self.ends.len());
         for cell in cells {
             self.text.push_str(cell.as_ref());
-            self.ends.push(self.text.len());
+            if self.text.len() > MAX_TABLE || self.ends.len() >= MAX_TABLE {
+                self.text.truncate(text_len);
+                self.ends.truncate(cells_len);
+                return false;
+            }
+            self.ends.push(self.text.len() as u32);
         }
+        self.starts.push(cells_len as u32);
+        true
     }
 
     /// 行数。
@@ -59,8 +73,11 @@ impl Table {
 
     /// `i` 行目。
     pub fn row(&self, i: usize) -> Row<'_> {
-        let first = self.starts[i];
-        let end = self.starts.get(i + 1).copied().unwrap_or(self.ends.len());
+        let first = self.starts[i] as usize;
+        let end = self
+            .starts
+            .get(i + 1)
+            .map_or(self.ends.len(), |&s| s as usize);
         Row {
             table: self,
             first,
@@ -110,8 +127,12 @@ impl<'a> Row<'a> {
         if k >= self.end {
             return None;
         }
-        let start = if k == 0 { 0 } else { self.table.ends[k - 1] };
-        Some(&self.table.text[start..self.table.ends[k]])
+        let start = if k == 0 {
+            0
+        } else {
+            self.table.ends[k - 1] as usize
+        };
+        Some(&self.table.text[start..self.table.ends[k] as usize])
     }
 
     /// セルを `sep` でつないだ文字列。
@@ -160,10 +181,120 @@ pub const IMAGE_ROWS: usize = 16;
 /// 画像を表示できないときに出す文字。
 pub const IMAGE_PLACEHOLDER: &str = "[画像]";
 
+/// 表示用の行の並び。全行の文字を1つの文字列にまとめて持つ。
+///
+/// 行ごとに `String` を持つと、1行あたり 40 バイトほど（`String` の 24 バイトと確保の管理）
+/// 余分に使い、百万行を超えるファイルでは数十 MB になる。行の中身は `text` に `\n` で区切って並べ、
+/// 各行の終わりの位置だけを持つ。行の中に `\n` があってもよい（区切りは `ends` で決まる）。
+#[derive(Clone, Default, PartialEq)]
+pub struct Lines {
+    text: String,
+    /// 各行の終わりの位置（`text` の中）。次の行は1バイト（区切りの `\n`）後から始まる
+    ends: Vec<usize>,
+}
+
+impl Lines {
+    /// 行を1つ足す。
+    pub fn push(&mut self, line: &str) {
+        if !self.ends.is_empty() {
+            self.text.push('\n');
+        }
+        self.text.push_str(line);
+        self.ends.push(self.text.len());
+    }
+
+    /// LF で区切られた文字列をそのまま使う（CRLF を含まなければ `str::lines` と同じ行に分ける）。
+    /// 中身を複製しない。
+    pub fn from_text(mut text: String) -> Self {
+        if text.is_empty() {
+            return Lines::default();
+        }
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        let mut ends: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
+        ends.push(text.len());
+        Lines { text, ends }
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// `i` 行目。
+    pub fn get(&self, i: usize) -> Option<&str> {
+        let end = *self.ends.get(i)?;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] + 1 };
+        Some(&self.text[start..end])
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> + DoubleEndedIterator {
+        (0..self.len()).map(|i| &self[i])
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.ends.clear();
+    }
+
+    /// 読み終えた後の余分な確保を返す。
+    pub fn shrink_to_fit(&mut self) {
+        self.text.shrink_to_fit();
+        self.ends.shrink_to_fit();
+    }
+
+    /// 使っているメモリのおおよその量（バイト）。
+    pub fn heap_bytes(&self) -> usize {
+        self.text.capacity() + self.ends.capacity() * std::mem::size_of::<usize>()
+    }
+}
+
+impl std::ops::Index<usize> for Lines {
+    type Output = str;
+
+    fn index(&self, i: usize) -> &str {
+        self.get(i)
+            .unwrap_or_else(|| panic!("{i} 行目はありません（{} 行）", self.len()))
+    }
+}
+
+impl std::fmt::Debug for Lines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<S: AsRef<str>> FromIterator<S> for Lines {
+    fn from_iter<I: IntoIterator<Item = S>>(iter: I) -> Self {
+        let mut lines = Lines::default();
+        for l in iter {
+            lines.push(l.as_ref());
+        }
+        lines
+    }
+}
+
+impl<S: AsRef<str>> From<Vec<S>> for Lines {
+    fn from(v: Vec<S>) -> Self {
+        v.iter().collect()
+    }
+}
+
+impl<S: AsRef<str>> PartialEq<Vec<S>> for Lines {
+    fn eq(&self, other: &Vec<S>) -> bool {
+        self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a == b.as_ref())
+    }
+}
+
 /// 表示用に展開した結果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rendered {
-    pub lines: Vec<String>,
+    pub lines: Lines,
     /// 各ページが始まる行番号
     pub page_starts: Vec<usize>,
     /// 画像の位置
@@ -174,17 +305,26 @@ impl Document {
     /// 表示用のテキスト行に展開する。
     #[cfg(test)]
     pub fn to_lines(&self) -> Vec<String> {
-        self.render().lines
+        self.render().lines.iter().map(str::to_owned).collect()
     }
 
     /// 表示用のテキスト行とページの開始位置に展開する。
     pub fn render(&self) -> Rendered {
-        let mut lines = Vec::new();
+        let tab_width = config::get().tab_width;
+        let mut lines = Lines::default();
+        // タブを展開し、端末を乱す制御文字や見えない文字を目に見える記号にする
+        let push = |lines: &mut Lines, line: &str| {
+            if crate::sanitize::needs(line) {
+                lines.push(&width::sanitize(line, tab_width));
+            } else {
+                lines.push(line);
+            }
+        };
         let mut page_starts = Vec::new();
         let mut images = Vec::new();
         for (i, page) in self.pages.iter().enumerate() {
             if self.pages.len() > 1 && i > 0 {
-                lines.push(String::new());
+                lines.push("");
             }
             page_starts.push(lines.len());
             if self.pages.len() > 1 {
@@ -193,44 +333,71 @@ impl Document {
                     .clone()
                     .unwrap_or_else(|| format!("Page {}", i + 1));
                 let bar = config::get().glyphs().hbar.repeat(2);
-                lines.push(format!("{bar} {title} {bar}"));
+                push(&mut lines, &format!("{bar} {title} {bar}"));
             }
             for (j, block) in page.blocks.iter().enumerate() {
                 // ブロックの間は1行空ける
                 if j > 0 {
-                    lines.push(String::new());
+                    lines.push("");
                 }
                 match block {
                     Block::Heading(level, text) => {
-                        lines.push(format!("{} {text}", "#".repeat(*level as usize)));
+                        push(
+                            &mut lines,
+                            &format!("{} {text}", "#".repeat(*level as usize)),
+                        );
                     }
-                    Block::Paragraph(text) => lines.extend(text.lines().map(str::to_owned)),
-                    Block::Table(rows) => lines.extend(render_table(rows)),
+                    Block::Paragraph(text) => {
+                        for l in text.lines() {
+                            push(&mut lines, l);
+                        }
+                    }
+                    Block::Table(rows) => render_table(rows, &mut |l| push(&mut lines, l)),
                     Block::Image(i) => {
                         images.push(ImageSlot {
                             line: lines.len(),
                             rows: IMAGE_ROWS,
                             image: *i,
                         });
-                        lines.push(IMAGE_PLACEHOLDER.to_owned());
-                        lines.extend(std::iter::repeat_n(String::new(), IMAGE_ROWS - 1));
+                        lines.push(IMAGE_PLACEHOLDER);
+                        for _ in 1..IMAGE_ROWS {
+                            lines.push("");
+                        }
                     }
                 }
             }
         }
-        // タブを展開し、端末を乱す制御文字や見えない文字を目に見える記号にする
-        let tab_width = config::get().tab_width;
-        for line in &mut lines {
-            if crate::sanitize::needs(line) {
-                *line = width::sanitize(line, tab_width);
-            }
-        }
+        lines.shrink_to_fit();
         Rendered {
             lines,
             page_starts,
             images,
         }
     }
+
+    /// `render` と同じだが、文書を手放す。テキストファイルのように段落1つだけの文書は、
+    /// 中身を複製せずにそのまま表示用の行にする（大きなファイルでメモリを倍使わない）。
+    pub fn into_rendered(mut self) -> Rendered {
+        if let [page] = self.pages.as_mut_slice()
+            && let [Block::Paragraph(text)] = page.blocks.as_mut_slice()
+            && !text.contains("\r\n")
+            && !needs_sanitize(text)
+        {
+            return Rendered {
+                lines: Lines::from_text(std::mem::take(text)),
+                page_starts: vec![0],
+                images: Vec::new(),
+            };
+        }
+        self.render()
+    }
+}
+
+/// 表示する時に書き換える行があるか。
+fn needs_sanitize(text: &str) -> bool {
+    let tab_width = config::get().tab_width;
+    text.lines()
+        .any(|l| crate::sanitize::needs(l) && width::sanitize(l, tab_width) != l)
 }
 
 /// 表の1列の最大表示幅。これより長いセルは列の中で折り返す。
@@ -296,9 +463,9 @@ pub fn table_line_starts(table: &Table, mut f: impl FnMut(usize, usize)) -> usiz
 ///
 /// 全セルの幅を取っておくと大きな表でメモリを多く使うので、列幅を決める時と行を作る時に
 /// 数え直す。
-fn render_table(table: &Table) -> Vec<String> {
+fn render_table(table: &Table, out: &mut dyn FnMut(&str)) {
     if table.columns() == 0 {
-        return Vec::new();
+        return;
     }
     let widths = column_widths(table);
     let g = config::get().glyphs();
@@ -307,7 +474,6 @@ fn render_table(table: &Table) -> Vec<String> {
         let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
         sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar))
     };
-    let mut lines = Vec::with_capacity(table.len() + 1);
     let mut line = String::new();
     let mut next = table.rows().next().map(|r| row_height(r, &widths));
     for (i, row) in table.rows().enumerate() {
@@ -337,13 +503,12 @@ fn render_table(table: &Table) -> Vec<String> {
                 let cw = width::width(text);
                 line.push_str(&width::pad_measured(text, cw, w, g.ellipsis));
             }
-            lines.push(line.trim_end().to_owned());
+            out(line.trim_end());
         }
         if rule_below(i, (h, next.unwrap_or(1)), table.len()) {
-            lines.push(rule.clone());
+            out(&rule);
         }
     }
-    lines
 }
 
 /// セル内の改行やタブを空白にする。
@@ -358,6 +523,46 @@ fn flatten(s: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn table_lines(table: &Table) -> Vec<String> {
+        let mut out = Vec::new();
+        render_table(table, &mut |l| out.push(l.to_owned()));
+        out
+    }
+
+    #[test]
+    fn lines_split_like_str_lines() {
+        for text in ["", "a", "a\n", "a\n\nb", "\n", "a\n\n", "あ\nい"] {
+            let lines = Lines::from_text(text.to_owned());
+            let expected: Vec<&str> = text.lines().collect();
+            assert_eq!(lines, expected, "{text:?}");
+            let pushed: Lines = expected.iter().collect();
+            assert_eq!(pushed, expected, "{text:?}");
+            assert_eq!(lines.iter().rev().count(), expected.len());
+        }
+    }
+
+    #[test]
+    fn single_paragraph_is_kept_as_is_unless_it_needs_sanitizing() {
+        let doc = |text: &str| Document {
+            pages: vec![Page {
+                title: None,
+                blocks: vec![Block::Paragraph(text.into())],
+            }],
+            encoding: None,
+            images: Vec::new(),
+        };
+        for text in [
+            "一行目\n二行目\n",
+            "tab\there\nok",
+            "esc\u{1b}[31m\n",
+            "👍🏽 ❤\u{fe0f}",
+            "あ\r\nい\r\n",
+        ] {
+            let d = doc(text);
+            assert_eq!(d.clone().into_rendered(), d.render(), "{text:?}");
+        }
+    }
 
     #[test]
     fn single_page_has_no_separator() {
@@ -403,7 +608,7 @@ mod tests {
             vec!["山田\n太郎".into()],
         ]);
         assert_eq!(
-            render_table(&rows),
+            table_lines(&rows),
             vec![
                 "名前      │ 年齢",
                 "──────────┼─────",
@@ -431,7 +636,7 @@ mod tests {
     #[test]
     fn long_cells_wrap_inside_the_column() {
         let long = "あ".repeat(30);
-        let lines = render_table(&vec![vec![long.clone(), "x".into()]].into());
+        let lines = table_lines(&vec![vec![long.clone(), "x".into()]].into());
         assert_eq!(lines.len(), 2);
         assert_eq!(width::width(&lines[0]), MAX_COLUMN_WIDTH + 4);
         assert!(!lines.concat().contains("…"));
@@ -450,7 +655,7 @@ mod tests {
             vec!["f".into(), "g".into()],
         ]
         .into();
-        let lines = render_table(&t);
+        let lines = table_lines(&t);
         let rule = |l: &str| !l.contains(|c: char| c.is_alphanumeric());
         let rules: Vec<bool> = lines.iter().map(|l| rule(l)).collect();
         // h / 線 / a / 線 / c×2 / 線 / d / f
@@ -471,7 +676,7 @@ mod tests {
             vec!["y".into(), "z".into()],
         ]
         .into();
-        let lines = render_table(&t);
+        let lines = table_lines(&t);
         let mut starts = Vec::new();
         let total = table_line_starts(&t, |r, l| starts.push((r, l)));
         assert_eq!(total, lines.len());

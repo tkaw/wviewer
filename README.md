@@ -28,9 +28,9 @@ Your numbers will differ with the machine and the disk.
 | Word, 3,000 paragraphs | 22-25 ms | 25-28 ms | 5 MB / 5 MB |
 | PowerPoint, 200 slides | 26 ms | 28-30 ms | 5 MB / 5 MB |
 | PDF, 500 pages | 55 ms | 0.77-0.79 s | 10 MB / 20 MB |
-| Excel, 200,000 rows | 65 ms | 0.97 s | 23 MB / 64 MB |
-| CSV, 40 MB (900,000 rows) | 63-64 ms | 2.0 s | 97 MB / 195 MB |
-| Text, 128 MB | 63-66 ms | 0.61 s | 192 MB / 320 MB |
+| Excel, 200,000 rows | 65 ms | 0.97 s | 19 MB / 27 MB |
+| CSV, 40 MB (900,000 rows) | 63-64 ms | 2.0 s | 79 MB / 135 MB |
+| Text, 128 MB | 63-66 ms | 0.45 s | 145 MB / 145 MB |
 
 - **While a large file loads**, the first part is already on screen and you can scroll; keys work as usual.
   A PageDown takes 4-5 ms to show (the measuring floor) whatever the file size.
@@ -39,8 +39,14 @@ Your numbers will differ with the machine and the disk.
   This cut the first screen from 0.25 s to about 55 ms (measured on a slower day: 0.35 s → 75 ms).
 - **Moving through the file list** (`j`) shows the next file as fast as opening it does (the table above).
   Up to 16 files (128 MB) stay in memory, so going back is instant.
-- **Tables** (CSV, TSV, Excel) keep all cell text in one string with offsets, not one string per cell,
-  so a 40 MB CSV peaks at 195 MB instead of 522 MB.
+- **Memory**: wviewer tries to hold a file's content only once.
+  - The lines on screen are kept as one string with the end of each line, not one string per line.
+    UTF-8 text becomes the screen lines as read, so a 128 MB file peaks at 145 MB (it was 320 MB).
+    Less copying also made it load about 30% faster (0.61 s → 0.45 s, scaled from before/after runs on the same day).
+  - **Tables** (CSV, TSV, Excel) also keep all cell text in one string with 4-byte offsets (so one table holds up to 4 GiB).
+    A 40 MB CSV peaks at 135 MB (522 MB with one string per cell).
+  - Excel (.xlsx) sheets are built while the cells are read, without first making a grid of the whole sheet:
+    200,000 rows peak at 27 MB instead of 64 MB.
 - **Program size**: the TUI build for Linux x86-64 (musl) is 9.8 MiB (10,295,008 bytes), as one file.
   The GUI build (glibc) is 19.6 MiB (20,564,312 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
   About a third of the TUI's code is the PDF reader (pdf_oxide), then the Rust standard library and the image decoders.

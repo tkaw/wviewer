@@ -329,12 +329,12 @@ mod tests {
                 Kind::PageTitle(_) | Kind::Row { .. } | Kind::Image(_) => None,
             };
             if let Some(expected) = expected {
-                assert_eq!(rendered.lines[item.line], expected, "{item:?}");
+                assert_eq!(&rendered.lines[item.line], expected, "{item:?}");
             }
         }
         // 2ページ目の「後」は画像の分の行の後にある
         let last = view.items.last().unwrap();
-        assert_eq!(rendered.lines[last.line], "後");
+        assert_eq!(&rendered.lines[last.line], "後");
         assert_eq!(view.page_items.len(), 2);
         assert_eq!(view.page_of(view.items.len() - 1), 1);
         assert!(view.pictures[0].is_none());
