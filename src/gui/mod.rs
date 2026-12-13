@@ -1310,7 +1310,10 @@ impl Gui {
                     ui.fonts_mut(|f| f.layout_job(job)).size().y + style.row * 0.4
                 }
                 Kind::PageTitle(_) => style.row * 1.8,
-                Kind::Row { .. } => style.cell_height(),
+                Kind::Row { table, row } => {
+                    let lines = view.tables[*table].lines_of(*row);
+                    style.cell_height() + style.row * (lines - 1) as f32
+                }
                 Kind::Image(i) => {
                     let size = view
                         .pictures
@@ -1503,23 +1506,40 @@ impl Gui {
         for (c, &w) in t.widths.iter().enumerate() {
             let cw = style.col_width(w);
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cw, rect.height()));
-            if let Some(text) = cells.get(c).filter(|s| !s.is_empty()) {
-                let galley =
-                    painter.layout_no_wrap(text.to_owned(), style.body.clone(), text_color);
-                let clip = cell.shrink2(vec2(4.0, 0.0));
-                // 数値は右寄せ
-                let numeric = !header && looks_numeric(text) && galley.size().x <= clip.width();
-                let pos = if numeric {
-                    pos2(
-                        clip.right() - galley.size().x,
-                        cell.center().y - galley.size().y / 2.0,
-                    )
-                } else {
-                    pos2(clip.left(), cell.center().y - galley.size().y / 2.0)
-                };
-                painter
-                    .with_clip_rect(clip.intersect(painter.clip_rect()))
-                    .galley(pos, galley, text_color);
+            let lines = t.cell_lines(row, c);
+            let clip = cell.shrink2(vec2(4.0, 0.0));
+            if let [text] = lines.as_slice() {
+                if !text.is_empty() {
+                    let galley =
+                        painter.layout_no_wrap((*text).to_owned(), style.body.clone(), text_color);
+                    // 数値は右寄せ
+                    let numeric = !header && looks_numeric(text) && galley.size().x <= clip.width();
+                    let x = if numeric {
+                        clip.right() - galley.size().x
+                    } else {
+                        clip.left()
+                    };
+                    // 折り返す行の中では上にそろえる
+                    let y = if t.lines_of(row) > 1 {
+                        rect.top() + (style.cell_height() - galley.size().y) / 2.0
+                    } else {
+                        cell.center().y - galley.size().y / 2.0
+                    };
+                    painter
+                        .with_clip_rect(clip.intersect(painter.clip_rect()))
+                        .galley(pos2(x, y), galley, text_color);
+                }
+            } else {
+                // 列幅を超えるセルは折り返して上から並べる
+                let mut y = rect.top() + (style.cell_height() - style.row) / 2.0;
+                for text in lines {
+                    let galley =
+                        painter.layout_no_wrap(text.to_owned(), style.body.clone(), text_color);
+                    painter
+                        .with_clip_rect(clip.intersect(painter.clip_rect()))
+                        .galley(pos2(clip.left(), y), galley, text_color);
+                    y += style.row;
+                }
             }
             painter.vline(x, rect.y_range(), stroke);
             x += cw;

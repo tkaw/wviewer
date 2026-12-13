@@ -187,7 +187,7 @@ or allows group or other users to write) or that is larger than 1 MiB is not use
 
 ## Display width of CJK text
 
-Full-width characters take two columns. Table columns, truncation, horizontal scrolling and tab stops are all computed by display width,
+Full-width characters take two columns. Table columns, wrapping of long cells, horizontal scrolling and tab stops are all computed by display width,
 including half-width kana and combining characters (such as dakuten).
 When horizontal scrolling starts in the middle of a full-width character, that character is shown as a space so the columns after it stay aligned.
 
