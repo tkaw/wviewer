@@ -5,7 +5,7 @@ use std::path::Path;
 
 use calamine::{Data, Reader};
 
-use crate::document::{Block, Document, Page, Table};
+use crate::document::{Block, Document, Page, TABLE_TRUNCATED, Table};
 
 use super::text::decode;
 use super::{LoadError, Progress};
@@ -29,15 +29,20 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
     // 行ごとに同じ入れ物を使い回し、セルは表の1つの文字列に足していく
     let mut table = Table::default();
     let mut record = csv::StringRecord::new();
+    let mut blocks = Vec::new();
     // 壊れた行は読み飛ばさず、そこで打ち切る
     while let Ok(true) = reader.read_record(&mut record) {
-        table.push_row(record.iter());
+        if !table.push_row(record.iter()) {
+            blocks.push(Block::Paragraph(TABLE_TRUNCATED.into()));
+            break;
+        }
     }
     table.shrink_to_fit();
+    blocks.insert(0, Block::Table(table));
     Document {
         pages: vec![Page {
             title: None,
-            blocks: vec![Block::Table(table)],
+            blocks,
         }],
         encoding: Some(encoding.name()),
         images: Vec::new(),
@@ -74,7 +79,7 @@ pub fn load_workbook(
                     return Err(LoadError::Cancelled);
                 }
             }
-            sheets(workbook, progress)
+            xlsx_sheets(workbook, progress)
         }
         Workbook::Xls => {
             let workbook: calamine::Xls<_> = calamine::open_workbook_from_rs(file)
@@ -123,6 +128,133 @@ fn xlsx_head<RS: Read + Seek>(
     Ok(rows)
 }
 
+/// .xlsx のシートを順に読む。シート全体のセルの表（calamine の `Range`）を作らずに、
+/// セルを読みながら表に足していく（20 万行のシートで読み込み中のメモリが半分ほどになる）。
+fn xlsx_sheets<RS: Read + Seek>(
+    mut workbook: calamine::Xlsx<RS>,
+    progress: Progress,
+) -> Result<Document, LoadError> {
+    let names = workbook.sheet_names();
+    let mut pages = Vec::new();
+    for name in names.iter().cloned() {
+        let page = match xlsx_stream(&mut workbook, &name) {
+            Ok(Some(page)) => page,
+            // セルが行の順に並んでいない（ふつうは無い）時は、シート全体を読んで並べる
+            Ok(None) => {
+                let range = workbook
+                    .worksheet_range(&name)
+                    .map_err(|e| LoadError::Broken(e.to_string()))?;
+                range_page(name, range)
+            }
+            Err(e) => return Err(e),
+        };
+        pages.push(page);
+        if !progress(&pages, Some((pages.len(), names.len()))) {
+            return Err(LoadError::Cancelled);
+        }
+    }
+    Ok(Document {
+        pages,
+        encoding: None,
+        images: Vec::new(),
+    })
+}
+
+/// .xlsx のシートを、セルを読みながら表にする。セルが行・列の順に並んでいなければ None。
+///
+/// シート全体を読んだ時（`worksheet_range`）と同じく、空でない最初の行・列を左上にそろえる。
+fn xlsx_stream<RS: Read + Seek>(
+    workbook: &mut calamine::Xlsx<RS>,
+    name: &str,
+) -> Result<Option<Page>, LoadError> {
+    let broken = |e: calamine::XlsxError| LoadError::Broken(e.to_string());
+    let mut cells = match workbook.worksheet_cells_reader(name) {
+        Ok(cells) => cells,
+        // グラフだけのシートなど
+        Err(calamine::XlsxError::NotAWorksheet(_)) => {
+            return Ok(Some(table_page(name.into(), Table::default())));
+        }
+        Err(e) => return Err(broken(e)),
+    };
+    let mut table = Table::default();
+    let mut blocks = Vec::new();
+    // 組み立て中の行（列 0 から。間の空のセルも入れる）と、その行番号
+    let mut row: Vec<String> = Vec::new();
+    let mut row_no: Option<u32> = None;
+    let mut first_col = u32::MAX;
+    let mut last = None;
+    // 足したセル（空のセル・空の行も数える）。細工したシートで、離れたセルの間を埋めるだけで
+    // メモリを使い切らないよう、シート全体を読む時（calamine）と同じ数を上限にする
+    let mut filled = 0usize;
+    let mut truncated = false;
+    while let Some(cell) = cells.next_cell().map_err(broken)? {
+        if matches!(cell.get_value(), calamine::DataRef::Empty) {
+            continue;
+        }
+        let (r, c) = cell.get_position();
+        if last.is_some_and(|l| (r, c) <= l) {
+            return Ok(None);
+        }
+        last = Some((r, c));
+        first_col = first_col.min(c);
+        let gap = row_no.filter(|&p| p != r).map_or(0, |p| (r - p - 1) as usize);
+        let width = if row_no == Some(r) { row.len() } else { 0 };
+        filled += gap + c as usize + 1 - width;
+        if filled > calamine::MAX_CELLS {
+            return Err(LoadError::Broken(format!(
+                "シート「{name}」のセルが多すぎます（上限は {} 個）",
+                calamine::MAX_CELLS
+            )));
+        }
+        if let Some(prev) = row_no.filter(|&p| p != r) {
+            if !table.push_row(&row) {
+                truncated = true;
+                break;
+            }
+            row.clear();
+            // 間の空の行
+            for _ in prev + 1..r {
+                table.push_row(std::iter::empty::<&str>());
+            }
+        }
+        row_no = Some(r);
+        row.resize(c as usize, String::new());
+        let data: Data = cell.get_value().clone().into();
+        row.push(cell_text(&data));
+    }
+    if !truncated && !row.is_empty() && !table.push_row(&row) {
+        truncated = true;
+    }
+    drop(cells);
+    // 空でない最初の列を左にそろえる
+    if first_col > 0 && first_col != u32::MAX {
+        let skip = first_col as usize;
+        let mut moved = Table::default();
+        for r in table.rows() {
+            moved.push_row(r.iter().skip(skip));
+        }
+        table = moved;
+    }
+    table.shrink_to_fit();
+    if truncated {
+        blocks.push(Block::Paragraph(TABLE_TRUNCATED.into()));
+    }
+    let mut page = table_page(name.into(), table);
+    page.blocks.extend(blocks);
+    Ok(Some(page))
+}
+
+/// シート全体のセルの表を1ページにする。
+fn range_page(name: String, range: calamine::Range<Data>) -> Page {
+    let mut rows = Table::default();
+    for row in range.rows() {
+        rows.push_row(row.iter().map(cell_text));
+    }
+    drop(range);
+    rows.shrink_to_fit();
+    table_page(name, rows)
+}
+
 /// シートの中身を1ページにする。
 fn table_page(name: String, rows: Table) -> Page {
     let blocks = if rows.is_empty() {
@@ -147,13 +279,7 @@ where
     let mut pages = Vec::new();
     for name in names.iter().cloned() {
         let range = workbook.worksheet_range(&name).map_err(broken)?;
-        let mut rows = Table::default();
-        for row in range.rows() {
-            rows.push_row(row.iter().map(cell_text));
-        }
-        drop(range);
-        rows.shrink_to_fit();
-        pages.push(table_page(name, rows));
+        pages.push(range_page(name, range));
         if !progress(&pages, Some((pages.len(), names.len()))) {
             return Err(LoadError::Cancelled);
         }
@@ -305,5 +431,31 @@ mod tests {
             Block::Paragraph("（空のシート）".into())
         );
         assert_eq!(doc.render().page_starts.len(), 3);
+    }
+
+    #[test]
+    fn streamed_xlsx_matches_whole_range() {
+        // tests/fixtures/make_sparse_xlsx.py で作った、空の行・列をはさんだシート
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sparse.xlsx");
+        let open = || -> calamine::Xlsx<_> {
+            calamine::open_workbook_from_rs(std::io::BufReader::new(
+                std::fs::File::open(&path).unwrap(),
+            ))
+            .unwrap()
+        };
+        let streamed = xlsx_stream(&mut open(), "まばら").unwrap().unwrap();
+        let range = open().worksheet_range("まばら").unwrap();
+        let whole = range_page("まばら".into(), range);
+        let lines = |page: Page| {
+            Document {
+                pages: vec![page],
+                ..Document::default()
+            }
+            .to_lines()
+        };
+        let streamed = lines(streamed);
+        assert_eq!(streamed, lines(whole));
+        assert_eq!(streamed[0].split('│').next().unwrap().trim(), "見出し");
+        assert_eq!(streamed.len(), 8);
     }
 }

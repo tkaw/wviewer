@@ -130,7 +130,7 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     };
     match loader::load(std::path::Path::new(&path)) {
         Ok((_, doc)) => {
-            let rendered = doc.render();
+            let rendered = doc.into_rendered();
             for (i, line) in rendered.lines.iter().enumerate() {
                 // 画像のために空けた行は、先頭の「[画像]」だけを出す
                 let in_image_gap = rendered

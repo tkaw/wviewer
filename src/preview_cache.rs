@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::document::ImageSlot;
+use crate::document::{ImageSlot, Lines};
 use crate::loader::Format;
 
 /// 覚えておくファイルの数。
@@ -18,7 +18,7 @@ const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 /// 表示用に展開したプレビュー1つ分。
 pub struct Preview {
-    pub lines: Vec<String>,
+    pub lines: Lines,
     pub page_starts: Vec<usize>,
     pub image_slots: Vec<ImageSlot>,
     pub images: Vec<Vec<u8>>,
@@ -31,11 +31,7 @@ pub struct Preview {
 
 impl Preview {
     fn bytes(&self) -> usize {
-        let lines: usize = self
-            .lines
-            .iter()
-            .map(|l| l.capacity() + std::mem::size_of::<String>())
-            .sum();
+        let lines = self.lines.heap_bytes();
         let images: usize = self.images.iter().map(Vec::len).sum();
         lines + images + self.matches.len() * std::mem::size_of::<usize>()
     }
@@ -109,7 +105,7 @@ mod tests {
 
     fn preview(text: &str) -> Preview {
         Preview {
-            lines: vec![text.to_string()],
+            lines: vec![text].into(),
             page_starts: Vec::new(),
             image_slots: Vec::new(),
             images: Vec::new(),
