@@ -229,6 +229,19 @@ page_up = ["b", "C-b"]
 
 GUI 版のキーは、画像の回転（`rotate_right` / `rotate_left`）を除いて、今のところ設定ファイルでは変えられません。
 
+### アイコン（Linux）
+
+Linux のデスクトップは、タスクバーやアプリ一覧のアイコンを `.desktop` ファイルから探します（Wayland ではアプリからウィンドウにアイコンを渡せません）。
+アイコンを出すには、リポジトリの `assets/` から次の 2 つを自分のホームに置きます。
+
+```sh
+install -Dm644 assets/icon-256.png ~/.local/share/icons/hicolor/256x256/apps/wviewer.png
+install -Dm644 assets/wviewer.desktop ~/.local/share/applications/wviewer.desktop
+```
+
+`wviewer` が `PATH` にない場合は、`wviewer.desktop` の `Exec=` を実行ファイルのフルパスにします。
+置いたあと、アイコンが変わらなければ一度ログアウトしてください。Windows と macOS では、何もしなくても実行中のウィンドウ（タスクバー・Dock）にアイコンが出ます。
+
 ### PDF のページ表示
 
 PDF のページは [pdfium](https://pdfium.googlesource.com/pdfium/)（Chrome の PDF 表示に使われているライブラリ）で描きます。

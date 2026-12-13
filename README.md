@@ -234,6 +234,19 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 
 Apart from image rotation (`rotate_right` / `rotate_left`), the GUI keys cannot be changed in the config file yet.
 
+### Icon (Linux)
+
+Linux desktops look up the taskbar and app-list icon from a `.desktop` file (on Wayland an app cannot hand its icon to the window).
+To get the icon, copy these two files from the repository's `assets/` into your home directory:
+
+```sh
+install -Dm644 assets/icon-256.png ~/.local/share/icons/hicolor/256x256/apps/wviewer.png
+install -Dm644 assets/wviewer.desktop ~/.local/share/applications/wviewer.desktop
+```
+
+If `wviewer` is not on your `PATH`, set `Exec=` in `wviewer.desktop` to the full path of the binary.
+If the icon does not change afterwards, log out once. On Windows and macOS the running window (taskbar, Dock) shows the icon without any setup.
+
 ### PDF page view
 
 PDF pages are drawn with [pdfium](https://pdfium.googlesource.com/pdfium/) (the library behind Chrome's PDF viewer).

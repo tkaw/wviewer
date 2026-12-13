@@ -78,6 +78,9 @@ fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_title("wviewer")
             .with_icon(app_icon())
+            // Linux のデスクトップがアイコンを探す名前（Wayland の app_id、X11 の WM_CLASS）。
+            // assets/wviewer.desktop と合わせる。Wayland ではウィンドウからアイコンを渡せないので、これが要る
+            .with_app_id("wviewer")
             .with_inner_size([1200.0, 800.0])
             .with_drag_and_drop(true),
         // 日本語の字形を優先するため、システムフォントは下で locale を指定して読む
