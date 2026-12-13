@@ -157,6 +157,11 @@ pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WVIEWER_CONFIG").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
+    Some(default_dir()?.join("config.toml"))
+}
+
+/// 設定ファイルを置く決まったフォルダ（`WVIEWER_CONFIG` に関係なく）。ブックマークもここに置く。
+pub fn default_dir() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -165,7 +170,7 @@ pub fn path() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     }?;
-    Some(base.join("wviewer").join("config.toml"))
+    Some(base.join("wviewer"))
 }
 
 /// 設定ファイルを読む。問題があれば既定値で補い、知らせる文を返す。
@@ -367,6 +372,17 @@ const ACTIONS: &[(&str, Key)] = &[
     ("image_protocol", Key::CycleImageProtocol),
     ("rotate_right", Key::RotateRight),
     ("rotate_left", Key::RotateLeft),
+    ("bookmarks", Key::Bookmarks),
+    ("add_bookmark", Key::AddBookmark),
+    ("bookmark_1", Key::GoBookmark(1)),
+    ("bookmark_2", Key::GoBookmark(2)),
+    ("bookmark_3", Key::GoBookmark(3)),
+    ("bookmark_4", Key::GoBookmark(4)),
+    ("bookmark_5", Key::GoBookmark(5)),
+    ("bookmark_6", Key::GoBookmark(6)),
+    ("bookmark_7", Key::GoBookmark(7)),
+    ("bookmark_8", Key::GoBookmark(8)),
+    ("bookmark_9", Key::GoBookmark(9)),
 ];
 
 fn action_from_name(name: &str) -> Option<Key> {
@@ -494,7 +510,7 @@ impl Default for KeyMap {
             (Key::Quit, &["q", "Esc"]),
             (Key::Up, &["k", "Up"]),
             (Key::Down, &["j", "Down"]),
-            (Key::PageUp, &["b", "PageUp"]),
+            (Key::PageUp, &["PageUp"]),
             (Key::PageDown, &["Space", "PageDown"]),
             (Key::Top, &["g", "Home"]),
             (Key::Bottom, &["G", "End"]),
@@ -513,6 +529,17 @@ impl Default for KeyMap {
             (Key::CycleImageProtocol, &["i"]),
             (Key::RotateRight, &["r"]),
             (Key::RotateLeft, &["R"]),
+            (Key::Bookmarks, &["b"]),
+            (Key::AddBookmark, &["B"]),
+            (Key::GoBookmark(1), &["1"]),
+            (Key::GoBookmark(2), &["2"]),
+            (Key::GoBookmark(3), &["3"]),
+            (Key::GoBookmark(4), &["4"]),
+            (Key::GoBookmark(5), &["5"]),
+            (Key::GoBookmark(6), &["6"]),
+            (Key::GoBookmark(7), &["7"]),
+            (Key::GoBookmark(8), &["8"]),
+            (Key::GoBookmark(9), &["9"]),
         ];
         KeyMap {
             bindings: defaults
@@ -569,6 +596,7 @@ impl KeyMap {
             (&[Key::SearchStart], "検索"),
             (&[Key::SearchNext, Key::SearchPrev], "次/前"),
             (&[Key::Grep], "全体検索"),
+            (&[Key::Bookmarks], "ブックマーク"),
             (&[Key::PrevPage, Key::NextPage], "ページ"),
             (&[Key::ScrollLeft, Key::ScrollRight], "横"),
         ];
@@ -618,7 +646,7 @@ mod tests {
     fn default_help_text() {
         assert_eq!(
             KeyMap::default().help(),
-            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 [/]:ページ </>:横"
+            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク [/]:ページ </>:横"
         );
     }
 

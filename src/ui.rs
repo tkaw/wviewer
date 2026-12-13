@@ -32,12 +32,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let [left, right] =
             Layout::horizontal([Constraint::Percentage(p), Constraint::Percentage(100 - p)])
                 .areas(main);
-        if app.grep.active {
+        if app.bookmark_list.is_some() {
+            draw_bookmarks(frame, app, left);
+        } else if app.grep.active {
             draw_results(frame, app, left);
         } else {
             draw_files(frame, app, left);
         }
         draw_preview(frame, app, right);
+    } else if app.bookmark_list.is_some() {
+        draw_bookmarks(frame, app, main);
     } else if app.focus == Focus::Results {
         draw_results(frame, app, main);
     } else {
@@ -46,13 +50,22 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let info = app.status_text();
     let help = cfg.keys.help();
-    let text = if app.search.input.is_some() || app.grep.input.is_some() {
-        format!(" {info}")
-    } else if info.is_empty() {
-        format!(" {help}")
-    } else {
-        format!(" {info} {} {help}", cfg.glyphs().vbar)
-    };
+    let text =
+        if app.search.input.is_some() || app.grep.input.is_some() || app.bookmark_name.is_some() {
+            format!(" {info}")
+        } else if app.bookmark_list.is_some() {
+            let hint =
+                "Enter:移動 Ins:追加 F2:名前 Del:外す C-↑/C-↓:並べ替え 文字:絞り込み Esc:閉じる";
+            if info.is_empty() {
+                format!(" {hint}")
+            } else {
+                format!(" {info} {} {hint}", cfg.glyphs().vbar)
+            }
+        } else if info.is_empty() {
+            format!(" {help}")
+        } else {
+            format!(" {info} {} {help}", cfg.glyphs().vbar)
+        };
     frame.render_widget(
         Paragraph::new(width::sanitize(&text, 1)).style(
             Style::default()
@@ -210,6 +223,71 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
         .highlight_style(selection_style(colors));
     let mut state = ListState::default().with_selected(selected_row.map(|r| r - top));
     frame.render_stateful_widget(list, area, &mut state);
+}
+
+/// ブックマークの一覧。先頭の 9 件には数字キーの番号を付ける。
+/// 見つからないフォルダ（消した、つないでいないドライブ）は暗くして「（見つかりません）」と出す。
+fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
+    let colors = &config::get().colors;
+    let Some(list) = &app.bookmark_list else {
+        return;
+    };
+    let title = if list.filter.is_empty() {
+        "ブックマーク".to_owned()
+    } else {
+        format!("ブックマーク 絞り込み: {}", list.filter)
+    };
+    let block = pane_block(title, true);
+    let height = block.inner(area).height as usize;
+    let matches = app.bookmark_matches();
+    let selected = list.selected.min(matches.len().saturating_sub(1));
+    // 見えている分だけ作る（フォルダがあるかを確かめるのも見えている分だけ）
+    let top = (selected + 1).saturating_sub(height.max(1));
+    let items: Vec<ListItem> = matches
+        .iter()
+        .skip(top)
+        .take(height.max(1))
+        .map(|&i| {
+            let b = &app.bookmarks.items()[i];
+            let num = if i < 9 {
+                format!("{} ", i + 1)
+            } else {
+                "  ".to_owned()
+            };
+            let mut spans = vec![Span::raw(num)];
+            let label = width::sanitize(&b.label(), 1);
+            let missing = !b.path.is_dir();
+            let dim = Style::default().fg(Color::DarkGray);
+            if missing {
+                spans.push(Span::styled(label, dim));
+                spans.push(Span::styled("（見つかりません）", dim));
+            } else {
+                spans.push(Span::styled(label, Style::default().fg(colors.directory)));
+                if b.name.is_some() {
+                    spans.push(Span::styled(
+                        format!("  {}", width::sanitize(&b.path.display().to_string(), 1)),
+                        dim,
+                    ));
+                }
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+    let empty = items.is_empty();
+    let mut list_widget = List::new(items)
+        .block(block)
+        .highlight_style(selection_style(colors));
+    if empty {
+        let text = if app.bookmarks.items().is_empty() {
+            "ブックマークはありません（Insert でいまのフォルダを加えます）"
+        } else {
+            "一致するものはありません"
+        };
+        list_widget =
+            List::new(vec![ListItem::new(text)]).block(pane_block("ブックマーク".to_owned(), true));
+    }
+    let mut state = ListState::default().with_selected((!empty).then_some(selected - top));
+    frame.render_stateful_widget(list_widget, area, &mut state);
 }
 
 fn selection_style(colors: &config::Colors) -> Style {
@@ -438,6 +516,31 @@ mod tests {
         assert!(lines[2].starts_with("│b.txt"), "{}", lines[2]);
         assert!(lines[1].starts_with("│  300: hit 299"), "{}", lines[1]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn renders_bookmark_list_with_numbers() {
+        let dir = std::env::temp_dir().join(format!("wviewer-ui-bm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut app = App::new(&dir).unwrap();
+        app.bookmarks.add(&dir, Some("資料\u{202e}")).unwrap();
+        app.bookmarks
+            .add(&dir.join("gone"), Some("消えた"))
+            .unwrap();
+        app.dual = false;
+        app.on_key(Key::Bookmarks, 8);
+        let screen = render(&mut app, 100, 8);
+        assert!(screen.contains("ブックマーク"), "{screen}");
+        assert!(screen.contains("1 資料"), "{screen}");
+        assert!(
+            !screen.contains('\u{202e}'),
+            "向きを変える文字はそのまま出さない"
+        );
+        assert!(screen.contains("（見つかりません）"), "{screen}");
+        assert!(screen.contains("Enter:移動"), "{screen}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
