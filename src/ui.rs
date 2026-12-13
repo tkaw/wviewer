@@ -526,7 +526,7 @@ mod tests {
         let dir = dir.canonicalize().unwrap();
         let mut app = App::new(&dir).unwrap();
         app.bookmarks.add(&dir, Some("資料\u{202e}")).unwrap();
-        app.bookmarks.add(&dir.join("gone"), None).unwrap();
+        app.bookmarks.add(&dir.join("gone"), Some("消えた")).unwrap();
         app.dual = false;
         app.on_key(Key::Bookmarks, 8);
         let screen = render(&mut app, 100, 8);
