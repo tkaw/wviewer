@@ -42,12 +42,47 @@ x11-dl = { version = "2.21", optional = true }
 winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
 
 [profile.release]
-# 配布用バイナリを小さくする。opt-level = "s" と lto = true にすると TUI 版（musl）は
-# 10.7 MiB → 8.5 MiB になるが、大きなファイルを読み終えるまでが 5〜30% 遅くなるので使わない
+# 配布用バイナリを小さくする。全体を opt-level = "s" にすると TUI 版（musl）は 8.5 MiB まで縮むが、
+# 大きなファイルの読み込みが 5〜30% 遅くなるので、速さ優先（3）のまま、下の依存だけを "s" にする。
+# lto = "fat" と合わせて 10.7 MiB → 9.8 MiB で、文書・画像の読み込みの速さは変わらない
 # （README の「速さと大きさ」、scripts/bench.py で測った）
 strip = true
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+
+# サイズ優先にする依存。PDF 読み取り（pdf_oxide）が使う正規表現・フォント・暗号・圧縮などと、
+# Markdown・設定ファイルの読み取り。測って読み込みの速さが変わらなかったものだけ。
+# pdf_oxide 本体も "s" にするとさらに 0.6 MiB 減るが、500 ページの PDF を読み終えるまでが 6% 遅くなる。
+# 表（calamine・csv）、Office/EPUB の zip・XML、文字コード、画像のデコードと表示も
+# "s" にすると遅くなる（画像は 2〜3 割）ので、ここには入れない
+[profile.release.package]
+office_oxide.opt-level = "s"
+regex.opt-level = "s"
+regex-automata.opt-level = "s"
+regex-syntax.opt-level = "s"
+aho-corasick.opt-level = "s"
+brotli.opt-level = "s"
+brotli-decompressor.opt-level = "s"
+aes.opt-level = "s"
+cbc.opt-level = "s"
+sha2.opt-level = "s"
+md-5.opt-level = "s"
+ttf-parser.opt-level = "s"
+skrifa.opt-level = "s"
+read-fonts.opt-level = "s"
+write-fonts.opt-level = "s"
+subsetter.opt-level = "s"
+kurbo.opt-level = "s"
+taffy.opt-level = "s"
+unicode-bidi.opt-level = "s"
+unicode-normalization.opt-level = "s"
+stringprep.opt-level = "s"
+chrono.opt-level = "s"
+serde_json.opt-level = "s"
+cfb.opt-level = "s"
+pulldown-cmark.opt-level = "s"
+toml.opt-level = "s"
+toml_parser.opt-level = "s"
 
 [features]
 # GUI 版（wviewer --gui）。外すには --no-default-features でビルドする
