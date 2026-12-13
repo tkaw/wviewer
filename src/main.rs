@@ -7,6 +7,7 @@ mod document;
 mod grep;
 #[cfg(feature = "gui")]
 mod gui;
+mod help;
 mod images;
 mod loader;
 mod loading;
@@ -239,6 +240,13 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
             let height = ui::preview_height(terminal.get_frame().area());
             if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                 app.quit = true;
+            } else if app.help.is_some() {
+                // Esc は割り当てを変えても、ヘルプを閉じるのに使える
+                if key.code == KeyCode::Esc {
+                    app.help = None;
+                } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
+                    app.on_help_key(k, height);
+                }
             } else if app.search.input.is_some() {
                 if let Some(input) = map_search_input(key.code) {
                     app.on_search_input(input, height);

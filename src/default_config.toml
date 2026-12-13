@@ -67,6 +67,7 @@ scroll_right = [">", "L"]
 image_protocol = ["i"]
 rotate_right = ["r"]         # 画像を時計回りに 90° 回す（GUI 版でも効きます）
 rotate_left = ["R"]          # 画像を反時計回りに 90° 回す
+help = ["?", "F1"]           # キー操作の一覧を出す（GUI 版でも効きます）
 bookmarks = ["b"]            # フォルダのブックマークの一覧（GUI 版でも効きます）
 add_bookmark = ["B"]         # いまのフォルダをブックマークに加える
 bookmark_1 = ["1"]           # 1〜9 番目のブックマークへ移る

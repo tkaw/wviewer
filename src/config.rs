@@ -349,7 +349,7 @@ fn parse_image_mode(v: &str) -> Option<ImageMode> {
 }
 
 /// 設定ファイルで使う操作の名前。
-const ACTIONS: &[(&str, Key)] = &[
+pub(crate) const ACTIONS: &[(&str, Key)] = &[
     ("quit", Key::Quit),
     ("up", Key::Up),
     ("down", Key::Down),
@@ -372,6 +372,7 @@ const ACTIONS: &[(&str, Key)] = &[
     ("image_protocol", Key::CycleImageProtocol),
     ("rotate_right", Key::RotateRight),
     ("rotate_left", Key::RotateLeft),
+    ("help", Key::Help),
     ("bookmarks", Key::Bookmarks),
     ("add_bookmark", Key::AddBookmark),
     ("bookmark_1", Key::GoBookmark(1)),
@@ -529,6 +530,7 @@ impl Default for KeyMap {
             (Key::CycleImageProtocol, &["i"]),
             (Key::RotateRight, &["r"]),
             (Key::RotateLeft, &["R"]),
+            (Key::Help, &["?", "F1"]),
             (Key::Bookmarks, &["b"]),
             (Key::AddBookmark, &["B"]),
             (Key::GoBookmark(1), &["1"]),
@@ -587,9 +589,19 @@ impl KeyMap {
             .map(KeyBinding::label)
     }
 
+    /// 操作に割り当てたキーすべての表記（ヘルプ画面用）。
+    pub fn labels(&self, action: Key) -> Vec<String> {
+        self.bindings
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, keys)| keys.iter().map(KeyBinding::label).collect())
+            .unwrap_or_default()
+    }
+
     /// ステータス行に出す操作の案内。
     pub fn help(&self) -> String {
         let items: &[(&[Key], &str)] = &[
+            (&[Key::Help], "ヘルプ"),
             (&[Key::Quit], "終了"),
             (&[Key::SwitchFocus], "左右"),
             (&[Key::ToggleLayout], "1/2画面"),
@@ -646,7 +658,7 @@ mod tests {
     fn default_help_text() {
         assert_eq!(
             KeyMap::default().help(),
-            "q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク [/]:ページ </>:横"
+            "?:ヘルプ q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク [/]:ページ </>:横"
         );
     }
 
@@ -704,7 +716,7 @@ mod tests {
             k.lookup(KeyCode::Char('G'), KeyModifiers::SHIFT),
             Some(Key::Bottom)
         );
-        assert!(k.help().starts_with("x:終了 Tab:左右 q:1/2画面"));
+        assert!(k.help().starts_with("?:ヘルプ x:終了 Tab:左右 q:1/2画面"));
     }
 
     #[test]

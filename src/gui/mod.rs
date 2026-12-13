@@ -177,6 +177,8 @@ struct Gui {
     message: String,
     /// ブラウザで開いてよいか確かめている Web のリンク
     confirm_url: Option<String>,
+    /// キー操作のヘルプを開いているか
+    show_help: bool,
 
     /// PDF をページの画像で描くスレッド
     renderer: pdf::Renderer,
@@ -260,6 +262,7 @@ impl Gui {
             view_height: 0.0,
             message: String::new(),
             confirm_url: None,
+            show_help: false,
             renderer: pdf::Renderer::new(move || ctx3.request_repaint()),
             pdfium: None,
             pdf: None,
@@ -791,6 +794,13 @@ impl Gui {
                 }
                 _ => {}
             }
+            // ヘルプのキーは設定ファイル（[keys] の help）に従う。入力欄では文字のキーは打つ字になる
+            if (!typing || key.symbol_or_name().chars().count() > 1)
+                && config_action(key, ctrl, alt, shift) == Some(crate::app::Key::Help)
+            {
+                self.show_help = true;
+                continue;
+            }
             if self.bookmark_key(key, ctrl, alt, typing) {
                 continue;
             }
@@ -956,6 +966,17 @@ impl Gui {
                     ui.toggle_value(&mut self.page_mode, "ページ表示")
                         .on_hover_text("PDF をページのまま表示する / 文字だけを表示する (P)");
                 }
+                let help_keys = crate::config::get()
+                    .keys
+                    .labels(crate::app::Key::Help)
+                    .join(" / ");
+                if ui
+                    .button("?")
+                    .on_hover_text(format!("キー操作の一覧 ({help_keys})"))
+                    .clicked()
+                {
+                    self.show_help = true;
+                }
                 if ui.button("⟳").on_hover_text("読み直す (F5)").clicked() {
                     self.reload();
                 }
@@ -1090,7 +1111,14 @@ impl Gui {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.weak("↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  b ブックマーク  W 折り返し  Q 終了");
+                let help = crate::config::get()
+                    .keys
+                    .label(crate::app::Key::Help)
+                    .map(|k| format!("{k} ヘルプ  "))
+                    .unwrap_or_default();
+                ui.weak(format!(
+                    "{help}↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  b ブックマーク  W 折り返し  Q 終了"
+                ));
             });
         });
     }
@@ -1668,6 +1696,8 @@ impl eframe::App for Gui {
         }
         if self.confirm_url.is_some() {
             self.confirm_external(&ctx);
+        } else if self.show_help {
+            self.help_window(&ctx);
         } else if self.bm_name.is_some() {
             self.bookmark_name_dialog(&ctx);
         } else {
@@ -1749,6 +1779,64 @@ impl Gui {
         }
     }
 
+    /// キー操作のヘルプ。Esc・ヘルプのキー・外側のクリックで閉じる。
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let (ctrl, alt, shift) =
+            ctx.input(|i| (i.modifiers.command, i.modifiers.alt, i.modifiers.shift));
+        let pressed: Vec<Key> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key, pressed: true, ..
+                    } => Some(*key),
+                    _ => None,
+                })
+                .collect()
+        });
+        let mut close = pressed.iter().any(|&k| {
+            k == Key::Escape || config_action(k, ctrl, alt, shift) == Some(crate::app::Key::Help)
+        });
+        let sections = crate::help::gui(&crate::config::get().keys);
+        let modal = egui::Modal::new(egui::Id::unique("key-help")).show(ctx, |ui| {
+            ui.set_max_width(640.0);
+            ui.heading("キー操作");
+            ui.add_space(4.0);
+            let max_h = (ctx.content_rect().height() - 140.0).max(120.0);
+            egui::ScrollArea::vertical()
+                .max_height(max_h)
+                .show(ui, |ui| {
+                    // 1つの表にして、どの節もキーの列の幅をそろえる
+                    egui::Grid::new("key-help")
+                        .num_columns(2)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for (n, section) in sections.iter().enumerate() {
+                                if n > 0 {
+                                    // 節の間を1行あける（Grid の中では add_space が使えない）
+                                    ui.label("");
+                                    ui.end_row();
+                                }
+                                ui.label(RichText::new(section.title).strong());
+                                ui.end_row();
+                                for e in &section.entries {
+                                    ui.label(RichText::new(&e.keys).monospace());
+                                    ui.label(e.text);
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            ui.add_space(8.0);
+            if ui.button("閉じる").clicked() {
+                close = true;
+            }
+        });
+        if close || modal.should_close() {
+            self.show_help = false;
+        }
+    }
+
     /// WebView を HTML の表示場所に合わせる（HTML でなければ隠す）。
     fn place_html(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let target = if self.epub_active() {
@@ -1761,6 +1849,7 @@ impl Gui {
             (Some(_), Some(_))
                 if egui::Popup::is_any_open(ctx)
                     || self.confirm_url.is_some()
+                    || self.show_help
                     || self.bm_name.is_some() =>
             {
                 self.html.conceal()
@@ -2033,6 +2122,21 @@ mod tests {
         // Ctrl+R は再読み込みのまま
         assert_eq!(rotate_key(Key::R, true, false, false), None);
         assert_eq!(rotate_key(Key::J, false, false, false), None);
+    }
+
+    #[test]
+    fn help_keys_follow_the_config() {
+        use crate::app::Key as Action;
+        // ? は多くの配列で Shift と一緒に届く
+        assert_eq!(
+            config_action(Key::Questionmark, false, false, true),
+            Some(Action::Help)
+        );
+        assert_eq!(
+            config_action(Key::F1, false, false, false),
+            Some(Action::Help)
+        );
+        assert_eq!(config_action(Key::F1, true, false, false), None);
     }
 
     #[test]

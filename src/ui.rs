@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 
 use ratatui::layout::Size;
@@ -13,6 +13,7 @@ use ratatui_image::sliced::{SignedPosition, SlicedImage};
 
 use crate::app::{App, Focus};
 use crate::config;
+use crate::help;
 use crate::loader::Format;
 use crate::width;
 
@@ -73,6 +74,74 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 .bg(cfg.colors.status_bg),
         ),
         status,
+    );
+
+    if app.help.is_some() {
+        draw_help(frame, app, main);
+    }
+}
+
+/// キー操作のヘルプを画面の中央に重ねて描く。
+fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
+    let cfg = config::get();
+    let lines = help::lines(&help::tui(&cfg.keys));
+    let content_width = lines.iter().map(|l| width::width(l)).max().unwrap_or(0) as u16;
+    let w = (content_width + 4).min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let visible = h.saturating_sub(2) as usize;
+    let top = app
+        .help
+        .unwrap_or(0)
+        .min(lines.len().saturating_sub(visible));
+    app.help = Some(top);
+
+    let close = cfg.keys.label(crate::app::Key::Help).unwrap_or_default();
+    let more = if lines.len() > visible {
+        format!(" {}/{} ", top + visible, lines.len())
+    } else {
+        String::new()
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_set(cfg.glyphs().border)
+        .border_style(Style::default().fg(cfg.colors.border_focused))
+        .title(" キー操作 ")
+        .title_bottom(Line::from(format!(" {close} か Esc で閉じる{more}")).right_aligned());
+    let text: Vec<Line> = lines
+        .iter()
+        .skip(top)
+        .take(visible)
+        .map(|l| {
+            if l.starts_with(' ') {
+                Line::raw(width::sanitize(l, 1))
+            } else {
+                Line::styled(
+                    width::sanitize(l, 1),
+                    Style::default().add_modifier(Modifier::BOLD),
+                )
+            }
+        })
+        .collect();
+    frame.render_widget(Clear, rect);
+    // 左隣の全角文字は枠の桁まで覆ってしまうので消す
+    if rect.x > area.x {
+        let buf = frame.buffer_mut();
+        for y in rect.y..rect.y + rect.height {
+            let cell = &mut buf[(rect.x - 1, y)];
+            if width::width(cell.symbol()) > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(text).block(block).style(Style::default()),
+        rect,
     );
 }
 
@@ -313,9 +382,15 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = inner.height as usize;
     let top = app.preview_scroll;
 
+    // 画像は文字の上に重なって出る端末があるので、ヘルプを重ねている間は描かない
+    let images = app.help.is_none();
+
     // 画像ファイルはプレビュー全体に1枚だけ描く
     if app.format == Some(Format::Image) && app.images.enabled() {
         frame.render_widget(block, area);
+        if !images {
+            return;
+        }
         let size = Size::new(inner.width, inner.height);
         match app.images.protocol(0, size) {
             Some(p) => {
@@ -329,6 +404,9 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // 見えている画像ごとに描画データを用意し、描けるものはその行の文字を消す
     let mut drawn = Vec::new();
     for slot in app.image_slots.clone() {
+        if !images {
+            break;
+        }
         let visible = slot.line < top + height && slot.line + slot.rows > top;
         if !visible {
             continue;
@@ -598,8 +676,51 @@ mod tests {
         assert!(screen.contains('▀') || screen.contains('▄'));
         assert!(!screen.contains("[画像]"));
 
+        // ヘルプを重ねている間は画像を描かない
+        app.on_key(Key::Help, 12);
+        let screen = render(&mut app, 40, 14);
+        assert!(!screen.contains('▀') && !screen.contains('▄'), "{screen}");
+        app.on_help_key(Key::Help, 12);
+
         // 画像の途中までスクロールしても落ちない
         app.preview_scroll = line + 3;
         render(&mut app, 40, 14);
+    }
+
+    #[test]
+    fn help_overlay_lists_keys_and_scrolls() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.xlsx");
+        let mut app = App::new(&path).unwrap();
+        app.on_key(Key::Help, 20);
+        let screen = render(&mut app, 80, 50);
+        println!("{screen}");
+        assert!(screen.contains("キー操作"));
+        assert!(screen.contains("j Down"));
+        assert!(screen.contains("このヘルプを開く / 閉じる"));
+        assert!(screen.contains("? か Esc で閉じる"));
+
+        // 狭い画面ではスクロールでき、行き過ぎない
+        let screen = render(&mut app, 80, 12);
+        println!("{screen}");
+        assert!(screen.contains("移動"));
+        assert!(!screen.contains("C-c"));
+        app.on_help_key(Key::Bottom, 10);
+        let screen = render(&mut app, 80, 12);
+        println!("{screen}");
+        assert!(screen.contains("C-c"));
+        let bottom = app.help.unwrap();
+        app.on_help_key(Key::Down, 10);
+        render(&mut app, 80, 12);
+        assert_eq!(app.help, Some(bottom));
+        app.on_help_key(Key::Top, 10);
+        assert_eq!(app.help, Some(0));
+
+        // ヘルプの間はほかの操作をしない。q はヘルプを閉じるだけ
+        app.on_help_key(Key::ToggleLayout, 10);
+        assert!(app.help.is_some());
+        app.on_help_key(Key::Quit, 10);
+        assert!(app.help.is_none());
+        assert!(!app.quit);
     }
 }
