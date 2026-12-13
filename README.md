@@ -1,4 +1,4 @@
-# wviewer
+# <img src="assets/icon.svg" width="40" align="top" alt=""> wviewer
 
 **English** | [日本語](README.ja.md)
 

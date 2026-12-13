@@ -44,6 +44,21 @@ pub(crate) fn trace(what: impl FnOnce() -> String) {
     }
 }
 
+/// ウィンドウのアイコン（開いた本）。元の絵は assets/icon.svg
+fn app_icon() -> Arc<egui::IconData> {
+    let rgba = image::load_from_memory_with_format(
+        include_bytes!("../../assets/icon-256.png"),
+        image::ImageFormat::Png,
+    )
+    .map(|img| img.into_rgba8())
+    .unwrap_or_default();
+    Arc::new(egui::IconData {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
 /// GUI を起動する。`start` はディレクトリかファイル。
 pub fn run(start: PathBuf) -> Result<(), String> {
     // Linux の Wayland では HTML の WebView を埋め込めないので、XWayland（X11）で起動する。
@@ -62,6 +77,7 @@ fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("wviewer")
+            .with_icon(app_icon())
             .with_inner_size([1200.0, 800.0])
             .with_drag_and_drop(true),
         // 日本語の字形を優先するため、システムフォントは下で locale を指定して読む
@@ -1918,6 +1934,13 @@ fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_icon_decodes() {
+        let icon = app_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
 
     #[test]
     fn match_ranges_ignore_case() {
