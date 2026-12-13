@@ -89,6 +89,8 @@ pub struct App {
     positions: Positions,
     /// 読み込みが進んだら戻る、前に読んでいた位置
     resume: Option<Position>,
+    /// キー操作のヘルプを開いていれば、その一番上に見えている行
+    pub help: Option<usize>,
 }
 
 impl App {
@@ -133,6 +135,7 @@ impl App {
             deferred: None,
             positions: Positions::load(),
             resume: None,
+            help: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -716,12 +719,30 @@ impl App {
         }
     }
 
+    /// ヘルプを開いている間のキー。スクロールするか閉じるかだけで、ほかの操作はしない。
+    /// 行き過ぎた位置は描く時に戻す。
+    pub fn on_help_key(&mut self, key: Key, height: usize) {
+        let Some(top) = self.help else { return };
+        let page = height.saturating_sub(2).max(1);
+        self.help = match key {
+            Key::Help | Key::Quit => None,
+            Key::Up => Some(top.saturating_sub(1)),
+            Key::Down => Some(top + 1),
+            Key::PageUp => Some(top.saturating_sub(page)),
+            Key::PageDown => Some(top + page),
+            Key::Top => Some(0),
+            Key::Bottom => Some(usize::MAX / 2),
+            _ => Some(top),
+        };
+    }
+
     /// キー入力を処理する。`height` はプレビュー領域の行数。
     pub fn on_key(&mut self, key: Key, height: usize) {
         self.height = height;
         let page = height.max(1) as isize;
         match key {
             Key::Quit => self.quit = true,
+            Key::Help => self.help = Some(0),
             Key::ToggleLayout => {
                 self.dual = !self.dual;
                 if !self.dual && self.focus == Focus::Files {
@@ -808,6 +829,8 @@ pub enum Key {
     RotateRight,
     /// 画像を反時計回りに 90° 回す
     RotateLeft,
+    /// キー操作のヘルプを開く
+    Help,
 }
 
 /// 横スクロール1回で動かす桁数。

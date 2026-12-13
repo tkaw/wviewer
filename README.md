@@ -140,9 +140,10 @@ wviewer --install-desktop
 | `>` / `<` (`L` / `H`) | Scroll horizontally |
 | `i` | Switch the image protocol (Kitty → Sixel → iTerm2 → character blocks) |
 | `r` / `R` | Rotate the image 90° clockwise / counterclockwise (reset when you open another file) |
+| `?` / `F1` | Show the list of keys (`?`, `F1` or `Esc` closes it) |
 | `q` / `Esc` | Quit |
 
-Keys can be changed in the config file.
+Keys can be changed in the config file. The help screen (`?` / `F1`) always lists the keys in effect, including your changes.
 
 ### Searching across files
 
@@ -233,9 +234,10 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `r` / `R` | In documents with an image, rotate it 90° clockwise / counterclockwise |
 | `R` / `Ctrl+R` / `F5` | Reload (`Ctrl+R` or `F5` in documents with an image) |
 | `Ctrl` + `+` / `-` | Larger / smaller text |
+| `?` / `F1` | Show the list of keys (also the `?` button at the top right) |
 | `Q` / `Ctrl+Q` | Quit |
 
-Apart from image rotation (`rotate_right` / `rotate_left`), the GUI keys cannot be changed in the config file yet.
+Apart from image rotation (`rotate_right` / `rotate_left`) and help (`help`), the GUI keys cannot be changed in the config file yet.
 
 ### Icon (Linux)
 
