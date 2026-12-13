@@ -1,5 +1,7 @@
 mod app;
 mod config;
+#[cfg(all(target_os = "linux", feature = "gui"))]
+mod desktop;
 mod document;
 mod grep;
 #[cfg(feature = "gui")]
@@ -33,6 +35,10 @@ fn main() -> std::io::Result<()> {
                 "        wviewer --grep 語 [ディレクトリ]   （中身を横断して検索し、一致した行を書き出す）"
             );
             println!("        wviewer --print-config   （既定の設定ファイルを書き出す）");
+            #[cfg(all(target_os = "linux", feature = "gui"))]
+            println!(
+                "        wviewer --install-desktop   （アイコンとアプリを Linux のデスクトップに登録する）"
+            );
             println!("        wviewer --version");
             println!();
             match config::path() {
@@ -45,6 +51,8 @@ fn main() -> std::io::Result<()> {
             println!("wviewer {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        #[cfg(all(target_os = "linux", feature = "gui"))]
+        Some("--install-desktop") => return desktop::install(),
         Some("--print-config") => {
             print!("{}", config::DEFAULT_CONFIG);
             return Ok(());

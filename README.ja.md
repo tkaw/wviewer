@@ -115,6 +115,9 @@ wviewer --grep 検索語 [ディレクトリ]
 
 # 既定の設定ファイルを書き出す
 wviewer --print-config > ~/.config/wviewer/config.toml
+
+# Linux のデスクトップにアイコンとアプリを登録する（下記「アイコン（Linux）」）
+wviewer --install-desktop
 ```
 
 | キー | 操作 |
@@ -231,16 +234,17 @@ GUI 版のキーは、画像の回転（`rotate_right` / `rotate_left`）を除�
 
 ### アイコン（Linux）
 
-Linux のデスクトップは、タスクバーやアプリ一覧のアイコンを `.desktop` ファイルから探します（Wayland ではアプリからウィンドウにアイコンを渡せません）。
-アイコンを出すには、リポジトリの `assets/` から次の 2 つを自分のホームに置きます。
+Linux のデスクトップ（GNOME・KDE など）は、タスクバーやアプリ一覧のアイコンを `.desktop` ファイルから探します（Wayland ではアプリからウィンドウにアイコンを渡せません）。
+登録していないと、歯車などの汎用のアイコンになります。次のコマンドで、アイコンと `.desktop` ファイルを自分のホームに置きます。
 
 ```sh
-install -Dm644 assets/icon-256.png ~/.local/share/icons/hicolor/256x256/apps/wviewer.png
-install -Dm644 assets/wviewer.desktop ~/.local/share/applications/wviewer.desktop
+wviewer --install-desktop
 ```
 
-`wviewer` が `PATH` にない場合は、`wviewer.desktop` の `Exec=` を実行ファイルのフルパスにします。
-置いたあと、アイコンが変わらなければ一度ログアウトしてください。Windows と macOS では、何もしなくても実行中のウィンドウ（タスクバー・Dock）にアイコンが出ます。
+`~/.local/share/icons/hicolor/256x256/apps/wviewer.png` と `~/.local/share/applications/wviewer.desktop` を書き込みます。
+GNOME は `Exec=` のプログラムが `PATH` に見つからない `.desktop` を無視するので、`Exec=` には実行中の wviewer のフルパスを書きます。実行ファイルを移したら、もう一度実行してください。
+アイコンが変わらなければ一度ログアウトしてください。消すときは、この 2 つのファイルを削除します。
+Windows と macOS では、何もしなくても実行中のウィンドウ（タスクバー・Dock）にアイコンが出ます。
 
 ### PDF のページ表示
 
