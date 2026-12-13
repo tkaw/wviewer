@@ -41,9 +41,12 @@ Your numbers will differ with the machine and the disk.
   Up to 16 files (128 MB) stay in memory, so going back is instant.
 - **Tables** (CSV, TSV, Excel) keep all cell text in one string with offsets, not one string per cell,
   so a 40 MB CSV peaks at 195 MB instead of 522 MB.
-- **Program size**: the TUI build for Linux x86-64 (musl) is 10.7 MiB (11,232,992 bytes), as one file.
-  The GUI build (glibc) is 21.9 MiB (22,949,136 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
+- **Program size**: the TUI build for Linux x86-64 (musl) is 9.8 MiB (10,295,008 bytes), as one file.
+  The GUI build (glibc) is 19.6 MiB (20,564,312 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
   About a third of the TUI's code is the PDF reader (pdf_oxide), then the Rust standard library and the image decoders.
+  The libraries that the PDF reader uses (regular expressions, fonts, decryption and so on) are optimized for size,
+  everything else for speed; with whole-program link-time optimization (`lto = "fat"`) this cut the TUI build
+  from 10.7 MiB to 9.8 MiB with no change in load times for documents or images.
 - **GUI**: the window appears 90-125 ms after start. It uses 128 MB (170 MB showing a PDF page) under Xvfb,
   of which about 70 MB is the software OpenGL driver (Mesa llvmpipe) of this virtual machine; with a GPU driver it differs.
 - The glibc build loads large files faster than the musl build (CSV 40 MB 1.36 s, Excel 0.57 s, PDF 0.43 s),
@@ -66,8 +69,12 @@ To measure the Linux release build (musl), build it with
 `rustup target add x86_64-unknown-linux-musl` and `cargo build --release --no-default-features --target x86_64-unknown-linux-musl`.
 When you change code that runs per line, per row or per page, measure the musl build too.
 
-The release profile optimizes for speed (`opt-level = 3`). With `opt-level = "s"` and `lto = true` the TUI build
-is 21% smaller (8.5 MiB), but loading large files takes 5-30% longer, so it is not used.
+The release profile optimizes for speed (`opt-level = 3`), except for the dependencies listed under
+`[profile.release.package]` in `Cargo.toml`, which are optimized for size (`opt-level = "s"`).
+Optimizing everything for size makes the TUI build 8.5 MiB, but loading large files takes 5-30% longer
+and large images 20-30% longer, so only libraries whose speed did not change are listed there.
+(The PDF reader itself would save another 0.6 MiB, but a 500-page PDF then takes 6% longer to load.)
+When you add one, compare `bench.py tui` before and after (also with a large image) in the same session.
 
 ## Install
 
