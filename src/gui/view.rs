@@ -39,6 +39,42 @@ pub struct Table {
     /// 改行やタブを空白にしたセル
     pub rows: crate::document::Table,
     pub widths: Vec<usize>,
+    /// 列幅を超えて折り返す行と、その行数（行の順）
+    pub tall: Vec<(u32, u32)>,
+}
+
+impl Table {
+    /// 行 `row` が折り返して何行になるか。
+    pub fn lines_of(&self, row: usize) -> usize {
+        self.tall
+            .binary_search_by_key(&(row as u32), |&(r, _)| r)
+            .map_or(1, |i| self.tall[i].1 as usize)
+    }
+
+    /// 行 `row` の `c` 列目のセルを列幅で折り返した行。
+    pub fn cell_lines(&self, row: usize, c: usize) -> Vec<&str> {
+        let cell = self.rows.row(row).get(c).unwrap_or("");
+        if self.lines_of(row) == 1 {
+            vec![cell]
+        } else {
+            width::wrap(cell, self.widths[c])
+        }
+    }
+}
+
+/// 表の1行が列幅で折り返して何行になるか。
+fn row_lines(row: crate::document::Row<'_>, widths: &[usize]) -> usize {
+    row.iter()
+        .zip(widths)
+        .map(|(cell, &w)| {
+            if width::width(cell) <= w {
+                1
+            } else {
+                width::wrap(cell, w).len()
+            }
+        })
+        .max()
+        .unwrap_or(1)
 }
 
 /// デコード済みの画像。
@@ -137,24 +173,37 @@ impl View {
             rows.push_row(row.iter().map(flatten));
         }
         rows.shrink_to_fit();
+        let mut long = false;
         for row in rows.rows() {
             for (c, cell) in row.iter().enumerate() {
-                widths[c] = widths[c].max(width::width(cell).min(MAX_COLUMN_WIDTH));
+                let w = width::width(cell);
+                long |= w > MAX_COLUMN_WIDTH;
+                widths[c] = widths[c].max(w.min(MAX_COLUMN_WIDTH));
             }
         }
-        let table = self.tables.len();
-        for row in 0..rows.len() {
+        // 列幅を超えるセルは折り返す。折り返す行だけ行数を持っておく
+        let mut tall = Vec::new();
+        if long {
+            for (r, row) in rows.rows().enumerate() {
+                let h = row_lines(row, &widths);
+                if h > 1 {
+                    tall.push((r as u32, h as u32));
+                }
+            }
+        }
+        let table_index = self.tables.len();
+        // 行番号は TUI の表示（折り返しや区切り線の行を含む）に合わせる
+        let base = *line;
+        *line += crate::document::table_line_starts(table, |row, offset| {
             self.items.push(Item {
-                kind: Kind::Row { table, row },
-                line: *line,
+                kind: Kind::Row {
+                    table: table_index,
+                    row,
+                },
+                line: base + offset,
             });
-            *line += 1;
-            // TUI では見出し行の下に区切り線が1行入る
-            if row == 0 && rows.len() > 1 {
-                *line += 1;
-            }
-        }
-        self.tables.push(Table { rows, widths });
+        });
+        self.tables.push(Table { rows, widths, tall });
     }
 
     /// 項目の検索用の文字列。

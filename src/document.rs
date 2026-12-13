@@ -400,42 +400,113 @@ fn needs_sanitize(text: &str) -> bool {
         .any(|l| crate::sanitize::needs(l) && width::sanitize(l, tab_width) != l)
 }
 
-/// 表の1列の最大表示幅。これを超えるセルは「…」で切る。
+/// 表の1列の最大表示幅。これより長いセルは列の中で折り返す。
 const MAX_COLUMN_WIDTH: usize = 40;
 
-/// 列幅をそろえた表の行を作る。1行目は見出しとして下に区切り線を引く。
-///
-/// 全セルの幅を取っておくと大きな表でメモリを多く使うので、列幅を決める時と行を作る時に
-/// 2度数える。
-fn render_table(table: &Table, out: &mut dyn FnMut(&str)) {
-    let cols = table.columns();
-    if cols == 0 {
-        return;
-    }
-    let mut widths = vec![0; cols];
+/// 表の各列の幅（表示幅）。
+fn column_widths(table: &Table) -> Vec<usize> {
+    let mut widths = vec![0; table.columns()];
     for row in table.rows() {
         for (c, cell) in row.iter().enumerate() {
             widths[c] = widths[c].max(width::width(&flatten(cell)).min(MAX_COLUMN_WIDTH));
         }
     }
+    widths
+}
 
+/// 表の1行が折り返して何行になるか。
+fn row_height(row: Row<'_>, widths: &[usize]) -> usize {
+    row.iter()
+        .zip(widths)
+        .map(|(cell, &w)| {
+            let cell = flatten(cell);
+            if width::width(&cell) <= w {
+                1
+            } else {
+                width::wrap(&cell, w).len()
+            }
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// 表の行 `i` の下に区切り線を引くか。見出しの下と、折り返した行の上下に引く。
+fn rule_below(i: usize, heights: (usize, usize), rows: usize) -> bool {
+    i + 1 < rows && (i == 0 || heights.0 > 1 || heights.1 > 1)
+}
+
+/// TUI で表の各行が何行目から始まるか（表の先頭からの行数）を `f(行, 開始行)` で返し、
+/// 表全体の行数を返す。GUI の行番号を TUI にそろえるのに使う。
+#[cfg(feature = "gui")]
+pub fn table_line_starts(table: &Table, mut f: impl FnMut(usize, usize)) -> usize {
+    if table.columns() == 0 {
+        return 0;
+    }
+    let widths = column_widths(table);
+    let mut line = 0;
+    let mut next = table.rows().next().map(|r| row_height(r, &widths));
+    for i in 0..table.len() {
+        let h = next.unwrap_or(1);
+        next = (i + 1 < table.len()).then(|| row_height(table.row(i + 1), &widths));
+        f(i, line);
+        line += h;
+        if rule_below(i, (h, next.unwrap_or(1)), table.len()) {
+            line += 1;
+        }
+    }
+    line
+}
+
+/// 列幅をそろえた表の行を作る。1行目は見出しとして下に区切り線を引く。
+/// 列幅を超えるセルは列の中で折り返し、折り返した行の上下にも区切り線を引く。
+///
+/// 全セルの幅を取っておくと大きな表でメモリを多く使うので、列幅を決める時と行を作る時に
+/// 数え直す。
+fn render_table(table: &Table, out: &mut dyn FnMut(&str)) {
+    if table.columns() == 0 {
+        return;
+    }
+    let widths = column_widths(table);
     let g = config::get().glyphs();
     let sep_col = format!(" {} ", g.vbar);
+    let rule = {
+        let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
+        sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar))
+    };
     let mut line = String::new();
+    let mut next = table.rows().next().map(|r| row_height(r, &widths));
     for (i, row) in table.rows().enumerate() {
-        line.clear();
-        for (c, &w) in widths.iter().enumerate() {
-            if c > 0 {
-                line.push_str(&sep_col);
+        let h = next.unwrap_or(1);
+        next = (i + 1 < table.len()).then(|| row_height(table.row(i + 1), &widths));
+        let cells: Vec<Cow<'_, str>> = widths
+            .iter()
+            .enumerate()
+            .map(|(c, _)| row.get(c).map(flatten).unwrap_or_default())
+            .collect();
+        let wrapped: Vec<Vec<&str>> = if h == 1 {
+            cells.iter().map(|c| vec![c.as_ref()]).collect()
+        } else {
+            cells
+                .iter()
+                .zip(&widths)
+                .map(|(c, &w)| width::wrap(c, w))
+                .collect()
+        };
+        for k in 0..h {
+            line.clear();
+            for (c, &w) in widths.iter().enumerate() {
+                if c > 0 {
+                    line.push_str(&sep_col);
+                }
+                let text = wrapped[c].get(k).copied().unwrap_or("");
+                let cw = width::width(text);
+                line.push_str(&width::pad_measured(text, cw, w, g.ellipsis));
             }
-            let text = row.get(c).map(flatten).unwrap_or_default();
-            let cw = width::width(&text);
-            line.push_str(&width::pad_measured(&text, cw, w, g.ellipsis));
+            out(line.trim_end());
         }
-        out(line.trim_end());
-        if i == 0 && table.len() > 1 {
-            let sep: Vec<String> = widths.iter().map(|&w| g.hbar.repeat(w)).collect();
-            out(&sep.join(&format!("{}{}{}", g.hbar, g.cross, g.hbar)));
+        if rule_below(i, (h, next.unwrap_or(1)), table.len()) {
+            out(&rule);
         }
     }
 }
@@ -563,10 +634,54 @@ mod tests {
     }
 
     #[test]
-    fn long_cells_are_truncated() {
+    fn long_cells_wrap_inside_the_column() {
         let long = "あ".repeat(30);
-        let line = &table_lines(&vec![vec![long, "x".into()]].into())[0];
-        assert_eq!(width::width(line), MAX_COLUMN_WIDTH + 4);
-        assert!(line.contains("…"));
+        let lines = table_lines(&vec![vec![long.clone(), "x".into()]].into());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(width::width(&lines[0]), MAX_COLUMN_WIDTH + 4);
+        assert!(!lines.concat().contains("…"));
+        assert_eq!(lines.concat().matches('あ').count(), 30);
+        assert!(lines[1].starts_with(&"あ".repeat(10)));
+    }
+
+    #[test]
+    fn wrapped_rows_are_ruled_off() {
+        let long = "word ".repeat(12);
+        let t: Table = vec![
+            vec!["h1".into(), "h2".into()],
+            vec!["a".into(), "b".into()],
+            vec!["c".into(), long],
+            vec!["d".into(), "e".into()],
+            vec!["f".into(), "g".into()],
+        ]
+        .into();
+        let lines = table_lines(&t);
+        let rule = |l: &str| !l.contains(|c: char| c.is_alphanumeric());
+        let rules: Vec<bool> = lines.iter().map(|l| rule(l)).collect();
+        // h / 線 / a / 線 / c×2 / 線 / d / f
+        assert_eq!(
+            rules,
+            [false, true, false, true, false, false, true, false, false]
+        );
+        assert!(lines.iter().all(|l| !l.contains('…')));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn line_starts_match_rendered_rows() {
+        let long = "長いセルの中身です。".repeat(6);
+        let t: Table = vec![
+            vec!["h".into(), "h2".into()],
+            vec![long.clone(), "x".into()],
+            vec!["y".into(), "z".into()],
+        ]
+        .into();
+        let lines = table_lines(&t);
+        let mut starts = Vec::new();
+        let total = table_line_starts(&t, |r, l| starts.push((r, l)));
+        assert_eq!(total, lines.len());
+        for (r, l) in starts {
+            assert!(lines[l].starts_with(t.row(r).get(0).unwrap().chars().next().unwrap()));
+        }
     }
 }

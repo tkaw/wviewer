@@ -115,6 +115,63 @@ pub fn pad_measured(s: &str, s_width: usize, w: usize, ellipsis: &str) -> String
     out
 }
 
+/// `s` を表示幅 `w` 以下の行に折り返す（表のセル用）。
+///
+/// 空白があればそこで折り、空白のない長い語や日本語は文字の境目で折る。
+/// 行頭・行末の空白は落とす。
+pub fn wrap(s: &str, w: usize) -> Vec<&str> {
+    let w = w.max(1);
+    if width(s) <= w {
+        return vec![s];
+    }
+    let mut lines = Vec::new();
+    // 今の行の始まり、幅、最後の空白（の始まりと、その後ろの語の始まり）
+    let (mut start, mut used) = (0, 0);
+    let mut space: Option<(usize, usize)> = None;
+    for (i, g) in s.grapheme_indices(true) {
+        let gw = grapheme_width(g);
+        if g.trim().is_empty() {
+            if used == 0 {
+                // 行頭の空白は飛ばす
+                start = i + g.len();
+            } else {
+                space = Some((i, i + g.len()));
+                used += gw;
+            }
+            continue;
+        }
+        if used + gw > w && used > 0 {
+            match space.take() {
+                Some((end, next)) if !s[start..end].trim_end().is_empty() => {
+                    lines.push(s[start..end].trim_end());
+                    start = next;
+                    used = width(&s[start..i]);
+                }
+                _ => {
+                    lines.push(s[start..i].trim_end());
+                    start = i;
+                    used = 0;
+                }
+            }
+            // 前の行から持ち越した語が長すぎる時は、文字の境目で折る
+            if used + gw > w && used > 0 {
+                lines.push(s[start..i].trim_end());
+                start = i;
+                used = 0;
+            }
+        }
+        if used == 0 {
+            start = i;
+        }
+        used += gw;
+    }
+    let rest = s[start..].trim_end();
+    if !rest.is_empty() || lines.is_empty() {
+        lines.push(rest);
+    }
+    lines
+}
+
 /// 行の先頭 `skip` 桁を取り除く（横スクロール用）。
 ///
 /// 全角文字の途中で切れる時は、その文字を空白に置き換えて桁位置を保つ。
@@ -177,6 +234,31 @@ mod tests {
         assert_eq!(pad("あいうえお", 6, "…"), "あい… ");
         assert_eq!(pad("ab", 4, "…"), "ab  ");
         assert_eq!(width(&pad("漢字かな", 7, "…")), 7);
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_or_characters() {
+        assert_eq!(wrap("short", 10), vec!["short"]);
+        assert_eq!(wrap("", 10), vec![""]);
+        assert_eq!(
+            wrap("the quick brown fox", 10),
+            vec!["the quick", "brown fox"]
+        );
+        assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("あいうえおか", 5), vec!["あい", "うえ", "おか"]);
+        assert_eq!(wrap("ab cdefghijk", 4), vec!["ab", "cdef", "ghij", "k"]);
+        assert_eq!(wrap("日本語 text here", 7), vec!["日本語", "text", "here"]);
+        assert_eq!(wrap("a    b", 2), vec!["a", "b"]);
+        // 幅より広い文字も1行に1つは置く
+        assert_eq!(wrap("あい", 1), vec!["あ", "い"]);
+        for (s, w) in [
+            ("長い説明文 with some English words と日本語", 9),
+            ("x y z", 1),
+        ] {
+            for l in wrap(s, w) {
+                assert!(width(l) <= w.max(2), "{l:?}");
+            }
+        }
     }
 
     #[test]
