@@ -119,6 +119,9 @@ wviewer --grep term [directory]
 
 # Write the default config file
 wviewer --print-config > ~/.config/wviewer/config.toml
+
+# Register the icon and app with the Linux desktop (see "Icon (Linux)" below)
+wviewer --install-desktop
 ```
 
 | Key | Action |
@@ -236,16 +239,17 @@ Apart from image rotation (`rotate_right` / `rotate_left`), the GUI keys cannot 
 
 ### Icon (Linux)
 
-Linux desktops look up the taskbar and app-list icon from a `.desktop` file (on Wayland an app cannot hand its icon to the window).
-To get the icon, copy these two files from the repository's `assets/` into your home directory:
+Linux desktops (GNOME, KDE, ...) look up the taskbar and app-list icon from a `.desktop` file (on Wayland an app cannot hand its icon to the window).
+Without one you get a generic icon such as a gear. This command puts the icon and a `.desktop` file in your home directory:
 
 ```sh
-install -Dm644 assets/icon-256.png ~/.local/share/icons/hicolor/256x256/apps/wviewer.png
-install -Dm644 assets/wviewer.desktop ~/.local/share/applications/wviewer.desktop
+wviewer --install-desktop
 ```
 
-If `wviewer` is not on your `PATH`, set `Exec=` in `wviewer.desktop` to the full path of the binary.
-If the icon does not change afterwards, log out once. On Windows and macOS the running window (taskbar, Dock) shows the icon without any setup.
+It writes `~/.local/share/icons/hicolor/256x256/apps/wviewer.png` and `~/.local/share/applications/wviewer.desktop`.
+GNOME ignores a `.desktop` file whose `Exec=` program is not found on `PATH`, so `Exec=` gets the full path of the running wviewer. Run it again if you move the binary.
+If the icon does not change, log out once. To remove it, delete those two files.
+On Windows and macOS the running window (taskbar, Dock) shows the icon without any setup.
 
 ### PDF page view
 
