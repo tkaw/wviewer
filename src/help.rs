@@ -61,6 +61,15 @@ const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
         ],
     ),
     (
+        "ブックマーク",
+        &[
+            (Key::Bookmarks, "フォルダのブックマークの一覧"),
+            (Key::AddBookmark, "いまのフォルダをブックマークに加える"),
+            // 1〜9 番目はまとめて1行にする（GoBookmark(2..=9) もこの行に出る）
+            (Key::GoBookmark(1), "1〜9 番目のブックマークへ移る"),
+        ],
+    ),
+    (
         "その他",
         &[
             (Key::Help, "このヘルプを開く / 閉じる"),
@@ -68,6 +77,42 @@ const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
         ],
     ),
 ];
+
+/// ブックマークの一覧の中だけで効くキー（決まっていて変えられない）。端末版と GUI 版で同じ。
+fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
+    vec![
+        fixed(
+            "（文字）",
+            "一覧の中: 名前やパスで絞り込む（Enter でそこへ移る）",
+        ),
+        fixed("Insert", "一覧の中: いまのフォルダを加える"),
+        fixed("F2", "一覧の中: 名前を変える"),
+        Entry {
+            keys: move_keys.to_owned(),
+            text: "一覧の中: 1つ上 / 下へ動かす（番号が変わる）",
+        },
+        fixed("Delete", "一覧の中: 一覧から外す（フォルダはそのまま）"),
+        fixed("Esc", "一覧を閉じる"),
+    ]
+}
+
+/// 1〜9 番目のブックマークへ移るキー。既定のままなら「1〜9」とまとめる。
+fn go_bookmark_keys(keys: &KeyMap) -> String {
+    let per: Vec<Vec<String>> = (1..=9).map(|n| keys.labels(Key::GoBookmark(n))).collect();
+    let default = per
+        .iter()
+        .enumerate()
+        .all(|(i, l)| l.len() == 1 && l[0] == (i + 1).to_string());
+    if default {
+        return "1〜9".to_owned();
+    }
+    let all: Vec<String> = per.into_iter().flatten().collect();
+    if all.is_empty() {
+        "（なし）".to_owned()
+    } else {
+        all.join(" ")
+    }
+}
 
 /// 端末版のヘルプ。`keys` は使用中のキー割り当て。
 pub fn tui(keys: &KeyMap) -> Vec<Section> {
@@ -78,12 +123,18 @@ pub fn tui(keys: &KeyMap) -> Vec<Section> {
             entries: items
                 .iter()
                 .map(|&(action, text)| Entry {
-                    keys: keys_text(keys, action),
+                    keys: match action {
+                        Key::GoBookmark(_) => go_bookmark_keys(keys),
+                        _ => keys_text(keys, action),
+                    },
                     text,
                 })
                 .collect(),
         })
         .collect();
+    if let Some(bm) = sections.iter_mut().find(|s| s.title == "ブックマーク") {
+        bm.entries.extend(bookmark_list_entries("C-Up C-Down"));
+    }
     if let Some(other) = sections.last_mut() {
         other.entries.push(fixed("C-c", "終了（変えられません）"));
     }
@@ -155,6 +206,26 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
                     text: "画像を反時計回りに 90° 回す（画像のある文書）",
                 },
             ],
+        },
+        Section {
+            title: "ブックマーク",
+            entries: [
+                Entry {
+                    keys: keys_text(keys, Key::Bookmarks),
+                    text: "フォルダのブックマークの一覧（左の「ブックマーク」タブ）",
+                },
+                Entry {
+                    keys: keys_text(keys, Key::AddBookmark),
+                    text: "いまのフォルダをブックマークに加える",
+                },
+                Entry {
+                    keys: go_bookmark_keys(keys),
+                    text: "1〜9 番目のブックマークへ移る",
+                },
+            ]
+            .into_iter()
+            .chain(bookmark_list_entries(&join(&[&c("↑"), &c("↓")])))
+            .collect(),
         },
         Section {
             title: "その他",
@@ -233,6 +304,11 @@ mod tests {
     #[test]
     fn every_configurable_action_is_listed_once() {
         for (name, action) in ACTIONS {
+            // 2〜9 番目のブックマークは 1 番目の行にまとめて出す
+            let action = match action {
+                Key::GoBookmark(_) => &Key::GoBookmark(1),
+                a => a,
+            };
             let n = TUI_GROUPS
                 .iter()
                 .flat_map(|(_, items)| items.iter())
@@ -247,6 +323,8 @@ mod tests {
         let text = lines(&tui(&KeyMap::default())).join("\n");
         assert!(text.contains("j Down"), "{text}");
         assert!(text.contains("? F1"), "{text}");
+        assert!(text.contains("1〜9"), "{text}");
+        assert!(text.contains("  B "), "{text}");
 
         let (config, warnings) = parse("[keys]\ndown = [\"C-n\"]\nhelp = \"h\"\n");
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -256,6 +334,12 @@ mod tests {
         // h は help に移ったので、戻るキーからは外れる
         assert!(text.contains("Backspace Left"), "{text}");
         assert!(text.contains("  h "), "{text}");
+    }
+
+    #[test]
+    fn remapped_bookmark_numbers_are_listed() {
+        let (config, _) = parse("[keys]\nbookmark_1 = \"A-1\"\nbookmark_2 = []\n");
+        assert_eq!(go_bookmark_keys(&config.keys), "A-1 3 4 5 6 7 8 9");
     }
 
     #[test]

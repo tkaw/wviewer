@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::bookmarks::Bookmarks;
 use crate::document::{ImageSlot, Lines};
 use crate::grep::Grep;
 use crate::images::{Images, Turn};
@@ -91,6 +92,57 @@ pub struct App {
     resume: Option<Position>,
     /// キー操作のヘルプを開いていれば、その一番上に見えている行
     pub help: Option<usize>,
+    /// フォルダのブックマーク
+    pub bookmarks: Bookmarks,
+    /// 開いているブックマークの一覧（ファイル一覧の代わりに出す）
+    pub bookmark_list: Option<BookmarkList>,
+    /// 入力中のブックマークの名前
+    pub bookmark_name: Option<BookmarkName>,
+}
+
+/// ブックマークの一覧の状態。
+#[derive(Debug, Clone, Default)]
+pub struct BookmarkList {
+    /// 絞り込みの文字
+    pub filter: String,
+    /// 絞り込んだ中で選んでいる位置
+    pub selected: usize,
+}
+
+/// ブックマークの名前の入力。
+#[derive(Debug, Clone)]
+pub struct BookmarkName {
+    pub dir: PathBuf,
+    pub text: String,
+    /// true なら名前の変更、false なら追加
+    pub rename: bool,
+}
+
+/// ブックマークの一覧を開いている時のキー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkInput {
+    /// 絞り込みの文字
+    Char(char),
+    Backspace,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+    /// 選んだブックマークを1つ上へ（番号が変わる）
+    MoveUp,
+    /// 選んだブックマークを1つ下へ
+    MoveDown,
+    /// そこへ移る
+    Go,
+    /// 一覧から外す（フォルダそのものは触らない）
+    Remove,
+    /// いまのフォルダを加える
+    Add,
+    /// 名前を変える
+    Rename,
+    Close,
 }
 
 impl App {
@@ -136,6 +188,9 @@ impl App {
             positions: Positions::load(),
             resume: None,
             help: None,
+            bookmarks: Bookmarks::load_default(),
+            bookmark_list: None,
+            bookmark_name: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -442,6 +497,189 @@ impl App {
         self.update_preview();
     }
 
+    /// ブックマークの一覧を開く。ファイルが外で書き換えられていれば読み直す。
+    fn open_bookmarks(&mut self) {
+        self.bookmarks.reload_if_changed();
+        if let Some(p) = self.bookmarks.problem() {
+            self.message = p.to_owned();
+        }
+        // いまのフォルダがあれば、それを選んでおく
+        let selected = self.bookmarks.number_of(&self.dir).map_or(0, |n| n - 1);
+        self.bookmark_list = Some(BookmarkList {
+            filter: String::new(),
+            selected,
+        });
+    }
+
+    fn start_bookmark_name(&mut self, dir: PathBuf, rename: bool) {
+        let text = if rename {
+            self.bookmarks
+                .number_of(&dir)
+                .and_then(|n| self.bookmarks.nth(n))
+                .and_then(|b| b.name.clone())
+                .unwrap_or_default()
+        } else {
+            if let Some(n) = self.bookmarks.number_of(&dir) {
+                self.message = format!("このフォルダはブックマーク {n} です");
+                return;
+            }
+            String::new()
+        };
+        self.bookmark_name = Some(BookmarkName { dir, text, rename });
+    }
+
+    /// ブックマークの名前の入力中に届いたキーを処理する。
+    pub fn on_bookmark_name_input(&mut self, input: SearchInput) {
+        let Some(n) = self.bookmark_name.as_mut() else {
+            return;
+        };
+        match input {
+            SearchInput::Char(c) => {
+                if n.text.chars().count() < crate::bookmarks::MAX_NAME_CHARS {
+                    n.text.push(c);
+                }
+            }
+            SearchInput::Backspace => {
+                n.text.pop();
+            }
+            SearchInput::Cancel => self.bookmark_name = None,
+            SearchInput::Commit => {
+                let Some(n) = self.bookmark_name.take() else {
+                    return;
+                };
+                let name = Some(n.text.as_str());
+                let result = if n.rename {
+                    self.bookmarks
+                        .rename(&n.dir, name)
+                        .map(|_| "名前を変えました".to_owned())
+                } else {
+                    self.bookmarks.add(&n.dir, name).map(|_| {
+                        let num = self.bookmarks.number_of(&n.dir).unwrap_or(0);
+                        if num <= 9 {
+                            format!("ブックマーク {num} に加えました（{num} キーで移れます）")
+                        } else {
+                            format!("ブックマーク {num} に加えました")
+                        }
+                    })
+                };
+                self.message = match result {
+                    Ok(m) => m,
+                    Err(e) => format!("ブックマークを保存できません: {e}"),
+                };
+            }
+        }
+    }
+
+    /// 絞り込んだブックマークの、一覧での位置（0 から）。
+    pub fn bookmark_matches(&self) -> Vec<usize> {
+        let filter = self
+            .bookmark_list
+            .as_ref()
+            .map(|l| l.filter.to_lowercase())
+            .unwrap_or_default();
+        self.bookmarks
+            .items()
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                filter.is_empty()
+                    || b.label().to_lowercase().contains(&filter)
+                    || b.path.to_string_lossy().to_lowercase().contains(&filter)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// ブックマークの一覧を開いている時に届いたキーを処理する。`height` は一覧の行数。
+    pub fn on_bookmark_input(&mut self, input: BookmarkInput, height: usize) {
+        if self.bookmark_list.is_none() {
+            return;
+        }
+        let matches = self.bookmark_matches();
+        let Some(list) = self.bookmark_list.as_mut() else {
+            return;
+        };
+        let last = matches.len().saturating_sub(1);
+        list.selected = list.selected.min(last);
+        let chosen = matches
+            .get(list.selected)
+            .and_then(|&i| self.bookmarks.items().get(i))
+            .map(|b| b.path.clone());
+        let page = height.max(1);
+        match input {
+            BookmarkInput::Char(c) => {
+                list.filter.push(c);
+                list.selected = 0;
+            }
+            BookmarkInput::Backspace => {
+                list.filter.pop();
+                list.selected = 0;
+            }
+            BookmarkInput::Up => list.selected = list.selected.saturating_sub(1),
+            BookmarkInput::Down => list.selected = (list.selected + 1).min(last),
+            BookmarkInput::PageUp => list.selected = list.selected.saturating_sub(page),
+            BookmarkInput::PageDown => list.selected = (list.selected + page).min(last),
+            BookmarkInput::Top => list.selected = 0,
+            BookmarkInput::Bottom => list.selected = last,
+            BookmarkInput::Close => self.bookmark_list = None,
+            BookmarkInput::Go => {
+                if let Some(dir) = chosen {
+                    self.bookmark_list = None;
+                    self.go_bookmark(dir);
+                }
+            }
+            BookmarkInput::Add => {
+                let dir = self.dir.clone();
+                self.start_bookmark_name(dir, false);
+            }
+            BookmarkInput::Rename => {
+                if let Some(dir) = chosen {
+                    self.start_bookmark_name(dir, true);
+                }
+            }
+            BookmarkInput::Remove => {
+                if let Some(dir) = chosen {
+                    match self.bookmarks.remove(&dir) {
+                        Ok(_) => {
+                            self.message = format!("ブックマークから外しました: {}", dir.display())
+                        }
+                        Err(e) => self.message = format!("ブックマークを保存できません: {e}"),
+                    }
+                }
+            }
+            BookmarkInput::MoveUp | BookmarkInput::MoveDown => {
+                if let Some(dir) = chosen {
+                    // 絞り込み中は前後が見えないので、絞り込みを外してから動かす
+                    let up = input == BookmarkInput::MoveUp;
+                    match self.bookmarks.move_one(&dir, up) {
+                        Ok(Some(n)) => {
+                            if let Some(list) = self.bookmark_list.as_mut() {
+                                list.filter.clear();
+                                list.selected = n - 1;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.message = format!("ブックマークを保存できません: {e}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// ブックマークしたフォルダへ移る。1画面表示ならファイル一覧を出す。
+    fn go_bookmark(&mut self, dir: PathBuf) {
+        if !dir.is_dir() {
+            self.message = format!("見つかりません: {}", dir.display());
+            return;
+        }
+        if self.grep.active {
+            self.grep.active = false;
+        }
+        self.dual = true;
+        self.focus = Focus::Files;
+        self.change_dir(dir);
+    }
+
     /// 左ペイン（1画面表示ではプレビューの代わり）に出す一覧。
     fn list_focus(&self) -> Focus {
         if self.grep.active {
@@ -497,6 +735,14 @@ impl App {
         }
         if let Some(input) = &self.grep.input {
             return format!("全体検索: {input}");
+        }
+        if let Some(n) = &self.bookmark_name {
+            let what = if n.rename {
+                "ブックマークの名前"
+            } else {
+                "ブックマークに加える（名前は空でもよい）"
+            };
+            return format!("{what}: {}", n.text);
         }
         let mut parts = Vec::new();
         if self.grep.active {
@@ -786,6 +1032,15 @@ impl App {
             Key::CycleImageProtocol => self.images.cycle_protocol(),
             Key::RotateRight => self.images.rotate(Turn::Right),
             Key::RotateLeft => self.images.rotate(Turn::Left),
+            Key::Bookmarks => self.open_bookmarks(),
+            Key::AddBookmark => self.start_bookmark_name(self.dir.clone(), false),
+            Key::GoBookmark(n) => match self.bookmarks.nth(n as usize) {
+                Some(b) => {
+                    let dir = b.path.clone();
+                    self.go_bookmark(dir);
+                }
+                None => self.message = format!("ブックマーク {n} はありません"),
+            },
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
             Key::Enter if self.focus == Focus::Files => self.enter(),
@@ -831,6 +1086,12 @@ pub enum Key {
     RotateLeft,
     /// キー操作のヘルプを開く
     Help,
+    /// ブックマークの一覧
+    Bookmarks,
+    /// いまのフォルダをブックマークに加える
+    AddBookmark,
+    /// n 番目（1〜9）のブックマークへ移る
+    GoBookmark(u8),
 }
 
 /// 横スクロール1回で動かす桁数。
@@ -907,6 +1168,76 @@ mod tests {
         std::fs::write(dir.join("b.pdf"), b"\x7fELF\x00").unwrap();
         let app = App::new(&dir).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn bookmarks_add_go_rename_and_reorder() {
+        let (dir, mut app) = setup("bookmark");
+        let dir = dir.canonicalize().unwrap();
+        let sub = dir.join("sub");
+        // いまのフォルダを名前付きで加える
+        app.on_key(Key::AddBookmark, 5);
+        for c in "本".chars() {
+            app.on_bookmark_name_input(SearchInput::Char(c));
+        }
+        app.on_bookmark_name_input(SearchInput::Commit);
+        assert_eq!(app.bookmarks.nth(1).unwrap().path, dir);
+        assert!(app.message.contains("1 キー"), "{}", app.message);
+        // 同じフォルダは二重に加えない
+        app.on_key(Key::AddBookmark, 5);
+        assert!(app.bookmark_name.is_none());
+
+        // サブフォルダへ移って、名前なしで加える
+        app.change_dir(sub.clone());
+        app.on_key(Key::AddBookmark, 5);
+        app.on_bookmark_name_input(SearchInput::Commit);
+        assert_eq!(app.bookmarks.nth(2).unwrap().name, None);
+
+        // 1 キーで戻る。1画面表示でもファイル一覧を出す
+        app.dual = false;
+        app.on_key(Key::GoBookmark(1), 5);
+        assert_eq!(app.dir, dir);
+        assert!(app.dual && app.focus == Focus::Files);
+        app.on_key(Key::GoBookmark(9), 5);
+        assert!(app.message.contains("ありません"));
+
+        // 一覧: 絞り込み、並べ替え、名前の変更、移動
+        app.on_key(Key::Bookmarks, 5);
+        assert_eq!(
+            app.bookmark_list.as_ref().unwrap().selected,
+            0,
+            "いまのフォルダを選ぶ"
+        );
+        app.on_bookmark_input(BookmarkInput::Char('s'), 5);
+        app.on_bookmark_input(BookmarkInput::Char('u'), 5);
+        assert_eq!(app.bookmark_matches(), [1]);
+        app.on_bookmark_input(BookmarkInput::MoveUp, 5);
+        assert_eq!(app.bookmarks.nth(1).unwrap().path, sub);
+        assert_eq!(app.bookmark_list.as_ref().unwrap().filter, "");
+        app.on_bookmark_input(BookmarkInput::Rename, 5);
+        for c in "下".chars() {
+            app.on_bookmark_name_input(SearchInput::Char(c));
+        }
+        app.on_bookmark_name_input(SearchInput::Commit);
+        assert_eq!(app.bookmarks.nth(1).unwrap().name.as_deref(), Some("下"));
+        app.on_bookmark_input(BookmarkInput::Go, 5);
+        assert!(app.bookmark_list.is_none());
+        assert_eq!(app.dir, sub);
+
+        // 外す（フォルダそのものは残る）
+        app.on_key(Key::Bookmarks, 5);
+        app.on_bookmark_input(BookmarkInput::Remove, 5);
+        assert_eq!(app.bookmarks.items().len(), 1);
+        assert!(sub.is_dir());
+        app.on_bookmark_input(BookmarkInput::Close, 5);
+        assert!(app.bookmark_list.is_none());
+
+        // 見つからないフォルダへは移らない
+        app.bookmarks.add(&dir.join("gone"), None).unwrap();
+        app.on_key(Key::GoBookmark(2), 5);
+        assert!(app.message.contains("見つかりません"));
+        assert_eq!(app.dir, sub);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

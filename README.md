@@ -127,7 +127,7 @@ wviewer --install-desktop
 | Key | Action |
 | --- | --- |
 | `j` / `k` / `↑` / `↓` | Move the selection, or scroll the preview |
-| `Space` / `b` | Page down / up |
+| `Space` / `PageUp` | Page down / up |
 | `g` / `G` | Top / bottom |
 | `Enter` / `l` | Enter a directory, or open a file in the preview |
 | `Backspace` / `h` | Go to the parent directory, or back to the file list |
@@ -140,10 +140,11 @@ wviewer --install-desktop
 | `>` / `<` (`L` / `H`) | Scroll horizontally |
 | `i` | Switch the image protocol (Kitty → Sixel → iTerm2 → character blocks) |
 | `r` / `R` | Rotate the image 90° clockwise / counterclockwise (reset when you open another file) |
+| `b` / `B` / `1`…`9` | Folder bookmarks: list / bookmark this folder / go to bookmark 1 to 9 (below) |
 | `?` / `F1` | Show the list of keys (`?`, `F1` or `Esc` closes it) |
 | `q` / `Esc` | Quit |
 
-Keys can be changed in the config file. The help screen (`?` / `F1`) always lists the keys in effect, including your changes.
+Keys can be changed in the config file. The help screen (`?` / `F1`) always lists the keys in effect, including your changes. `b` opens the bookmarks as in [wfiler](https://github.com/tkaw/wfiler); to page up with `b` as in `less`, set `page_up = ["b", "PageUp"]` (this takes `b` away from the bookmarks).
 
 ### Searching across files
 
@@ -154,6 +155,43 @@ and the matching lines are listed by file in the left pane. Select a match with 
 - `Enter` moves into the preview, where `n` / `N` step through the matches in that file. `Backspace` / `h` returns to the results.
 - `Backspace` / `h` in the results returns to the file list. Pressing `Enter` with an empty term after `F` reopens the previous results.
 - Hidden files (starting with `.`) are searched only when `show_hidden` is on. The search stops after 10,000 matches.
+
+### Folder bookmarks
+
+Bookmark folders you visit often and jump back to them, with the same keys as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
+`B` bookmarks the current folder. You may give it a name (for example `Books`), or leave it empty to show the path.
+`b` opens the list (in place of the file list); the first nine are numbered, and `1` … `9` go straight to that bookmark without opening the list.
+
+In the list, type to narrow it (by name or path), move with `↑` / `↓` and press `Enter` to go there. Other keys:
+
+| Key | Action |
+| --- | --- |
+| `Insert` | Bookmark the current folder |
+| `F2` | Change the name |
+| `Ctrl+↑` / `Ctrl+↓` (or `Alt+↑` / `Alt+↓`) | Move the bookmark up / down (this changes its number) |
+| `Delete` | Remove the bookmark (the folder itself is not touched) |
+| `Esc` | Close |
+
+A bookmarked folder that cannot be found (deleted, or on a drive that is not connected) stays in the list, dimmed and marked "not found"; `Delete` removes it.
+In the GUI the list is the "Bookmarks" tab of the left panel, with buttons for the same actions; double-click a bookmark to go there.
+
+Bookmarks are kept in `bookmarks.toml` next to the config file: `~/.config/wviewer/bookmarks.toml` (under `$XDG_CONFIG_HOME` if set;
+`%APPDATA%\wviewer\bookmarks.toml` on Windows; the `WVIEWER_BOOKMARKS` environment variable sets another path). It stays there when `WVIEWER_CONFIG` points elsewhere.
+It is plain TOML, easy to edit by hand, back up or copy to another machine (the same format as wfiler's):
+
+```toml
+[[bookmark]]
+name = "Books"
+path = "~/books"        # absolute, or starting with ~ (your home folder)
+
+[[bookmark]]
+path = 'D:\Documents'   # single quotes: backslashes are kept as they are
+```
+
+The order in the file is the order of the list (and of the keys `1` … `9`).
+wviewer reads the file again when it has changed (an edit by hand, or another wviewer), before showing the list and before each change, so your edit is not overwritten.
+If the file has a mistake, wviewer shows it in the status line and does not save bookmarks until it is fixed. Comments in the file are not kept when wviewer rewrites it.
+Like the config file, it is written so that only you can read it (0600), and it is not used while other users could change it (they could point a bookmark elsewhere) or when it is larger than 1 MiB.
 
 ### Resuming where you left off
 
@@ -187,7 +225,8 @@ match_bg = "light magenta"
 [keys]
 quit = ["q", "C-q"]
 page_down = ["Space", "C-f"]
-page_up = ["b", "C-b"]
+page_up = ["b", "C-b"]   # b pages up as in less (bookmarks then need another key)
+bookmarks = "m"
 ```
 
 Mistakes are reported in the status line at startup (on a syntax error, every item uses its default).
@@ -227,6 +266,7 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `Ctrl+F` / `/` | Search in the document (`Enter` for next, `Shift+Enter` for previous) |
 | `n` / `N`, `F3` / `Shift+F3` | Next / previous match |
 | `Ctrl+Shift+F` / `F` | Search across files in the folder |
+| `b` / `Shift+B` / `1`…`9` | Folder bookmarks: list / bookmark this folder / go to bookmark 1 to 9 |
 | `]` / `[` | Next / previous page (sheet, slide) |
 | `W` | Toggle wrapping |
 | `P` | Toggle PDF page view and rendered HTML view / text view |
@@ -237,7 +277,7 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `?` / `F1` | Show the list of keys (also the `?` button at the top right) |
 | `Q` / `Ctrl+Q` | Quit |
 
-Apart from image rotation (`rotate_right` / `rotate_left`) and help (`help`), the GUI keys cannot be changed in the config file yet.
+Apart from image rotation (`rotate_right` / `rotate_left`), bookmarks (`bookmarks`, `add_bookmark`, `bookmark_1` … `bookmark_9`) and help (`help`), the GUI keys cannot be changed in the config file yet.
 
 ### Icon (Linux)
 

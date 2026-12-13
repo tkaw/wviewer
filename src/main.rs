@@ -1,4 +1,5 @@
 mod app;
+mod bookmarks;
 mod config;
 #[cfg(all(target_os = "linux", feature = "gui"))]
 mod desktop;
@@ -23,7 +24,7 @@ use std::path::PathBuf;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
-use app::{App, SearchInput};
+use app::{App, BookmarkInput, SearchInput};
 
 fn main() -> std::io::Result<()> {
     let arg = std::env::args_os().nth(1);
@@ -45,6 +46,9 @@ fn main() -> std::io::Result<()> {
             match config::path() {
                 Some(p) => println!("設定ファイル: {}", p.display()),
                 None => println!("設定ファイル: （場所を決められません）"),
+            }
+            if let Some(p) = bookmarks::file_path() {
+                println!("ブックマーク: {}", p.display());
             }
             return Ok(());
         }
@@ -251,6 +255,14 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
                 if let Some(input) = map_search_input(key.code) {
                     app.on_grep_input(input, height);
                 }
+            } else if app.bookmark_name.is_some() {
+                if let Some(input) = map_search_input(key.code) {
+                    app.on_bookmark_name_input(input);
+                }
+            } else if app.bookmark_list.is_some() {
+                if let Some(input) = map_bookmark_input(key.code, key.modifiers) {
+                    app.on_bookmark_input(input, height);
+                }
             } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
                 app.on_key(k, height);
             }
@@ -266,6 +278,29 @@ fn map_search_input(code: KeyCode) -> Option<SearchInput> {
         KeyCode::Backspace => SearchInput::Backspace,
         KeyCode::Enter => SearchInput::Commit,
         KeyCode::Esc => SearchInput::Cancel,
+        _ => return None,
+    })
+}
+
+/// ブックマークの一覧を開いている時のキー（wfiler と同じ）。
+fn map_bookmark_input(code: KeyCode, mods: KeyModifiers) -> Option<BookmarkInput> {
+    let moving = mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    Some(match code {
+        KeyCode::Up if moving => BookmarkInput::MoveUp,
+        KeyCode::Down if moving => BookmarkInput::MoveDown,
+        KeyCode::Up => BookmarkInput::Up,
+        KeyCode::Down => BookmarkInput::Down,
+        KeyCode::PageUp => BookmarkInput::PageUp,
+        KeyCode::PageDown => BookmarkInput::PageDown,
+        KeyCode::Home => BookmarkInput::Top,
+        KeyCode::End => BookmarkInput::Bottom,
+        KeyCode::Enter => BookmarkInput::Go,
+        KeyCode::Delete => BookmarkInput::Remove,
+        KeyCode::Insert => BookmarkInput::Add,
+        KeyCode::F(2) => BookmarkInput::Rename,
+        KeyCode::Esc => BookmarkInput::Close,
+        KeyCode::Backspace => BookmarkInput::Backspace,
+        KeyCode::Char(c) if !moving => BookmarkInput::Char(c),
         _ => return None,
     })
 }
