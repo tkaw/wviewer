@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::document::ImageSlot;
+use crate::document::{ImageSlot, Lines};
 use crate::grep::Grep;
 use crate::images::{Images, Turn};
 use crate::loader::Format;
@@ -49,7 +49,7 @@ pub struct App {
     pub focus: Focus,
     /// true なら2画面、false ならプレビューのみ
     pub dual: bool,
-    pub preview_lines: Vec<String>,
+    pub preview_lines: Lines,
     /// 各ページ（シート、スライド）が始まる行番号
     pub page_starts: Vec<usize>,
     pub preview_scroll: usize,
@@ -109,7 +109,7 @@ impl App {
             selected: 0,
             focus: Focus::Files,
             dual: crate::config::get().dual,
-            preview_lines: Vec::new(),
+            preview_lines: Lines::default(),
             page_starts: Vec::new(),
             preview_scroll: 0,
             preview_hscroll: 0,
@@ -191,7 +191,7 @@ impl App {
             Some(entry) if !entry.is_dir => self.open_preview(Some(entry.path)),
             Some(entry) => {
                 self.open_preview(None);
-                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)];
+                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)].into();
             }
             None => self.open_preview(None),
         }
@@ -234,7 +234,7 @@ impl App {
                 // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける。
                 // 次々にファイルを切り替えている間は、選択が止まってから読む
                 self.loading = Some(None);
-                self.preview_lines = vec!["読み込み中…".into()];
+                self.preview_lines = vec!["読み込み中…"].into();
                 if self.input_pending || rapid {
                     self.deferred = Some((path, now + SETTLE));
                 } else {
@@ -333,7 +333,7 @@ impl App {
                             self.show(loaded);
                             self.complete = true;
                         }
-                        Err(e) => self.preview_lines = vec![e],
+                        Err(e) => self.preview_lines = vec![e].into(),
                     }
                 }
             }
@@ -837,7 +837,7 @@ pub struct Search {
 
 impl Search {
     /// 大文字小文字を区別せずに一致する行を集める。
-    pub fn find_all(&mut self, lines: &[String]) {
+    pub fn find_all(&mut self, lines: &Lines) {
         self.current = None;
         self.matches = crate::grep::matching_lines(lines, &self.query);
     }

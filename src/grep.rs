@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use crate::document::Lines;
 use crate::loader::{self, Format};
 
 /// これより多く一致したら打ち切る。
@@ -311,7 +312,7 @@ pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize,
     let Ok(doc) = loader::load_as(path, format, &mut |_, _| !cancel.load(Ordering::SeqCst)) else {
         return Vec::new();
     };
-    let rendered = doc.render();
+    let rendered = doc.into_rendered();
     let (lines, starts) = (&rendered.lines, &rendered.page_starts);
     let q = query.to_lowercase();
     matching_lines(lines, query)
@@ -324,7 +325,7 @@ pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize,
 }
 
 /// 大文字小文字を区別せずに `query` を含む行の番号を集める。
-pub fn matching_lines(lines: &[String], query: &str) -> Vec<usize> {
+pub fn matching_lines(lines: &Lines, query: &str) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
     }

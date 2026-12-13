@@ -121,7 +121,7 @@ fn load(
 ) -> Result<Loaded, LoadError> {
     let format = loader::detect(path)?;
     let mut last: Option<Instant> = None;
-    let doc = loader::load_as(path, format, &mut |pages, progress| {
+    let mut doc = loader::load_as(path, format, &mut |pages, progress| {
         if !is_current() {
             return false;
         }
@@ -147,10 +147,12 @@ fn load(
         );
         true
     })?;
+    let encoding = doc.encoding;
+    let images = std::mem::take(&mut doc.images);
     Ok(Loaded {
         format,
-        rendered: doc.render(),
-        encoding: doc.encoding,
-        images: doc.images,
+        rendered: doc.into_rendered(),
+        encoding,
+        images,
     })
 }

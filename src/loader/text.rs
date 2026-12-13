@@ -11,14 +11,25 @@ use super::LoadError;
 
 pub fn load(path: &Path) -> Result<Document, LoadError> {
     let bytes = std::fs::read(path)?;
+    // BOM のない UTF-8 なら、読んだバイト列をそのまま文字列にする（複製しない）
+    if Encoding::for_bom(&bytes).is_none() {
+        match String::from_utf8(bytes) {
+            Ok(text) => return Ok(document(Cow::Owned(text), UTF_8)),
+            Err(e) => return Ok(from_bytes(e.as_bytes())),
+        }
+    }
     Ok(from_bytes(&bytes))
 }
 
 pub fn from_bytes(bytes: &[u8]) -> Document {
     let (text, encoding) = decode(bytes);
+    document(text, encoding)
+}
+
+fn document(text: Cow<'_, str>, encoding: &'static Encoding) -> Document {
     // 改行コードの変換は CR がある時だけ（大きなファイルを無駄に複製しない）
-    let text = if text.contains('\r') {
-        text.replace("\r\n", "\n")
+    let text = if text.contains("\r\n") {
+        crlf_to_lf(text.into_owned())
     } else {
         text.into_owned()
     };
@@ -30,6 +41,21 @@ pub fn from_bytes(bytes: &[u8]) -> Document {
         encoding: Some(encoding.name()),
         images: Vec::new(),
     }
+}
+
+/// CRLF を LF にする。複製を作らずに、その場で詰める。
+fn crlf_to_lf(text: String) -> String {
+    let mut bytes = text.into_bytes();
+    let mut w = 0;
+    for r in 0..bytes.len() {
+        if !(bytes[r] == b'\r' && bytes.get(r + 1) == Some(&b'\n')) {
+            bytes[w] = bytes[r];
+            w += 1;
+        }
+    }
+    bytes.truncate(w);
+    // ASCII の CR を抜いただけなので UTF-8 のまま
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 /// 文字コードを判定してデコードする。
@@ -90,6 +116,7 @@ mod tests {
     fn crlf_is_normalized() {
         let doc = from_bytes("あ\r\nい\r\n".as_bytes());
         assert_eq!(doc.to_lines(), vec!["あ", "い"]);
+        assert_eq!(crlf_to_lf("a\r\n\rb\r\r\nc\r".into()), "a\n\rb\r\nc\r");
         assert_eq!(doc.encoding, Some("UTF-8"));
     }
 
