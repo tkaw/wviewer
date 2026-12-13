@@ -197,7 +197,9 @@ fn xlsx_stream<RS: Read + Seek>(
         }
         last = Some((r, c));
         first_col = first_col.min(c);
-        let gap = row_no.filter(|&p| p != r).map_or(0, |p| (r - p - 1) as usize);
+        let gap = row_no
+            .filter(|&p| p != r)
+            .map_or(0, |p| (r - p - 1) as usize);
         let width = if row_no == Some(r) { row.len() } else { 0 };
         filled += gap + c as usize + 1 - width;
         if filled > calamine::MAX_CELLS {
