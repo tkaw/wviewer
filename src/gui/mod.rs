@@ -129,6 +129,8 @@ struct Layout {
     tops: Vec<f32>,
     total: f32,
     content_width: f32,
+    /// いちばん広い表の幅。折り返す時もこの幅までは横へスクロールできる
+    table_width: f32,
 }
 
 struct Gui {
@@ -171,8 +173,12 @@ struct Gui {
     scroll_to_item: Option<usize>,
     /// 次の描画で移る縦位置
     scroll_to_y: Option<f32>,
-    /// いま見えている範囲の上端と高さ
+    /// 次の描画で移る横位置
+    scroll_to_x: Option<f32>,
+    /// いま見えている範囲の上端と高さ、左端と幅
     view_top: f32,
+    view_left: f32,
+    view_width: f32,
     view_height: f32,
     message: String,
     /// ブラウザで開いてよいか確かめている Web のリンク
@@ -258,7 +264,10 @@ impl Gui {
             jump_line: None,
             scroll_to_item: None,
             scroll_to_y: None,
+            scroll_to_x: None,
             view_top: 0.0,
+            view_left: 0.0,
+            view_width: 0.0,
             view_height: 0.0,
             message: String::new(),
             confirm_url: None,
@@ -823,6 +832,18 @@ impl Gui {
                 }
                 _ => {}
             }
+            // 横スクロールのキーは設定ファイル（[keys] の scroll_left / scroll_right）に従う
+            match config_action(key, ctrl, alt, shift) {
+                Some(crate::app::Key::ScrollRight) => {
+                    self.scroll_to_x = Some(self.view_left + self.hscroll_step());
+                    continue;
+                }
+                Some(crate::app::Key::ScrollLeft) => {
+                    self.scroll_to_x = Some(self.view_left - self.hscroll_step());
+                    continue;
+                }
+                _ => {}
+            }
             // 画像を回すキーは設定ファイル（[keys] の rotate_right / rotate_left）に従う。
             // 画像のない文書では r は従来どおり再読み込み
             if self.has_images()
@@ -1313,12 +1334,19 @@ impl Gui {
             let max = (self.layout.total - height).max(0.0);
             area = area.vertical_scroll_offset(y.clamp(0.0, max));
         }
+        if let Some(x) = self.scroll_to_x.take() {
+            area = area.horizontal_scroll_offset(x.max(0.0));
+        }
+        let wrap = self.wrap_active();
         let out = area.show_viewport(ui, |ui, viewport| {
-            let content_w = if self.wrap_active() {
-                width
+            // 折り返す時も、画面より広い表は横へスクロールして見る
+            let content_w = if wrap {
+                self.layout.table_width.max(width)
             } else {
                 self.layout.content_width.max(width)
             };
+            // 折り返す文は画面の幅で折り返す
+            let text_w = if wrap { width } else { content_w };
             ui.set_min_size(vec2(content_w, self.layout.total));
             let origin = ui.min_rect().min;
             let tops = std::mem::take(&mut self.layout.tops);
@@ -1333,14 +1361,19 @@ impl Gui {
                     break;
                 }
                 let bottom = tops[i + 1];
-                let rect =
-                    Rect::from_min_max(origin + vec2(0.0, top), origin + vec2(content_w, bottom));
+                let w = match view.items[i].kind {
+                    Kind::Row { .. } => content_w,
+                    _ => text_w,
+                };
+                let rect = Rect::from_min_max(origin + vec2(0.0, top), origin + vec2(w, bottom));
                 self.paint_item(ui, &style, &view, i, rect);
             }
             self.layout.tops = tops;
         });
         self.view_top = out.state.clamped_offset().y;
         self.view_height = out.inner_rect.height();
+        self.view_left = out.state.clamped_offset().x;
+        self.view_width = out.inner_rect.width();
     }
 
     /// いまのファイルが HTML で、見た目で表示できるか。
@@ -1355,6 +1388,11 @@ impl Gui {
     /// HTML を見た目で表示しているか。
     fn html_active(&self) -> bool {
         self.page_mode && self.html_available()
+    }
+
+    /// 横スクロール1回で動かす幅（見えている幅の3分の1）。
+    fn hscroll_step(&self) -> f32 {
+        (self.view_width / 3.0).max(40.0)
     }
 
     fn wrap_active(&self) -> bool {
@@ -1382,12 +1420,12 @@ impl Gui {
         let view = Arc::clone(&self.view);
         let mut tops = Vec::with_capacity(view.items.len());
         let mut y = 0.0;
-        let mut content_width: f32 = 0.0;
-        for t in &view.tables {
-            let w: f32 = t.widths.iter().map(|&w| style.col_width(w)).sum();
-            content_width = content_width.max(w);
-        }
-        content_width = content_width.max(view.max_width as f32 * style.char_width + 16.0);
+        let table_width = view
+            .tables
+            .iter()
+            .map(|t| t.widths.iter().map(|&w| style.col_width(w)).sum::<f32>())
+            .fold(0.0, f32::max);
+        let content_width = table_width.max(view.max_width as f32 * style.char_width + 16.0);
         for item in &view.items {
             tops.push(y);
             y += match &item.kind {
@@ -1430,6 +1468,7 @@ impl Gui {
             tops,
             total: y + style.row,
             content_width,
+            table_width,
         };
     }
 
@@ -2032,6 +2071,9 @@ fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::
     let spec = key.symbol_or_name();
     // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
     let spec = match spec.chars().count() {
+        // egui には < > のキーがないので、US 配列・JIS 配列で共通の Shift+, と Shift+. を読み替える
+        1 if shift && key == Key::Comma => "<".to_owned(),
+        1 if shift && key == Key::Period => ">".to_owned(),
         1 if shift => spec.to_uppercase(),
         1 => spec.to_lowercase(),
         _ => spec.to_owned(),

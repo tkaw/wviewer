@@ -188,6 +188,13 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
             entries: vec![
                 fixed("] [", "次 / 前のページ（シート、スライド、章）"),
                 fixed("W", "長い行を折り返す / 折り返さない"),
+                Entry {
+                    keys: join(&[
+                        keys_text(keys, Key::ScrollRight).as_str(),
+                        keys_text(keys, Key::ScrollLeft).as_str(),
+                    ]),
+                    text: "右へ / 左へスクロール（幅の広い表。Shift+ホイールでも）",
+                },
                 fixed(
                     "P",
                     "PDF のページ表示・HTML の見た目の表示 / 文字だけの表示",
@@ -355,6 +362,7 @@ mod tests {
         let text = lines(&gui(&config.keys)).join("\n");
         assert!(text.contains("  t "), "{text}");
         assert!(text.contains("F2 Esc"), "{text}");
+        assert!(text.contains("> L < H"), "{text}");
     }
 
     #[test]
