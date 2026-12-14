@@ -251,7 +251,7 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 - PDF pages are drawn as they are, like a PDF reader (see "PDF page view" below).
 - HTML is shown as it looks, like a browser (see "HTML view" below).
 - Tables are drawn with grid lines, headings in larger text, and images at their original size (scaled down if they do not fit the window).
-- Long lines wrap (toggle with `W` or the button at the top right). Documents over 20,000 lines do not wrap, for speed.
+- Long lines wrap (toggle with `W` or the button at the top right). Documents over 20,000 lines do not wrap, for speed. Tables wider than the window are not squeezed even while wrapping: scroll them sideways with the scrollbar, `Shift` + wheel, or `>` / `<`.
 - Text can be selected with the mouse and copied. Double-click a table row to copy it tab-separated.
 - Files and folders can be opened by dropping them on the window.
 - Japanese is shown with the system fonts (Yu Gothic and Meiryo on Windows, Hiragino and others on macOS).
@@ -269,6 +269,7 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `b` / `Shift+B` / `1`…`9` | Folder bookmarks: list / bookmark this folder / go to bookmark 1 to 9 |
 | `]` / `[` | Next / previous page (sheet, slide) |
 | `W` | Toggle wrapping |
+| `>` / `<` (`Shift+L` / `Shift+H`) | Scroll right / left (wide tables) |
 | `P` | Toggle PDF page view and rendered HTML view / text view |
 | `+` / `-` / `0` | Zoom PDF in / out / fit width |
 | `r` / `R` | In documents with an image, rotate it 90° clockwise / counterclockwise |
@@ -277,7 +278,7 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `?` / `F1` | Show the list of keys (also the `?` button at the top right) |
 | `Q` / `Ctrl+Q` | Quit |
 
-Apart from image rotation (`rotate_right` / `rotate_left`), bookmarks (`bookmarks`, `add_bookmark`, `bookmark_1` … `bookmark_9`) and help (`help`), the GUI keys cannot be changed in the config file yet.
+Apart from horizontal scrolling (`scroll_right` / `scroll_left`), image rotation (`rotate_right` / `rotate_left`), bookmarks (`bookmarks`, `add_bookmark`, `bookmark_1` … `bookmark_9`) and help (`help`), the GUI keys cannot be changed in the config file yet.
 
 ### Icon (Linux)
 
