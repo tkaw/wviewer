@@ -115,6 +115,15 @@ struct Entry {
     is_dir: bool,
 }
 
+/// キー入力を受ける側（端末版の Focus と同じ考え方）。
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+enum Pane {
+    /// 左の一覧（ファイル、検索結果、ブックマーク）
+    List,
+    /// 右の本文
+    Body,
+}
+
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum LeftTab {
     Files,
@@ -188,6 +197,14 @@ struct Gui {
     confirm_url: Option<String>,
     /// キー操作のヘルプを開いているか
     show_help: bool,
+    /// ↑↓ などのキーが一覧と本文のどちらに効くか
+    pane: Pane,
+    /// 左の一覧を出しているか（[keys] の toggle_layout で切り替える）
+    show_left: bool,
+    /// 本文を1行動かす高さ（最後に描いた文書の行の高さ）
+    line_height: f32,
+    /// egui が入力欄の移動に使う前に取っておいた Tab のキー
+    held_tabs: Vec<Key>,
 
     /// PDF をページの画像で描くスレッド
     renderer: pdf::Renderer,
@@ -276,6 +293,10 @@ impl Gui {
             message: String::new(),
             confirm_url: None,
             show_help: false,
+            pane: Pane::List,
+            show_left: true,
+            line_height: 20.0,
+            held_tabs: Vec::new(),
             renderer: pdf::Renderer::new(move || ctx3.request_repaint()),
             pdfium: None,
             pdf: None,
@@ -711,6 +732,8 @@ impl Gui {
         }
         self.grep.start(self.dir.clone(), q.clone());
         self.tab = LeftTab::Grep;
+        self.show_left = true;
+        self.pane = Pane::List;
         // 開いた先で一致箇所が目立つよう、ページ内検索にも同じ語を入れる
         self.search = q;
         self.rematch();
@@ -786,7 +809,7 @@ impl Gui {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
-        let (pressed, ctrl, alt, shift) = ctx.input(|i| {
+        let (mut pressed, ctrl, alt, shift) = ctx.input(|i| {
             let keys: Vec<Key> = i
                 .events
                 .iter()
@@ -804,6 +827,7 @@ impl Gui {
                 i.modifiers.shift,
             )
         });
+        pressed.append(&mut self.held_tabs);
         for key in pressed {
             // 入力欄に関係なく効くもの
             match key {
@@ -842,88 +866,25 @@ impl Gui {
             if typing {
                 continue;
             }
-            // ブックマークのキーは設定ファイル（[keys] の bookmarks など）に従う
-            match config_action(key, ctrl, alt, shift) {
-                Some(crate::app::Key::Bookmarks) => {
-                    self.open_bookmarks();
-                    continue;
-                }
-                Some(crate::app::Key::AddBookmark) => {
-                    self.add_bookmark();
-                    continue;
-                }
-                Some(crate::app::Key::GoBookmark(n)) => {
-                    self.go_bookmark_number(n);
-                    continue;
-                }
-                _ => {}
-            }
-            // 横スクロールのキーは設定ファイル（[keys] の scroll_left / scroll_right）に従う
-            match config_action(key, ctrl, alt, shift) {
-                Some(crate::app::Key::ScrollRight) => {
-                    self.scroll_to_x = Some(self.view_left + self.hscroll_step());
-                    continue;
-                }
-                Some(crate::app::Key::ScrollLeft) => {
-                    self.scroll_to_x = Some(self.view_left - self.hscroll_step());
-                    continue;
-                }
-                _ => {}
-            }
-            // 画像を回すキーは設定ファイル（[keys] の rotate_right / rotate_left）に従う。
-            // 画像のない文書では r は従来どおり再読み込み
-            if self.has_images()
-                && let Some(turn) = rotate_key(key, ctrl, alt, shift)
+            // ほかの操作も端末版と同じく設定ファイル（[keys]）に従う。
+            // Esc は GUI では「やめる・閉じる」に使うので、quit に入っていても終了しない
+            if key != Key::Escape
+                && let Some(action) = config_action(key, ctrl, alt, shift)
+                && self.run_action(ctx, action)
             {
-                self.image_rotation = crate::images::turned(self.image_rotation, turn);
                 continue;
             }
-            let page = (self.view_height * 0.9).max(40.0);
+            // GUI だけの操作（決まっていて変えられない）
+            let page = self.page_height();
             match key {
-                Key::ArrowDown | Key::J => self.move_cursor(1),
-                Key::ArrowUp | Key::K => self.move_cursor(-1),
-                Key::Enter | Key::ArrowRight | Key::L => {
-                    if self.tab == LeftTab::Files
-                        && let Some(i) = self.selected
-                    {
-                        self.activate(i);
-                    }
-                }
-                Key::Backspace | Key::ArrowLeft | Key::H => {
-                    if self.tab != LeftTab::Files {
-                        self.tab = LeftTab::Files;
-                    } else if let Some(parent) = self.dir.parent() {
-                        let parent = parent.to_path_buf();
-                        self.change_dir(parent);
-                    }
-                }
-                Key::Space | Key::PageDown if self.html_active() && !shift => {
-                    self.html.scroll(html::Scroll::PageDown)
-                }
-                Key::Space | Key::PageUp if self.html_active() => {
-                    self.html.scroll(html::Scroll::PageUp)
-                }
-                Key::Home | Key::G if self.html_active() && !shift => {
-                    self.html.scroll(html::Scroll::Top)
-                }
-                Key::End | Key::G if self.html_active() => self.html.scroll(html::Scroll::Bottom),
-                Key::Space if shift => self.scroll_to_y = Some(self.view_top - page),
-                Key::Space | Key::PageDown => self.scroll_to_y = Some(self.view_top + page),
-                Key::PageUp => self.scroll_to_y = Some(self.view_top - page),
-                Key::Home | Key::G if !shift => self.scroll_to_y = Some(0.0),
-                Key::End | Key::G => self.scroll_to_y = Some(f32::MAX),
-                Key::Slash => self.focus_search = true,
-                Key::F if shift => self.focus_grep = true,
-                Key::N => self.step_match(!shift),
-                Key::OpenBracket => self.jump_page(false),
-                Key::CloseBracket => self.jump_page(true),
+                Key::Space if shift => self.scroll_body(-page),
                 Key::W => self.wrap = !self.wrap,
                 Key::P => self.page_mode = !self.page_mode,
                 Key::Plus | Key::Equals if self.pdf_active() => self.pdf_zoom_step(true),
                 Key::Minus if self.pdf_active() => self.pdf_zoom_step(false),
                 Key::Num0 if self.pdf_active() => self.pdf_zoom = None,
+                // 画像のない文書では r / R も読み直し（Ctrl+R はいつでも）
                 Key::R => self.reload(),
-                Key::Q => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Key::Escape => {
                     if self.tab == LeftTab::Grep {
                         self.tab = LeftTab::Files;
@@ -934,6 +895,134 @@ impl Gui {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// 設定ファイルで名前の付いた操作を行う。GUI では意味のない時は false（ほかのキーとして扱う）。
+    fn run_action(&mut self, ctx: &egui::Context, action: crate::app::Key) -> bool {
+        use crate::app::Key as A;
+        let page = self.page_height();
+        let line = self.line_height.max(8.0);
+        match action {
+            A::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            A::Help => self.show_help = true,
+            A::Up | A::Down if self.pane == Pane::Body => {
+                self.scroll_body(if action == A::Up { -line } else { line })
+            }
+            A::Up => self.move_cursor(-1),
+            A::Down => self.move_cursor(1),
+            A::PageUp => self.scroll_body(-page),
+            A::PageDown => self.scroll_body(page),
+            A::Top => self.scroll_body(f32::NEG_INFINITY),
+            A::Bottom => self.scroll_body(f32::INFINITY),
+            A::Enter if self.pane == Pane::Body => {}
+            A::Enter => self.enter(),
+            A::Back => self.back(),
+            A::SwitchFocus => {
+                if self.show_left {
+                    self.pane = match self.pane {
+                        Pane::List => Pane::Body,
+                        Pane::Body => Pane::List,
+                    };
+                }
+            }
+            A::ToggleLayout => {
+                self.show_left = !self.show_left;
+                self.pane = if self.show_left {
+                    Pane::List
+                } else {
+                    Pane::Body
+                };
+            }
+            A::SearchStart => self.focus_search = true,
+            A::SearchNext => self.step_match(true),
+            A::SearchPrev => self.step_match(false),
+            A::Grep => self.focus_grep = true,
+            A::NextPage => self.jump_page(true),
+            A::PrevPage => self.jump_page(false),
+            A::ScrollRight => self.scroll_to_x = Some(self.view_left + self.hscroll_step()),
+            A::ScrollLeft => self.scroll_to_x = Some(self.view_left - self.hscroll_step()),
+            // 画像のない文書では回さない（r は読み直しになる）
+            A::RotateRight | A::RotateLeft if self.has_images() => {
+                let turn = if action == A::RotateRight {
+                    crate::images::Turn::Right
+                } else {
+                    crate::images::Turn::Left
+                };
+                self.image_rotation = crate::images::turned(self.image_rotation, turn);
+            }
+            A::RotateRight | A::RotateLeft => return false,
+            // 端末の画像の表示方式は GUI にはない
+            A::CycleImageProtocol => return false,
+            A::Bookmarks => self.open_bookmarks(),
+            A::AddBookmark => self.add_bookmark(),
+            A::GoBookmark(n) => self.go_bookmark_number(n),
+        }
+        true
+    }
+
+    /// 1画面ぶんの高さ（少し重ねて送る）。
+    fn page_height(&self) -> f32 {
+        (self.view_height * 0.9).max(40.0)
+    }
+
+    /// 本文を縦に `dy` だけ動かす。±無限大なら先頭 / 末尾へ。
+    fn scroll_body(&mut self, dy: f32) {
+        if self.html_active() {
+            let how = if dy == f32::NEG_INFINITY {
+                html::Scroll::Top
+            } else if dy == f32::INFINITY {
+                html::Scroll::Bottom
+            } else if dy.abs() >= self.page_height() {
+                if dy < 0.0 {
+                    html::Scroll::PageUp
+                } else {
+                    html::Scroll::PageDown
+                }
+            } else {
+                html::Scroll::By(dy)
+            };
+            self.html.scroll(how);
+            return;
+        }
+        self.scroll_to_y = Some(if dy == f32::NEG_INFINITY {
+            0.0
+        } else if dy == f32::INFINITY {
+            f32::MAX
+        } else {
+            self.scroll_to_y.unwrap_or(self.view_top) + dy
+        });
+    }
+
+    /// 一覧で Enter: フォルダなら入り、ファイルなら開いて本文へ移る（端末版と同じ）。
+    fn enter(&mut self) {
+        match self.tab {
+            LeftTab::Files => {
+                let Some(i) = self.selected else {
+                    return;
+                };
+                let is_dir = self.entries.get(i).is_some_and(|e| e.is_dir);
+                self.activate(i);
+                if !is_dir {
+                    self.pane = Pane::Body;
+                }
+            }
+            LeftTab::Grep => self.pane = Pane::Body,
+            LeftTab::Bookmarks => {
+                self.bookmark_key(Key::Enter, false, false, false);
+            }
+        }
+    }
+
+    /// 戻る: 本文からは一覧へ、検索結果やブックマークからはファイル一覧へ、ファイル一覧からは親フォルダへ。
+    fn back(&mut self) {
+        if self.pane == Pane::Body && self.show_left {
+            self.pane = Pane::List;
+        } else if self.tab != LeftTab::Files {
+            self.tab = LeftTab::Files;
+        } else if let Some(parent) = self.dir.parent() {
+            let parent = parent.to_path_buf();
+            self.change_dir(parent);
         }
     }
 
@@ -1161,14 +1250,8 @@ impl Gui {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                let help = crate::config::get()
-                    .keys
-                    .label(crate::app::Key::Help)
-                    .map(|k| format!("{k} ヘルプ  "))
-                    .unwrap_or_default();
-                ui.weak(format!(
-                    "{help}↑↓ 選択  Enter 開く  Space/PgDn 送る  [ ] ページ  / 検索  n 次  b ブックマーク  W 折り返し  Q 終了"
-                ));
+                // 端末版のステータス行と同じ案内（設定ファイルのキー）
+                ui.weak(format!("{} W:折り返し", crate::config::get().keys.help()));
             });
         });
     }
@@ -1194,7 +1277,16 @@ impl Gui {
             });
             if ui
                 .selectable_label(self.tab == LeftTab::Bookmarks, "ブックマーク")
-                .on_hover_text("フォルダのブックマーク (B で一覧、Shift+B で追加、1〜9 で移動)")
+                .on_hover_text({
+                    let keys = &crate::config::get().keys;
+                    let k = |a| keys.label(a).unwrap_or_else(|| "（なし）".to_owned());
+                    format!(
+                        "フォルダのブックマーク ({} で一覧、{} で追加、{} で移動)",
+                        k(crate::app::Key::Bookmarks),
+                        k(crate::app::Key::AddBookmark),
+                        crate::help::go_bookmark_keys(keys)
+                    )
+                })
                 .clicked()
                 && self.tab != LeftTab::Bookmarks
             {
@@ -1348,6 +1440,7 @@ impl Gui {
         let style = Styles::new(ui, self.format == Some(Format::Text));
         let width = (ui.available_width() - style.scrollbar).max(100.0);
         let height = ui.available_height();
+        self.line_height = style.row;
         self.compute_layout(ui, &style, width, height);
         self.apply_resume_text();
 
@@ -1755,8 +1848,27 @@ impl eframe::App for Gui {
         self.epub_cleanup();
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.html.take_keys(raw_input);
+        // egui は Tab で入力欄やボタンへ移ってしまうので、入力中やダイアログを開いている時の
+        // ほかは先に取っておき、一覧と本文の切り替え（[keys] の switch_focus）に使う
+        let modal = self.show_help || self.confirm_url.is_some() || self.bm_name.is_some();
+        if modal || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        raw_input.events.retain(|e| match e {
+            egui::Event::Key {
+                key: Key::Tab,
+                pressed,
+                ..
+            } => {
+                if *pressed {
+                    self.held_tabs.push(Key::Tab);
+                }
+                false
+            }
+            _ => true,
+        });
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -1803,17 +1915,62 @@ impl eframe::App for Gui {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("left")
-            .resizable(true)
-            .default_size(280.0)
-            .show(ui, |ui| self.left_panel(ui));
+        let list_rect = self.show_left.then(|| {
+            egui::Panel::left("left")
+                .resizable(true)
+                .default_size(280.0)
+                .show(ui, |ui| self.left_panel(ui))
+                .response
+                .rect
+        });
         self.html_rect = None;
-        egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
+        let body_rect = egui::CentralPanel::default()
+            .show(ui, |ui| self.preview(ui))
+            .response
+            .rect;
         self.place_html(&ctx, frame);
+        self.track_pane(&ctx, list_rect, body_rect);
     }
 }
 
 impl Gui {
+    /// クリックした側にキー入力を向け、キーの効く側を細い枠で示す。
+    fn track_pane(&mut self, ctx: &egui::Context, list: Option<Rect>, body: Rect) {
+        if !self.show_left {
+            self.pane = Pane::Body;
+        }
+        if let Some(pos) = ctx.input(|i| {
+            i.pointer
+                .any_pressed()
+                .then(|| i.pointer.press_origin())
+                .flatten()
+        }) {
+            if list.is_some_and(|r| r.contains(pos)) {
+                self.pane = Pane::List;
+            } else if body.contains(pos) {
+                self.pane = Pane::Body;
+            }
+        }
+        let Some(list) = list else {
+            return;
+        };
+        let rect = match self.pane {
+            Pane::List => list,
+            Pane::Body => body,
+        };
+        let color = ctx.global_style().visuals.selection.bg_fill;
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("pane-focus"),
+        ))
+        .rect_stroke(
+            rect.shrink(1.0),
+            0.0,
+            egui::Stroke::new(2.0, color),
+            egui::StrokeKind::Inside,
+        );
+    }
+
     /// ページの中の Web のリンクを、ブラウザで開いてよいか確かめる。
     ///
     /// 行き先はページの見た目の文字ではなく本当の URL を、制御文字などを見える形にして出す。
@@ -2135,35 +2292,70 @@ fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
     std::array::from_fn(|i| corners[(i + shift) % 4])
 }
 
-/// 押されたキーが画像を回すキー（設定ファイルの rotate_right / rotate_left）なら、その向き。
-fn rotate_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::images::Turn> {
-    use crate::app::Key as Action;
-    match config_action(key, ctrl, alt, shift)? {
-        Action::RotateRight => Some(crate::images::Turn::Right),
-        Action::RotateLeft => Some(crate::images::Turn::Left),
-        _ => None,
-    }
-}
-
 /// 押されたキーに設定ファイル（[keys]）で割り当てた操作。
 fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::app::Key> {
+    lookup_action(&crate::config::get().keys, key, ctrl, alt, shift)
+}
+
+fn lookup_action(
+    keys: &crate::config::KeyMap,
+    key: Key,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<crate::app::Key> {
     use ratatui::crossterm::event::KeyModifiers;
-    let spec = key.symbol_or_name();
-    // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
-    let spec = match spec.chars().count() {
-        // egui には < > のキーがないので、US 配列・JIS 配列で共通の Shift+, と Shift+. を読み替える
-        1 if shift && key == Key::Comma => "<".to_owned(),
-        1 if shift && key == Key::Period => ">".to_owned(),
-        1 if shift => spec.to_uppercase(),
-        1 => spec.to_lowercase(),
-        _ => spec.to_owned(),
-    };
-    let binding = crate::config::KeyBinding::parse(&spec)?;
+    let code = key_code(key, shift)?;
     let mut mods = KeyModifiers::NONE;
     mods.set(KeyModifiers::CONTROL, ctrl);
     mods.set(KeyModifiers::ALT, alt);
     mods.set(KeyModifiers::SHIFT, shift);
-    crate::config::get().keys.lookup(binding.code, mods)
+    keys.lookup(code, mods)
+}
+
+/// egui のキーを、設定ファイルの書き方（端末版のキー）に読み替える。
+fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode> {
+    use ratatui::crossterm::event::KeyCode as C;
+    Some(match key {
+        Key::ArrowUp => C::Up,
+        Key::ArrowDown => C::Down,
+        Key::ArrowLeft => C::Left,
+        Key::ArrowRight => C::Right,
+        Key::PageUp => C::PageUp,
+        Key::PageDown => C::PageDown,
+        Key::Home => C::Home,
+        Key::End => C::End,
+        Key::Enter => C::Enter,
+        Key::Escape => C::Esc,
+        Key::Backspace => C::Backspace,
+        Key::Tab if shift => C::BackTab,
+        Key::Tab => C::Tab,
+        Key::Insert => C::Insert,
+        Key::Delete => C::Delete,
+        Key::Space => C::Char(' '),
+        // egui には < > のキーがないので、US 配列・JIS 配列で共通の Shift+, と Shift+. を読み替える
+        Key::Comma if shift => C::Char('<'),
+        Key::Period if shift => C::Char('>'),
+        _ => {
+            let name = key.symbol_or_name();
+            if let Some(n) = name.strip_prefix('F')
+                && let Ok(n) = n.parse::<u8>()
+            {
+                return Some(C::F(n));
+            }
+            let mut chars = name.chars();
+            let c = chars.next()?;
+            if chars.next().is_some() {
+                return None;
+            }
+            // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
+            C::Char(if shift {
+                c.to_ascii_uppercase()
+            } else {
+                c.to_ascii_lowercase()
+            })
+        }
+    })
 }
 
 fn picture_size(px: [usize; 2], ppp: f32, max_w: f32, max_h: f32) -> Vec2 {
@@ -2238,12 +2430,54 @@ mod tests {
 
     #[test]
     fn rotate_keys_follow_the_config() {
-        use crate::images::Turn;
-        assert_eq!(rotate_key(Key::R, false, false, false), Some(Turn::Right));
-        assert_eq!(rotate_key(Key::R, false, false, true), Some(Turn::Left));
+        use crate::app::Key as Action;
+        let keys = crate::config::KeyMap::default();
+        let at = |key, ctrl, shift| lookup_action(&keys, key, ctrl, false, shift);
+        assert_eq!(at(Key::R, false, false), Some(Action::RotateRight));
+        assert_eq!(at(Key::R, false, true), Some(Action::RotateLeft));
         // Ctrl+R は再読み込みのまま
-        assert_eq!(rotate_key(Key::R, true, false, false), None);
-        assert_eq!(rotate_key(Key::J, false, false, false), None);
+        assert_eq!(at(Key::R, true, false), None);
+    }
+
+    #[test]
+    fn all_actions_follow_the_config() {
+        use crate::app::Key as Action;
+        let keys = crate::config::KeyMap::default();
+        let at = |key, shift| lookup_action(&keys, key, false, false, shift);
+        assert_eq!(at(Key::J, false), Some(Action::Down));
+        assert_eq!(at(Key::ArrowUp, false), Some(Action::Up));
+        assert_eq!(at(Key::Space, false), Some(Action::PageDown));
+        assert_eq!(at(Key::G, true), Some(Action::Bottom));
+        assert_eq!(at(Key::Tab, false), Some(Action::SwitchFocus));
+        assert_eq!(at(Key::V, false), Some(Action::ToggleLayout));
+        assert_eq!(at(Key::Slash, false), Some(Action::SearchStart));
+        assert_eq!(at(Key::N, true), Some(Action::SearchPrev));
+        assert_eq!(at(Key::F, true), Some(Action::Grep));
+        assert_eq!(at(Key::CloseBracket, false), Some(Action::NextPage));
+        assert_eq!(at(Key::Comma, true), Some(Action::ScrollLeft));
+        assert_eq!(at(Key::Escape, false), Some(Action::Quit));
+        assert_eq!(at(Key::Num3, false), Some(Action::GoBookmark(3)));
+        assert_eq!(at(Key::W, false), None);
+
+        // 割り当てを変えると GUI でも変わる（less のように b で戻すなど）
+        let (config, warnings) = crate::config::parse(
+            "[keys]\npage_up = [\"b\", \"PageUp\"]\nbookmarks = \"A-b\"\ndown = \"C-n\"\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let k = &config.keys;
+        assert_eq!(
+            lookup_action(k, Key::B, false, false, false),
+            Some(Action::PageUp)
+        );
+        assert_eq!(
+            lookup_action(k, Key::B, false, true, false),
+            Some(Action::Bookmarks)
+        );
+        assert_eq!(
+            lookup_action(k, Key::N, true, false, false),
+            Some(Action::Down)
+        );
+        assert_eq!(lookup_action(k, Key::J, false, false, false), None);
     }
 
     #[test]

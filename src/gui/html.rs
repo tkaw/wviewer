@@ -199,6 +199,9 @@ fn wayland_reason() -> String {
 /// ページの送り方。
 #[derive(Clone, Copy)]
 pub enum Scroll {
+    /// 縦にこれだけ動かす（下が正）
+    #[cfg_attr(not(feature = "html"), allow(dead_code))]
+    By(f32),
     PageDown,
     PageUp,
     Top,
@@ -579,7 +582,12 @@ mod imp {
         }
 
         pub fn scroll(&self, how: Scroll) {
+            let by;
             self.eval(match how {
+                Scroll::By(dy) => {
+                    by = format!("window.scrollBy(0, {dy})");
+                    &by
+                }
                 Scroll::PageDown => "window.scrollBy(0, window.innerHeight * 0.9)",
                 Scroll::PageUp => "window.scrollBy(0, -window.innerHeight * 0.9)",
                 Scroll::Top => "window.scrollTo(0, 0)",

@@ -48,6 +48,8 @@ impl Gui {
             ..BookmarkTab::default()
         };
         self.tab = LeftTab::Bookmarks;
+        self.show_left = true;
+        self.pane = super::Pane::List;
     }
 
     /// いまのフォルダを加える（名前を聞く）。
@@ -189,7 +191,10 @@ impl Gui {
         ui.horizontal(|ui| {
             if ui
                 .button("＋ このフォルダ")
-                .on_hover_text("いまのフォルダをブックマークに加える (Shift+B / Insert)")
+                .on_hover_text(format!(
+                    "いまのフォルダをブックマークに加える ({} / Insert)",
+                    add_key()
+                ))
                 .clicked()
             {
                 self.add_bookmark();
@@ -244,9 +249,12 @@ impl Gui {
         let matches = self.bookmark_matches();
         if matches.is_empty() {
             ui.weak(if self.bookmarks.items().is_empty() {
-                "ブックマークはありません。\n「＋ このフォルダ」か Shift+B で、いまのフォルダを加えます。"
+                format!(
+                    "ブックマークはありません。\n「＋ このフォルダ」か {} で、いまのフォルダを加えます。",
+                    add_key()
+                )
             } else {
-                "一致するものはありません"
+                "一致するものはありません".to_owned()
             });
             return;
         }
@@ -376,4 +384,12 @@ impl Gui {
             None => {}
         }
     }
+}
+
+/// いまのフォルダを加えるキー（設定ファイルの add_bookmark）。
+fn add_key() -> String {
+    crate::config::get()
+        .keys
+        .label(crate::app::Key::AddBookmark)
+        .unwrap_or_else(|| "Insert".to_owned())
 }
