@@ -11,6 +11,7 @@ use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
 use crate::positions::{Position, Positions};
 use crate::preview_cache::{Preview, PreviewCache};
+use crate::syntax::Highlighter;
 
 /// ファイルを選んだ後、読み込みが終わるのを待つ時間。これより速く読めるファイルは
 /// 「読み込み中」を挟まずに表示する。テストでは読み終わるまで待つ。
@@ -70,6 +71,8 @@ pub struct App {
     /// 表示中の文書の画像
     pub images: Images,
     pub image_slots: Vec<ImageSlot>,
+    /// ソースコードの色付け（テキストで、言語が分かる時だけ）
+    pub syntax: Option<Highlighter>,
     /// 一時的なメッセージ（エラーなど）
     pub message: String,
     pub quit: bool,
@@ -176,6 +179,7 @@ impl App {
             height: 0,
             images: Images::new(None),
             image_slots: Vec::new(),
+            syntax: None,
             message: String::new(),
             quit: false,
             loader: Loader::new(),
@@ -271,6 +275,7 @@ impl App {
         self.encoding = None;
         self.message.clear();
         self.image_slots.clear();
+        self.syntax = None;
         self.images.set(Vec::new());
         self.loading = None;
         self.loader.cancel();
@@ -335,6 +340,7 @@ impl App {
         self.format = Some(p.format);
         self.encoding = p.encoding;
         self.complete = true;
+        self.start_syntax();
         self.search.current = None;
         if p.query == self.search.query {
             self.search.matches = p.matches;
@@ -353,6 +359,13 @@ impl App {
             self.loader.request(path);
         }
         let mut changed = self.wait_loading(Duration::ZERO);
+        // 色なしで見せた所が色付けできるようになった
+        if let Some(h) = &mut self.syntax
+            && h.ready()
+        {
+            h.clear_waiting();
+            changed = true;
+        }
         let had_hits = !self.grep.hits.is_empty();
         if self.grep.poll(Duration::ZERO) {
             changed = true;
@@ -364,9 +377,22 @@ impl App {
         changed
     }
 
-    /// 裏で何か進めているか（読み込み中か、横断検索中か）。
+    /// 裏で何か進めているか（読み込み中か、横断検索中か、色付けのために読み進めているか）。
     pub fn busy(&self) -> bool {
-        self.loading.is_some() || self.grep.searching()
+        self.loading.is_some()
+            || self.grep.searching()
+            || self.syntax.as_ref().is_some_and(Highlighter::waiting)
+    }
+
+    /// 読み終えたテキストに、言語が分かれば色を付け始める（設定で切れる）。
+    fn start_syntax(&mut self) {
+        self.syntax = None;
+        if !crate::config::get().syntax_highlight || self.format != Some(Format::Text) {
+            return;
+        }
+        if let Some(path) = &self.preview_path {
+            self.syntax = Highlighter::new(path, self.preview_lines.iter());
+        }
     }
 
     /// 読み込みが終わるまで、最大 `timeout` 待つ。途中経過も取り込む。表示が変わったら true。
@@ -390,8 +416,12 @@ impl App {
                         Ok(loaded) => {
                             self.show(loaded);
                             self.complete = true;
+                            self.start_syntax();
                         }
-                        Err(e) => self.preview_lines = vec![e].into(),
+                        Err(e) => {
+                            self.syntax = None;
+                            self.preview_lines = vec![e].into();
+                        }
                     }
                 }
             }
@@ -706,6 +736,7 @@ impl App {
 
     /// 読み込んだ文書を表示する。途中経過の後で呼ばれても、スクロール位置はそのまま。
     fn show(&mut self, loaded: Loaded) {
+        self.syntax = None;
         self.preview_lines = loaded.rendered.lines;
         self.page_starts = loaded.rendered.page_starts;
         self.image_slots = loaded.rendered.images;
@@ -784,7 +815,13 @@ impl App {
                 Some(_) => String::new(),
                 None => format!(" {}行", self.preview_lines.len()),
             };
-            parts.push(format!("{}{encoding}{lines}{image_mode}", format.label()));
+            // 色付けしている時は、テキストの代わりに言語の名前を出す
+            let label = self
+                .syntax
+                .as_ref()
+                .and_then(Highlighter::name)
+                .unwrap_or(format.label());
+            parts.push(format!("{label}{encoding}{lines}{image_mode}"));
         }
         match self.loading {
             Some(Some((done, total))) => parts.push(format!("読み込み中 {done}/{total}ページ")),

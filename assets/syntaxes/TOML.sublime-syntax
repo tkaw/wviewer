@@ -1,0 +1,131 @@
+%YAML 1.2
+---
+# wviewer の色付け用の TOML（キー・表の見出し・文字列・数・真偽値・日時・コメント）
+name: TOML
+file_extensions: [toml, Cargo.lock, Pipfile, poetry.lock, uv.lock]
+scope: source.toml
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: '^\s*(\[\[)([^\]]*)(\]\])'
+      captures:
+        1: punctuation.definition.table.array.toml
+        2: entity.name.section.toml
+        3: punctuation.definition.table.array.toml
+    - match: '^\s*(\[)([^\]]*)(\])'
+      captures:
+        1: punctuation.definition.table.toml
+        2: entity.name.section.toml
+        3: punctuation.definition.table.toml
+    - match: '(?=[A-Za-z0-9_"''-])'
+      push: key
+    - include: values
+  key:
+    - match: '[A-Za-z0-9_-]+'
+      scope: variable.other.key.toml
+    - match: '"'
+      scope: punctuation.definition.string.begin.toml
+      push: basic-string-key
+    - match: "'[^']*'"
+      scope: variable.other.key.toml
+    - match: '\.'
+      scope: punctuation.separator.toml
+    - match: '='
+      scope: keyword.operator.assignment.toml
+      set: value
+    - match: '$'
+      pop: true
+  basic-string-key:
+    - meta_scope: variable.other.key.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"'
+      pop: true
+  value:
+    - match: '(?=\S)'
+      set: [after-value, one-value]
+  one-value:
+    - include: values
+    - match: '(?=\S)'
+      pop: true
+    - match: '$'
+      pop: true
+  after-value:
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: '$'
+      pop: true
+  values:
+    - match: '"""'
+      scope: punctuation.definition.string.begin.toml
+      push: ml-basic-string
+    - match: "'''"
+      scope: punctuation.definition.string.begin.toml
+      push: ml-literal-string
+    - match: '"'
+      scope: punctuation.definition.string.begin.toml
+      push: basic-string
+    - match: "'"
+      scope: punctuation.definition.string.begin.toml
+      push: literal-string
+    - match: '\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(\.\d+)?'
+      scope: constant.other.datetime.toml
+    - match: '\b(true|false)\b'
+      scope: constant.language.boolean.toml
+    - match: '[+-]?(inf|nan)\b|0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|[+-]?\d[\d_]*(\.[\d_]+)?([eE][+-]?\d+)?'
+      scope: constant.numeric.toml
+    - match: '\['
+      scope: punctuation.section.array.begin.toml
+      push: array
+    - match: '\{'
+      scope: punctuation.section.table.inline.begin.toml
+      push: inline-table
+  array:
+    - match: '\]'
+      scope: punctuation.section.array.end.toml
+      pop: true
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: ','
+      scope: punctuation.separator.array.toml
+    - include: values
+  inline-table:
+    - match: '\}'
+      scope: punctuation.section.table.inline.end.toml
+      pop: true
+    - match: ','
+      scope: punctuation.separator.table.inline.toml
+    - match: '[A-Za-z0-9_-]+(?=\s*[=.])'
+      scope: variable.other.key.toml
+    - match: '='
+      scope: keyword.operator.assignment.toml
+    - include: values
+  basic-string:
+    - meta_scope: string.quoted.double.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '$'
+      pop: true
+  literal-string:
+    - meta_scope: string.quoted.single.toml
+    - match: "'"
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '$'
+      pop: true
+  ml-basic-string:
+    - meta_scope: string.quoted.triple.double.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"""'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+  ml-literal-string:
+    - meta_scope: string.quoted.triple.single.toml
+    - match: "'''"
+      scope: punctuation.definition.string.end.toml
+      pop: true

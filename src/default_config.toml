@@ -24,6 +24,9 @@ image = "auto"
 # ファイルごとに最後に読んだ位置（スクロール位置、PDF のページなど）を覚え、次に開いた時にそこから表示する
 # 覚えた位置は ~/.local/state/wviewer/positions.tsv（Windows は %LOCALAPPDATA%\wviewer\positions.tsv）
 remember_position = true
+# ソースコードや設定ファイル（.rs .py .js .c .go .toml .json .yaml .sh など）に色を付ける。
+# 2 MiB を超えるファイルと、1行が 10,000 バイトを超えるファイルには付けません
+syntax_highlight = true
 
 [colors]
 # 色は "red"、"light blue"、"dark gray" などの名前、"#rrggbb"、0〜255 の番号で書けます
@@ -38,6 +41,16 @@ status_bg = "gray"
 # 検索で一致した部分
 match_fg = "black"
 match_bg = "yellow"
+# ソースコードの色: コメント、文字列、数や定数、予約語、型、関数名やキー、タグや見出し、差分の追加行と削除行
+syntax_comment = "dark gray"
+syntax_string = "green"
+syntax_constant = "magenta"
+syntax_keyword = "yellow"
+syntax_type = "cyan"
+syntax_function = "blue"
+syntax_tag = "blue"
+syntax_inserted = "green"
+syntax_deleted = "red"
 
 [keys]
 # 1つの操作に複数のキーを割り当てられます。書いた操作は既定のキーを置き換えます。

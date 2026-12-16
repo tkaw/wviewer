@@ -45,11 +45,18 @@ wviewer は、すぐに起動し、大きなファイルでも最初の画面を
   - **表**（CSV、TSV、Excel）も、全セルの文字を 1 つの文字列と位置（4 バイト。そのため 1 つの表は 4 GiB まで）で持ちます。
     40 MB の CSV で最大メモリは 135 MB です（セルごとに文字列を持っていた時は 522 MB）。
   - Excel（.xlsx）は、シート全体のセルの表を作らずに、セルを読みながら表に足します。20 万行で最大 64 MB → 27 MB です。
-- **プログラムの大きさ**: Linux x86-64 の TUI 版（musl）は 9.8 MiB（10,295,008 バイト）のファイル一つです。
-  GUI 版（glibc）は 19.6 MiB（20,564,312 バイト）で、同梱の `libpdfium.so` が 7.9 MiB あります。
+- **プログラムの大きさ**: Linux x86-64 の TUI 版（musl）は 10.4 MiB（10,926,048 バイト）のファイル一つです。
+  GUI 版（glibc）は 20.3 MiB（21,322,280 バイト）で、同梱の `libpdfium.so` が 7.9 MiB あります。
+  ソースコードの色付けでそれぞれ 0.5 MiB 増えました（直前は 9.9 MiB と 19.8 MiB）。言語の定義が 0.15 MiB、残りが syntect とその正規表現です。
   TUI 版のコードの約 3 分の 1 は PDF の読み込み（pdf_oxide）で、次が Rust の標準ライブラリと画像の読み込みです。
   PDF の読み込みが使うライブラリ（正規表現、フォント、暗号の解除など）はサイズ優先、ほかは速さ優先で最適化し、
   プログラム全体のリンク時最適化（`lto = "fat"`）と合わせて、文書・画像の読み込み時間を変えずに 10.7 MiB から 9.8 MiB にしました。
+- **ソースコードの色付け**（2026-12-16 に、入れる前と後を同じ日に交互に測りました。この日は表の日よりマシンが遅めでした）:
+  4 KB の Rust のファイルで最初の画面は 17〜19 ms（入れる前は 16〜20 ms）、メモリは 6 MB（5 MB）、
+  1.9 MB のファイルで 28〜41 ms（26〜33 ms）、10 MB（7 MB）です。PageDown は 6〜8 ms のままです。
+  言語の選択と正規表現の組み立ては裏のスレッドで行うので、最初の画面はそれを待ちません
+  （画面の側で組み立てると 4 KB のファイルで 135 ms かかりました）。裏のスレッドは 1 秒に約 0.5 MB 読むので、
+  1.9 MB のファイルの末尾へ飛ぶと、約 4 秒以内に色が付きます。ほかの形式の速さは変わりません。
 - **GUI 版**は起動から 90〜125 ms でウィンドウが出ます。メモリは Xvfb 上で 128 MB（PDF のページ表示中は 170 MB）で、
   そのうち約 70 MB はこの仮想マシンのソフトウェア OpenGL（Mesa llvmpipe）です。GPU のドライバでは変わります。
 - glibc 版は musl 版より大きなファイルを速く読みます（CSV 40 MB で 1.36 秒、Excel 0.57 秒、PDF 0.43 秒）。
@@ -198,6 +205,26 @@ path = 'D:\Documents'   # ' で囲むと \ をそのまま書ける
 覚えた位置は `~/.local/state/wviewer/positions.tsv`（`$XDG_STATE_HOME` があればその下、Windows は `%LOCALAPPDATA%\wviewer\positions.tsv`）に、
 新しく読んだものから 1,000 件まで保存します。読んだ文書の場所の一覧なので、自分だけが読めるように保存します（Linux・macOS では 0600）。
 覚えないようにするには、設定の `remember_position = false` にします。
+
+### ソースコードの色付け
+
+ソースコードや設定ファイルは、TUI・GUI の両方で色を付けて表示します。コメント、文字列、数や定数、予約語、型、
+関数名やキー、タグや見出し、差分の追加行と削除行を色分けします。
+
+- 言語: C、C++、C#、Go、Java、JavaScript、JSON、Lua、Perl、PHP、Python、Ruby、Rust、SQL、
+  シェルスクリプト（bash、zsh など）、Windows のバッチファイル、CSS、HTML、XML、YAML、TOML、Java の properties、Makefile、差分（diff）。
+  ファイル名と拡張子で言語を選び、分からなければ 1 行目（`#!/bin/sh` や `<?xml` など）で選びます。
+  ほかのテキスト（.txt やログ）は色なしのまま、Markdown はこれまでどおり整形して表示します。
+- 色を付けるのは画面に見えている行だけです。前の方から続くコメントや文字列も正しく色分けできるよう、
+  裏のスレッドがファイルの頭から読み進めます。そこまで読み終えていない所（大きなファイルで末尾へ飛んだ直後など）は、
+  しばらく色なしで表示します（1 秒に約 0.5 MB 読みます）。
+- 2 MiB を超えるファイルと、1 行が 10,000 バイトを超える行のあるファイル（圧縮した JavaScript など）には、画面を待たせないよう色を付けません。
+- ステータス行には「テキスト」の代わりに言語の名前を出します。
+- TUI 版は端末の 16 色を使うので、端末の配色に合います。色は `[colors]` の `syntax_comment`、`syntax_string`、`syntax_constant`、
+  `syntax_keyword`、`syntax_type`、`syntax_function`、`syntax_tag`、`syntax_inserted`、`syntax_deleted` で変えられます。
+  色付けをやめるには `[display]` の `syntax_highlight = false` にします。GUI 版は暗い配色と明るい配色それぞれに合う色を使います。
+- 言語の定義は Sublime Text のもので、[syntect](https://github.com/trishume/syntect) で読みます。
+  プログラムを小さく保つため、よく使う言語だけを入れています（[速さと大きさ](#速さと大きさ)）。TOML は wviewer 独自の定義です。
 
 ## 設定ファイル
 
@@ -383,6 +410,9 @@ tmux の中では、画像の表示がうまくいかないことがあります
 ## ライセンス
 
 [MIT License](LICENSE) です。
+
+ソースコードの色付けに使う言語の定義は [sublimehq/Packages](https://github.com/sublimehq/Packages) のものです
+（syntect に同梱のもの。「複製・使用・改変・販売・配布を許諾する」という緩いライセンスです）。
 
 GUI 版の配布物に同梱している pdfium（[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries)）は、
 それ自身のライセンスに従います（同梱の `LICENSE-pdfium.txt` を見てください）。

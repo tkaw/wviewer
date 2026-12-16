@@ -47,12 +47,19 @@ Your numbers will differ with the machine and the disk.
     A 40 MB CSV peaks at 135 MB (522 MB with one string per cell).
   - Excel (.xlsx) sheets are built while the cells are read, without first making a grid of the whole sheet:
     200,000 rows peak at 27 MB instead of 64 MB.
-- **Program size**: the TUI build for Linux x86-64 (musl) is 9.8 MiB (10,295,008 bytes), as one file.
-  The GUI build (glibc) is 19.6 MiB (20,564,312 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
+- **Program size**: the TUI build for Linux x86-64 (musl) is 10.4 MiB (10,926,048 bytes), as one file.
+  The GUI build (glibc) is 20.3 MiB (21,322,280 bytes), plus 7.9 MiB for the bundled `libpdfium.so`.
+  Source code colors added 0.5 MiB to each (it was 9.9 MiB and 19.8 MiB just before): the language definitions are 0.15 MiB, syntect and its regular expressions the rest.
   About a third of the TUI's code is the PDF reader (pdf_oxide), then the Rust standard library and the image decoders.
   The libraries that the PDF reader uses (regular expressions, fonts, decryption and so on) are optimized for size,
   everything else for speed; with whole-program link-time optimization (`lto = "fat"`) this cut the TUI build
   from 10.7 MiB to 9.8 MiB with no change in load times for documents or images.
+- **Source code colors** (2026-12-16, before and after measured alternately on the same day; that day the machine was slower than in the table):
+  a 4 KB Rust file shows its first screen in 17-19 ms (16-20 ms before) with 6 MB of memory (5 MB),
+  and a 1.9 MB one in 28-41 ms (26-33 ms) with 10 MB (7 MB). A PageDown still takes 6-8 ms.
+  Languages are chosen and their regular expressions are built in a background thread, so the first screen does not wait for them
+  (built on the screen's own thread, the 4 KB file took 135 ms). The background thread reads about 0.5 MB a second:
+  after jumping to the end of the 1.9 MB file, the colors appear within about 4 seconds. Other formats are unchanged.
 - **GUI**: the window appears 90-125 ms after start. It uses 128 MB (170 MB showing a PDF page) under Xvfb,
   of which about 70 MB is the software OpenGL driver (Mesa llvmpipe) of this virtual machine; with a GPU driver it differs.
 - The glibc build loads large files faster than the musl build (CSV 40 MB 1.36 s, Excel 0.57 s, PDF 0.43 s),
@@ -202,6 +209,27 @@ A file you leave at the top is forgotten. When opened from the cross-file search
 Positions are saved to `~/.local/state/wviewer/positions.tsv` (under `$XDG_STATE_HOME` if set; `%LOCALAPPDATA%\wviewer\positions.tsv` on Windows),
 keeping up to the 1,000 most recently read files. Since it is a list of where your documents are, only you can read it (0600 on Linux and macOS).
 To turn this off, set `remember_position = false` in the config.
+
+### Source code in color
+
+Source code and config files are shown in color in both the TUI and the GUI: comments, strings, numbers and constants,
+keywords, types, function names and keys, tags and headings, and added and removed lines of a diff.
+
+- Languages: C, C++, C#, Go, Java, JavaScript, JSON, Lua, Perl, PHP, Python, Ruby, Rust, SQL,
+  shell scripts (bash, zsh and others), Windows batch files, CSS, HTML, XML, YAML, TOML, Java properties, Makefile and diff.
+  The language is chosen from the file name and extension, then from the first line (such as `#!/bin/sh` or `<?xml`).
+  Other text (.txt, logs) stays plain, and Markdown keeps its own formatting.
+- Only the lines on the screen are colored. So that a comment or string that started further up is still colored correctly,
+  a background thread reads the file from the top. Until it gets there (for example right after jumping to the end of a large file),
+  those lines are shown without color; it reads about 0.5 MB a second.
+- Files over 2 MiB, and files with a line longer than 10,000 bytes (such as minified JavaScript), are not colored, so the screen never has to wait.
+- The status line shows the language name in place of "テキスト" (text).
+- The TUI uses the terminal's own 16 colors, so it follows your terminal's theme.
+  Change them under `[colors]` (`syntax_comment`, `syntax_string`, `syntax_constant`, `syntax_keyword`, `syntax_type`,
+  `syntax_function`, `syntax_tag`, `syntax_inserted`, `syntax_deleted`), or turn coloring off with `syntax_highlight = false` under `[display]`.
+  The GUI has its own colors for its dark and light themes.
+- The language definitions are those of Sublime Text, read with [syntect](https://github.com/trishume/syntect).
+  Only common languages are built in, to keep the program small (see [Speed and size](#speed-and-size)); TOML uses wviewer's own definition.
 
 ## Configuration
 
@@ -388,6 +416,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). The safety policy and
 ## License
 
 [MIT License](LICENSE).
+
+The language definitions for source code colors come from [sublimehq/Packages](https://github.com/sublimehq/Packages)
+(as bundled with syntect; permissive license: "Permission to copy, use, modify, sell and distribute this software is granted").
 
 The pdfium bundled with the GUI builds ([bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries))
 is under its own license (see the bundled `LICENSE-pdfium.txt`).

@@ -26,6 +26,7 @@ use eframe::egui::{
 use crate::grep::Grep;
 use crate::loader::Format;
 use crate::positions::{Position, Positions};
+use crate::syntax::{self, Highlighter};
 use view::{Kind, View};
 use worker::{Update, Worker};
 
@@ -143,6 +144,8 @@ struct Gui {
     path: Option<PathBuf>,
     format: Option<Format>,
     view: Arc<View>,
+    /// ソースコードの色付け（テキストで、言語が分かる時だけ）
+    syntax: Option<Highlighter>,
     /// 文書が差し替わるたびに増やす（項目の位置や画像を作り直す目印）
     generation: u64,
     /// 読み込み中なら Some（ページ単位なら進み具合つき）
@@ -243,6 +246,7 @@ impl Gui {
             path: None,
             format: None,
             view: Arc::new(View::default()),
+            syntax: None,
             generation: 0,
             loading: None,
             error: None,
@@ -444,6 +448,7 @@ impl Gui {
 
     fn set_view_empty(&mut self) {
         self.view = Arc::new(View::default());
+        self.syntax = None;
         self.generation += 1;
         self.textures.clear();
         self.scroll_to_y = Some(0.0);
@@ -454,6 +459,7 @@ impl Gui {
     fn set_view(&mut self, format: Format, view: Arc<View>, fresh: bool) {
         self.format = Some(format);
         self.view = view;
+        self.start_syntax();
         self.generation += 1;
         self.textures.clear();
         // ページ表示の PDF は、文字を読み終えても位置を変えない
@@ -463,6 +469,26 @@ impl Gui {
         self.rematch();
         self.open_pdf_if_needed();
         self.apply_jump();
+    }
+
+    /// テキストで言語が分かれば、色を付け始める（設定で切れる）。項目がすべて本文の行の時だけ
+    /// （項目の番号が行の番号になる）。
+    fn start_syntax(&mut self) {
+        self.syntax = None;
+        if !crate::config::get().syntax_highlight || self.format != Some(Format::Text) {
+            return;
+        }
+        let Some(path) = &self.path else {
+            return;
+        };
+        let view = &self.view;
+        if view.items.iter().all(|i| matches!(i.kind, Kind::Text(_))) {
+            let lines = view.items.iter().map(|i| match &i.kind {
+                Kind::Text(s) => s.as_str(),
+                _ => "",
+            });
+            self.syntax = Highlighter::new(path, lines);
+        }
     }
 
     /// 文字の表示で、前に読んでいた行が読めたら、そこへ移る。
@@ -1082,6 +1108,9 @@ impl Gui {
                 }
             } else if self.html_active() {
                 ui.label("HTML");
+            } else if let Some(name) = self.syntax.as_ref().and_then(Highlighter::name) {
+                // 色付けしている時は、テキストの代わりに言語の名前を出す
+                ui.label(name);
             } else if let Some(f) = self.format {
                 ui.label(f.label());
             }
@@ -1338,6 +1367,9 @@ impl Gui {
             area = area.horizontal_scroll_offset(x.max(0.0));
         }
         let wrap = self.wrap_active();
+        if let Some(h) = &mut self.syntax {
+            h.clear_waiting();
+        }
         let out = area.show_viewport(ui, |ui, viewport| {
             // 折り返す時も、画面より広い表は横へスクロールして見る
             let content_w = if wrap {
@@ -1370,6 +1402,10 @@ impl Gui {
             }
             self.layout.tops = tops;
         });
+        // 裏で読み終えていない所を色なしで描いたら、少し後で描き直す
+        if self.syntax.as_ref().is_some_and(Highlighter::waiting) {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
         self.view_top = out.state.clamped_offset().y;
         self.view_height = out.inner_rect.height();
         self.view_left = out.state.clamped_offset().x;
@@ -1430,14 +1466,21 @@ impl Gui {
             tops.push(y);
             y += match &item.kind {
                 Kind::Text(s) if wrap && !s.is_empty() => {
-                    let job = text_job(s, &style.body, ui.visuals().text_color(), width, None);
+                    let job = text_job(
+                        s,
+                        &style.body,
+                        ui.visuals().text_color(),
+                        width,
+                        None,
+                        (&[], false),
+                    );
                     ui.fonts_mut(|f| f.layout_job(job)).size().y
                 }
                 Kind::Text(_) => style.row,
                 Kind::Gap => style.row * 0.6,
                 Kind::Heading(level, s) => {
                     let font = style.heading(*level);
-                    let job = text_job(s, &font, Color32::WHITE, width, None);
+                    let job = text_job(s, &font, Color32::WHITE, width, None, (&[], false));
                     ui.fonts_mut(|f| f.layout_job(job)).size().y + style.row * 0.4
                 }
                 Kind::PageTitle(_) => style.row * 1.8,
@@ -1498,12 +1541,22 @@ impl Gui {
         match &item.kind {
             Kind::Text(s) => {
                 let wrap = self.wrap_active();
+                let get = |k: usize| match &view.items.get(k)?.kind {
+                    Kind::Text(s) => Some(s.as_str()),
+                    _ => None,
+                };
+                let colors = self
+                    .syntax
+                    .as_mut()
+                    .and_then(|h| h.line(i, &get))
+                    .unwrap_or_default();
                 let job = text_job(
                     s,
                     &style.body,
                     visuals.text_color(),
                     if wrap { rect.width() } else { f32::INFINITY },
                     query,
+                    (colors, visuals.dark_mode),
                 );
                 let label = Label::new(job).selectable(true).wrap_mode(if wrap {
                     TextWrapMode::Wrap
@@ -1519,6 +1572,7 @@ impl Gui {
                     visuals.strong_text_color(),
                     rect.width(),
                     query,
+                    (&[], false),
                 );
                 let r = rect.shrink2(vec2(0.0, style.row * 0.2));
                 put_left(
@@ -1970,27 +2024,53 @@ fn put_left(ui: &mut Ui, rect: Rect, widget: impl egui::Widget) {
 }
 
 /// 1行分の文字の組み方。`mark` があれば、その語に背景色を付ける。
+/// `colors` はソースコードの色の範囲（色付けしない時は空）と、暗いテーマか。
 fn text_job(
     s: &str,
     font: &FontId,
     color: Color32,
     width: f32,
     mark: Option<(&str, Color32)>,
+    colors: (&[syntax::Span], bool),
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
-    let plain = TextFormat::simple(font.clone(), color);
     let ranges = mark.map(|(q, _)| match_ranges(s, q)).unwrap_or_default();
-    let mut pos = 0;
-    for (start, end) in ranges {
-        job.append(&s[pos..start], 0.0, plain.clone());
-        let mut marked = TextFormat::simple(font.clone(), Color32::BLACK);
-        marked.background = mark.map(|m| m.1).unwrap_or_default();
-        job.append(&s[start..end], 0.0, marked);
-        pos = end;
+    if ranges.is_empty() && colors.0.is_empty() {
+        job.append(s, 0.0, TextFormat::simple(font.clone(), color));
+        return job;
     }
-    job.append(&s[pos..], 0.0, plain);
+    // 色の範囲を、検索の一致と重ねて区切る（一致の所は一致の色が勝つ）
+    for (start, end, class, marked) in syntax::segments(s.len(), colors.0, &ranges) {
+        let format = if marked {
+            let mut f = TextFormat::simple(font.clone(), Color32::BLACK);
+            f.background = mark.map(|m| m.1).unwrap_or_default();
+            f
+        } else {
+            let c = class.map_or(color, |c| syntax_color(c, colors.1));
+            TextFormat::simple(font.clone(), c)
+        };
+        job.append(&s[start..end], 0.0, format);
+    }
     job
+}
+
+/// GUI でのソースコードの色。暗いテーマと明るいテーマで変える。
+fn syntax_color(class: syntax::Class, dark: bool) -> Color32 {
+    use syntax::Class::*;
+    let (d, l) = match class {
+        Comment => ((128, 134, 145), (106, 115, 125)),
+        String => ((152, 195, 121), (3, 47, 98)),
+        Constant => ((209, 154, 102), (0, 92, 197)),
+        Keyword => ((198, 120, 221), (215, 58, 73)),
+        Type => ((229, 192, 123), (111, 66, 193)),
+        Function => ((97, 175, 239), (111, 66, 193)),
+        Tag => ((224, 108, 117), (34, 134, 58)),
+        Inserted => ((152, 195, 121), (34, 134, 58)),
+        Deleted => ((224, 108, 117), (179, 29, 40)),
+    };
+    let (r, g, b) = if dark { d } else { l };
+    Color32::from_rgb(r, g, b)
 }
 
 /// 大文字小文字を区別せずに `q` が現れる範囲（バイト位置）。

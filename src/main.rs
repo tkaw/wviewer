@@ -15,6 +15,7 @@ mod positions;
 mod preview_cache;
 mod private;
 mod sanitize;
+mod syntax;
 mod tempdir;
 mod ui;
 mod width;
