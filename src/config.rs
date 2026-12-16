@@ -37,6 +37,8 @@ pub struct Config {
     pub image: ImageMode,
     /// ファイルごとに最後に読んだ位置を覚え、次に開いた時にそこから見せる
     pub remember_position: bool,
+    /// テキストで言語が分かるファイル（ソースコード・設定ファイル）に色を付ける
+    pub syntax_highlight: bool,
 }
 
 impl Default for Config {
@@ -51,6 +53,7 @@ impl Default for Config {
             ambiguous_wide: false,
             image: ImageMode::Auto,
             remember_position: true,
+            syntax_highlight: true,
         }
     }
 }
@@ -77,6 +80,32 @@ pub struct Colors {
     pub status_bg: Color,
     pub match_fg: Color,
     pub match_bg: Color,
+    /// ソースコードの色（`syntax::Class` の順）
+    pub syntax: [Color; 9],
+}
+
+/// ソースコードの色の、設定での名前（`syntax::Class::ALL` の順）。
+pub const SYNTAX_COLOR_NAMES: [&str; 9] = [
+    "syntax_comment",
+    "syntax_string",
+    "syntax_constant",
+    "syntax_keyword",
+    "syntax_type",
+    "syntax_function",
+    "syntax_tag",
+    "syntax_inserted",
+    "syntax_deleted",
+];
+
+impl Colors {
+    /// ソースコードの色の種類 `class` の色。
+    pub fn syntax(&self, class: crate::syntax::Class) -> Color {
+        let i = crate::syntax::Class::ALL
+            .iter()
+            .position(|&c| c == class)
+            .unwrap_or(0);
+        self.syntax[i]
+    }
 }
 
 impl Default for Colors {
@@ -91,6 +120,17 @@ impl Default for Colors {
             status_bg: Color::Gray,
             match_fg: Color::Black,
             match_bg: Color::Yellow,
+            syntax: [
+                Color::DarkGray,
+                Color::Green,
+                Color::Magenta,
+                Color::Yellow,
+                Color::Cyan,
+                Color::Blue,
+                Color::Blue,
+                Color::Green,
+                Color::Red,
+            ],
         }
     }
 }
@@ -219,6 +259,7 @@ struct RawDisplay {
     ambiguous_wide: Option<bool>,
     image: Option<String>,
     remember_position: Option<bool>,
+    syntax_highlight: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -269,6 +310,9 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     if let Some(v) = d.remember_position {
         config.remember_position = v;
     }
+    if let Some(v) = d.syntax_highlight {
+        config.syntax_highlight = v;
+    }
     if let Some(v) = d.image {
         match parse_image_mode(&v) {
             Some(mode) => config.image = mode,
@@ -304,6 +348,13 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             "status_bg" => &mut c.status_bg,
             "match_fg" => &mut c.match_fg,
             "match_bg" => &mut c.match_bg,
+            _ if SYNTAX_COLOR_NAMES.contains(&name.as_str()) => {
+                let i = SYNTAX_COLOR_NAMES
+                    .iter()
+                    .position(|n| n == name)
+                    .unwrap_or(0);
+                &mut c.syntax[i]
+            }
             _ => {
                 warnings.push(format!("知らない色の項目です: {name}"));
                 continue;
@@ -637,6 +688,8 @@ mod tests {
         assert_eq!(config.tab_width, d.tab_width);
         assert_eq!(config.image, d.image);
         assert_eq!(config.colors.border_focused, d.colors.border_focused);
+        assert_eq!(config.colors.syntax, d.colors.syntax);
+        assert_eq!(config.syntax_highlight, d.syntax_highlight);
         assert_eq!(config.keys.help(), d.keys.help());
         assert_eq!(
             config.keys.bindings.len(),
@@ -729,8 +782,10 @@ mod tests {
             tab_width = 4
             ambiguous_wide = true
             image = "off"
+            syntax_highlight = false
 
             [colors]
+            syntax_keyword = "light red"
             border_focused = "#ff8800"
             directory = "light green"
             selection_bg = "blue"
@@ -747,6 +802,11 @@ mod tests {
         assert_eq!(config.colors.directory, Color::LightGreen);
         assert_eq!(config.colors.selection_bg, Some(Color::Blue));
         assert_eq!(config.colors.match_bg, Color::Yellow);
+        assert!(!config.syntax_highlight);
+        assert_eq!(
+            config.colors.syntax(crate::syntax::Class::Keyword),
+            Color::LightRed
+        );
     }
 
     #[test]

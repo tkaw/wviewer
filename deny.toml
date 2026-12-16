@@ -22,6 +22,7 @@ yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser は pdf_oxide（PDF の文字の取り出し）が使う。保守終了の知らせで、脆弱性ではない。代わりの版がない" },
     { id = "RUSTSEC-2026-0543", reason = "chrono は pdf_oxide が日付の読み取りに使う。保守終了の知らせで、脆弱性ではない。代わりの版がない" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 は syntect（ソースコードの色付け）が、埋め込んだ自前の言語の定義を読むのに使う。保守終了の知らせで、脆弱性ではない。作者は 1.3.3 を完成版としている" },
 ]
 
 [licenses]

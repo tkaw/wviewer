@@ -54,6 +54,24 @@ def corpus(d):
     text("small.txt", 4 * 1024)
     text("large-128mb.txt", 128 * 1024 * 1024)
 
+    # source code (syntax colouring): a small file and one just under the 2 MiB limit
+    def code(name, size):
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            f.write(f"// {MARK}\n")
+            n, i = 0, 0
+            while n < size:
+                s = (f"/// 関数 {i} の説明\n"
+                     f"pub fn item_{i}(x: &str) -> Option<u32> {{\n"
+                     f"    let s = \"文字列 {i}\"; /* コメント */\n"
+                     f"    if x.len() > {i % 97} {{ return Some({i}); }}\n"
+                     f"    None\n}}\n\n")
+                f.write(s)
+                n += len(s.encode())
+                i += 1
+
+    code("small.rs", 4 * 1024)
+    code("code-1.9mb.rs", 1900 * 1024)
+
     with open(os.path.join(d, "large-40mb.csv"), "w", encoding="utf-8") as f:
         f.write(f"{MARK},品名,数量,単価,備考\n")
         i, n = 0, 0

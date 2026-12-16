@@ -21,6 +21,10 @@ quick-xml = "0.42"
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
+# ソースコードの色付け。正規表現は pure Rust の fancy-regex（C の oniguruma を使わない）。
+# 言語の定義は選んだものだけを assets/syntaxes.packdump に入れて埋め込む（src/syntax.rs、scripts/gen-syntaxes）。
+# 版を上げる時は scripts/gen-syntaxes の版もそろえて、定義を作り直す
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 toml = "1.2.3"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"

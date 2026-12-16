@@ -15,6 +15,7 @@ use crate::app::{App, Focus};
 use crate::config;
 use crate::help;
 use crate::loader::Format;
+use crate::syntax;
 use crate::width;
 
 /// プレビュー領域の内側の高さを返す（スクロール計算用）。
@@ -160,27 +161,46 @@ fn pane_block(title: String, focused: bool) -> Block<'static> {
 }
 
 /// 検索語に一致する部分を強調した行を作る（大文字小文字は区別しない）。
-fn highlight<'a>(line: &'a str, query: &str) -> Line<'a> {
+/// `syntax` はソースコードの色の範囲（色付けしない時は空）。
+fn highlight<'a>(line: &'a str, query: &str, syntax: &[syntax::Span]) -> Line<'a> {
+    let marks = match_ranges(line, query);
+    if marks.is_empty() && syntax.is_empty() {
+        return Line::raw(line);
+    }
+    let colors = &config::get().colors;
+    let mark = Style::default().fg(colors.match_fg).bg(colors.match_bg);
+    let spans: Vec<Span> = syntax::segments(line.len(), syntax, &marks)
+        .into_iter()
+        .map(|(start, end, class, marked)| {
+            let style = match (marked, class) {
+                (true, _) => mark,
+                (false, Some(c)) => Style::default().fg(colors.syntax(c)),
+                (false, None) => Style::default(),
+            };
+            Span::styled(&line[start..end], style)
+        })
+        .collect();
+    Line::from(spans)
+}
+
+/// 大文字小文字を区別せずに `query` が現れる範囲（バイト位置）。
+fn match_ranges(line: &str, query: &str) -> Vec<(usize, usize)> {
     let lower = line.to_lowercase();
     let q = query.to_lowercase();
     // 小文字化でバイト長が変わる行は位置がずれるので強調しない
     if q.is_empty() || lower.len() != line.len() {
-        return Line::raw(line);
+        return Vec::new();
     }
-    let colors = &config::get().colors;
-    let style = Style::default().fg(colors.match_fg).bg(colors.match_bg);
-    let mut spans = Vec::new();
+    let mut out = Vec::new();
     let mut pos = 0;
     for (start, _) in lower.match_indices(&q) {
         if start < pos {
             continue;
         }
-        spans.push(Span::raw(&line[pos..start]));
-        spans.push(Span::styled(&line[start..start + q.len()], style));
+        out.push((start, start + q.len()));
         pos = start + q.len();
     }
-    spans.push(Span::raw(&line[pos..]));
-    Line::from(spans)
+    out
 }
 
 fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
@@ -272,7 +292,7 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
             }
         }
         if row >= top {
-            let mut line = highlight(&hit.text, &g.query);
+            let mut line = highlight(&hit.text, &g.query, &[]);
             line.spans
                 .insert(0, Span::raw(format!("{:>5}: ", hit.line + 1)));
             items.push(ListItem::new(line));
@@ -416,8 +436,13 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             drawn.push(slot);
         }
     }
-    let lines: Vec<Line> = app
-        .preview_lines
+    // ソースコードの色は見えている行の分だけ決める（裏で読み終えていない所は色なし）
+    if let Some(h) = &mut app.syntax {
+        h.clear_waiting();
+    }
+    let all = &app.preview_lines;
+    let get = |i: usize| all.get(i);
+    let lines: Vec<Line> = all
         .iter()
         .enumerate()
         .skip(top)
@@ -426,8 +451,13 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             if drawn.iter().any(|s| i >= s.line && i < s.line + s.rows) {
                 Line::default()
             } else {
+                let colors = app
+                    .syntax
+                    .as_mut()
+                    .and_then(|h| h.line(i, &get))
+                    .unwrap_or_default();
                 // 横スクロールは全角文字の途中でも桁がずれないよう自前で切る
-                width::skip_columns(highlight(l, &app.search.query), app.preview_hscroll)
+                width::skip_columns(highlight(l, &app.search.query, colors), app.preview_hscroll)
             }
         })
         .collect();
@@ -622,12 +652,65 @@ mod tests {
     }
 
     #[test]
+    fn source_code_is_colored_and_search_marks_win() {
+        let dir = std::env::temp_dir().join(format!("wviewer-syntax-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.py"), "# 説明\ndef f():\n    return \"文字\"\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "# 説明\n").unwrap();
+        let mut app = App::new(&dir.join("a.py")).unwrap();
+        assert!(app.syntax.is_some());
+        let fg_at = |app: &mut App, row: u16, text: &str| {
+            let mut term = Terminal::new(TestBackend::new(30, 6)).unwrap();
+            // 裏の読み取りが追いつくまでは色なしで描く
+            for _ in 0..400 {
+                term.draw(|f| draw(f, &mut *app)).unwrap();
+                if !app.busy() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll_loading();
+            }
+            let buf = term.backend().buffer().clone();
+            let x = (0..30)
+                .find(|&x| {
+                    buf[(x, row)].symbol() == &text[..text.chars().next().unwrap().len_utf8()]
+                })
+                .unwrap_or_else(|| panic!("{text} が {row} 行目にない"));
+            (buf[(x, row)].fg, buf[(x, row)].bg)
+        };
+        let colors = &config::get().colors;
+        let fg = |c| colors.syntax(c);
+        assert_eq!(fg_at(&mut app, 1, "#").0, fg(syntax::Class::Comment));
+        assert_eq!(fg_at(&mut app, 2, "def").0, fg(syntax::Class::Keyword));
+        assert_eq!(fg_at(&mut app, 3, "文").0, fg(syntax::Class::String));
+        // 検索で一致した所は、検索の色が勝つ
+        app.search.query = "文字".into();
+        assert_eq!(fg_at(&mut app, 3, "文"), (colors.match_fg, colors.match_bg));
+
+        assert!(
+            app.status_text().starts_with("Python"),
+            "{}",
+            app.status_text()
+        );
+
+        // ただの文章には色を付けない
+        let mut app = App::new(&dir.join("a.txt")).unwrap();
+        fg_at(&mut app, 1, "#");
+        assert!(app.status_text().starts_with("テキスト"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn highlight_marks_matches_case_insensitively() {
-        let line = highlight("Foo bar foo", "FOO");
+        let line = highlight("Foo bar foo", "FOO", &[]);
         let texts: Vec<_> = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(texts, vec!["", "Foo", " bar ", "foo", ""]);
-        assert_eq!(line.spans[1].style.bg, Some(Color::Yellow));
-        assert_eq!(highlight("日本語の検索", "検索").spans[1].content, "検索");
+        assert_eq!(texts, vec!["Foo", " bar ", "foo"]);
+        assert_eq!(line.spans[0].style.bg, Some(Color::Yellow));
+        assert_eq!(
+            highlight("日本語の検索", "検索", &[]).spans[1].content,
+            "検索"
+        );
     }
 
     #[test]
