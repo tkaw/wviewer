@@ -371,34 +371,62 @@ fn scan(syntax: &SyntaxReference, text: &str, shared: &Shared) {
     };
     let mut buf = String::new();
     let mut started = std::time::Instant::now();
+    // いまのブロックの始まりの状態と行（遅かった時に測り直すため）
+    let mut block_start = cp.clone();
+    let mut block_lines: Vec<&str> = Vec::with_capacity(BLOCK);
     for (i, line) in text.split('\n').enumerate() {
         if i % BLOCK == 0 {
             if shared.stop.load(Ordering::Relaxed) {
                 return;
             }
-            if i > 0
-                && started.elapsed() > SLOW_BLOCK
-                && let Ok(mut slow) = shared.slow.lock()
-            {
-                slow.push(i / BLOCK - 1);
+            if i > 0 {
+                check_slow(i / BLOCK - 1, started, &block_start, &block_lines, shared);
             }
             started = std::time::Instant::now();
+            block_start = cp.clone();
+            block_lines.clear();
             match shared.checkpoints.lock() {
                 Ok(mut c) => c.push(cp.clone()),
                 Err(_) => return,
             }
         }
+        block_lines.push(line);
         if parse_line(&mut cp, line, &mut buf).is_none() {
             shared.failed.store(true, Ordering::Relaxed);
             return;
         }
     }
-    if started.elapsed() > SLOW_BLOCK
+    let last = text.split('\n').count().saturating_sub(1) / BLOCK;
+    check_slow(last, started, &block_start, &block_lines, shared);
+    shared.done.store(true, Ordering::Relaxed);
+}
+
+/// 読むのに時間のかかったブロックを覚える。初めて出てきた書き方の正規表現を組み立てる時間
+/// （言語によって 0.1 秒を超える）で遅かっただけのこともあるので、もう一度読んで測り直し、
+/// それでも遅い時だけ覚える。
+fn check_slow(
+    block: usize,
+    started: std::time::Instant,
+    start: &Checkpoint,
+    lines: &[&str],
+    shared: &Shared,
+) {
+    if started.elapsed() <= SLOW_BLOCK {
+        return;
+    }
+    let again = std::time::Instant::now();
+    let mut cp = start.clone();
+    let mut buf = String::new();
+    for line in lines {
+        if parse_line(&mut cp, line, &mut buf).is_none() || again.elapsed() > SLOW_BLOCK {
+            break;
+        }
+    }
+    if again.elapsed() > SLOW_BLOCK
         && let Ok(mut slow) = shared.slow.lock()
     {
-        slow.push(text.split('\n').count().saturating_sub(1) / BLOCK);
+        slow.push(block);
     }
-    shared.done.store(true, Ordering::Relaxed);
 }
 
 /// 行を、色の範囲と検索の一致（バイト位置、重ならず昇順）で区切る。
