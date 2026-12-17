@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::lang::pick;
 use image::{DynamicImage, ImageDecoder, metadata::Orientation};
 use ratatui::layout::Size;
 use ratatui_image::{
@@ -192,7 +193,7 @@ pub fn protocol_label(p: ProtocolType) -> &'static str {
         ProtocolType::Kitty => "Kitty",
         ProtocolType::Sixel => "Sixel",
         ProtocolType::Iterm2 => "iTerm2",
-        ProtocolType::Halfblocks => "文字ブロック",
+        ProtocolType::Halfblocks => pick("character blocks", "文字ブロック"),
     }
 }
 

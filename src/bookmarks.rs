@@ -144,7 +144,12 @@ impl Bookmarks {
         let stamp = match std::fs::metadata(&file) {
             Ok(m) => Some((m.len(), m.modified().ok())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return self.set_problem(format!("ブックマークを読めません: {e}")),
+            Err(e) => {
+                return self.set_problem(tr!(
+                    "Cannot read the bookmarks: {e}",
+                    "ブックマークを読めません: {e}"
+                ));
+            }
         };
         // Fixing the owner or permissions does not change the size or time, so check every time while the file is unusable
         if stamp.is_some() && stamp == self.stamp && self.problem.is_none() {
@@ -163,13 +168,23 @@ impl Bookmarks {
         self.stamp = stamp;
         let parsed = match crate::private::read(&file) {
             Ok(text) => match crate::private::untrusted(&file) {
-                Some(why) => Err(format!("ブックマークを使いません: {why}")),
-                None => parse(&text, self.home.as_deref())
-                    .map_err(|e| format!("ブックマークのファイルの誤り（{e}）")),
+                Some(why) => Err(tr!(
+                    "Not using the bookmarks: {why}",
+                    "ブックマークを使いません: {why}"
+                )),
+                None => parse(&text, self.home.as_deref()).map_err(|e| {
+                    tr!(
+                        "Error in the bookmarks file ({e})",
+                        "ブックマークのファイルの誤り（{e}）"
+                    )
+                }),
             },
             // Removed just now: same as missing
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(format!("ブックマークを読めません: {e}")),
+            Err(e) => Err(tr!(
+                "Cannot read the bookmarks: {e}",
+                "ブックマークを読めません: {e}"
+            )),
         };
         match parsed {
             Ok(items) => {
@@ -206,11 +221,16 @@ impl Bookmarks {
         if !dir.is_absolute() || dir.to_str().is_none_or(|s| s.contains(char::is_control)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{} はブックマークできません", dir.display()),
+                tr!(
+                    "{} cannot be bookmarked",
+                    "{} はブックマークできません",
+                    dir.display()
+                ),
             ));
         }
         if self.items.len() >= MAX_BOOKMARKS {
-            return Err(io::Error::other(format!(
+            return Err(io::Error::other(tr!(
+                "Too many bookmarks (up to {MAX_BOOKMARKS})",
                 "ブックマークが多すぎます（{MAX_BOOKMARKS} 件まで）"
             )));
         }
@@ -316,25 +336,38 @@ fn parse(text: &str, home: Option<&Path>) -> Result<Vec<Bookmark>, String> {
     let raw: RawFile = toml::from_str(text).map_err(|e| {
         let at = e
             .span()
-            .map(|s| format!("{}行目: ", text[..s.start].lines().count().max(1)))
+            .map(|s| {
+                tr!(
+                    "line {}: ",
+                    "{}行目: ",
+                    text[..s.start].lines().count().max(1)
+                )
+            })
             .unwrap_or_default();
         format!("{at}{}", e.message())
     })?;
     if raw.bookmark.len() > MAX_BOOKMARKS {
-        return Err(format!("{MAX_BOOKMARKS} 件より多くあります"));
+        return Err(tr!(
+            "More than {MAX_BOOKMARKS} entries",
+            "{MAX_BOOKMARKS} 件より多くあります"
+        ));
     }
     let mut out: Vec<Bookmark> = Vec::new();
     for (i, rb) in raw.bookmark.into_iter().enumerate() {
         let n = i + 1;
         if rb.path.contains(char::is_control) {
-            return Err(format!("{n} 件目: パスに制御文字があります"));
+            return Err(tr!(
+                "Entry {n}: the path has control characters",
+                "{n} 件目: パスに制御文字があります"
+            ));
         }
         let (path, written) = match expand_home(&rb.path, home) {
             Some(p) => (p, Some(rb.path.clone())),
             None => (PathBuf::from(&rb.path), None),
         };
         if !path.is_absolute() {
-            return Err(format!(
+            return Err(tr!(
+                "Entry {n}: {:?} is not an absolute path (start with /, a drive such as C:\\, or ~)",
                 "{n} 件目: {:?} は絶対パスではありません（/、C:\\ のようなドライブ、~ のどれかで始めます）",
                 rb.path
             ));

@@ -24,6 +24,7 @@ use eframe::egui::{
 };
 
 use crate::grep::Grep;
+use crate::lang::pick;
 use crate::loader::Format;
 use crate::positions::{Position, Positions};
 use crate::syntax::{self, Highlighter};
@@ -67,7 +68,12 @@ pub fn run(start: PathBuf) -> Result<(), String> {
     // If X11 cannot be reached, start again on Wayland (HTML is shown as text)
     if html::prefer_x11() {
         match run_with(start.clone(), true) {
-            Err(e) => trace(|| format!("X11 で起動できないので Wayland で起動します: {e}")),
+            Err(e) => trace(|| {
+                tr!(
+                    "Cannot start on X11, starting on Wayland: {e}",
+                    "X11 で起動できないので Wayland で起動します: {e}"
+                )
+            }),
             ok => return ok,
         }
     }
@@ -106,7 +112,12 @@ fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
             Ok(Box::new(Gui::new(&cc.egui_ctx, &start)))
         }),
     )
-    .map_err(|e| format!("GUI を起動できませんでした: {e}"))
+    .map_err(|e| {
+        tr!(
+            "Could not start the GUI: {e}",
+            "GUI を起動できませんでした: {e}"
+        )
+    })
 }
 
 struct Entry {
@@ -357,7 +368,11 @@ impl Gui {
                     return;
                 }
                 if !path.exists() {
-                    self.message = format!("リンク先が見つかりません: {}", path.display());
+                    self.message = tr!(
+                        "Link target not found: {}",
+                        "リンク先が見つかりません: {}",
+                        path.display()
+                    );
                     return;
                 }
                 if let Some(f) = fragment
@@ -370,7 +385,12 @@ impl Gui {
             }
             // Links out are opened only after showing the destination and asking (the default is "do not open")
             Some(html::Link::External(url)) => self.confirm_url = Some(url),
-            None => self.message = format!("このリンクは開けません: {url}"),
+            None => {
+                self.message = tr!(
+                    "This link cannot be opened: {url}",
+                    "このリンクは開けません: {url}"
+                )
+            }
         }
     }
 
@@ -386,7 +406,9 @@ impl Gui {
                 self.scroll_files = true;
                 self.message.clear();
             }
-            Err(e) => self.message = format!("{} を開けません: {e}", dir.display()),
+            Err(e) => {
+                self.message = tr!("Cannot open {}: {e}", "{} を開けません: {e}", dir.display())
+            }
         }
     }
 
@@ -707,7 +729,7 @@ impl Gui {
         let n = self.matches.len();
         if n == 0 {
             if !self.search.is_empty() {
-                self.message = format!("「{}」は見つかりません", self.search);
+                self.message = tr!("\"{}\" not found", "「{}」は見つかりません", self.search);
             }
             return;
         }
@@ -1065,7 +1087,10 @@ impl Gui {
         ui.horizontal(|ui| {
             if ui
                 .button("⬆")
-                .on_hover_text("上のディレクトリ (Backspace)")
+                .on_hover_text(pick(
+                    "Parent directory (Backspace)",
+                    "上のディレクトリ (Backspace)",
+                ))
                 .clicked()
                 && let Some(parent) = self.dir.parent()
             {
@@ -1077,30 +1102,50 @@ impl Gui {
             );
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if self.pdf_active() {
-                    if ui.small_button("＋").on_hover_text("拡大 (+)").clicked() {
+                    if ui
+                        .small_button("＋")
+                        .on_hover_text(pick("Zoom in (+)", "拡大 (+)"))
+                        .clicked()
+                    {
                         self.pdf_zoom_step(true);
                     }
                     if ui
-                        .selectable_label(self.pdf_zoom.is_none(), "幅に合わせる")
-                        .on_hover_text("ページの幅をウィンドウに合わせる (0)")
+                        .selectable_label(
+                            self.pdf_zoom.is_none(),
+                            pick("Fit width", "幅に合わせる"),
+                        )
+                        .on_hover_text(pick(
+                            "Fit the page width to the window (0)",
+                            "ページの幅をウィンドウに合わせる (0)",
+                        ))
                         .clicked()
                     {
                         self.pdf_zoom = None;
                     }
-                    if ui.small_button("－").on_hover_text("縮小 (-)").clicked() {
+                    if ui
+                        .small_button("－")
+                        .on_hover_text(pick("Zoom out (-)", "縮小 (-)"))
+                        .clicked()
+                    {
                         self.pdf_zoom_step(false);
                     }
                 } else if !self.html_active() {
-                    ui.toggle_value(&mut self.wrap, "折り返し")
-                        .on_hover_text("長い行を折り返す (W)");
+                    ui.toggle_value(&mut self.wrap, pick("Wrap", "折り返し"))
+                        .on_hover_text(pick("Wrap long lines (W)", "長い行を折り返す (W)"));
                 }
                 if self.html_available() {
-                    ui.toggle_value(&mut self.page_mode, "見た目で表示")
-                        .on_hover_text("HTML をブラウザのように表示する / 文字だけを表示する (P)");
+                    ui.toggle_value(&mut self.page_mode, pick("Rendered", "見た目で表示"))
+                        .on_hover_text(pick(
+                            "Show HTML as a browser does / show only the text (P)",
+                            "HTML をブラウザのように表示する / 文字だけを表示する (P)",
+                        ));
                 }
                 if self.format == Some(Format::Pdf) && matches!(self.pdfium, Some(Ok(()))) {
-                    ui.toggle_value(&mut self.page_mode, "ページ表示")
-                        .on_hover_text("PDF をページのまま表示する / 文字だけを表示する (P)");
+                    ui.toggle_value(&mut self.page_mode, pick("Page view", "ページ表示"))
+                        .on_hover_text(pick(
+                            "Show PDF pages as pages / show only the text (P)",
+                            "PDF をページのまま表示する / 文字だけを表示する (P)",
+                        ));
                 }
                 let help_keys = crate::config::get()
                     .keys
@@ -1108,23 +1153,33 @@ impl Gui {
                     .join(" / ");
                 if ui
                     .button("?")
-                    .on_hover_text(format!("キー操作の一覧 ({help_keys})"))
+                    .on_hover_text(tr!(
+                        "List of keys ({help_keys})",
+                        "キー操作の一覧 ({help_keys})"
+                    ))
                     .clicked()
                 {
                     self.show_help = true;
                 }
-                if ui.button("⟳").on_hover_text("読み直す (F5)").clicked() {
+                if ui
+                    .button("⟳")
+                    .on_hover_text(pick("Reload (F5)", "読み直す (F5)"))
+                    .clicked()
+                {
                     self.reload();
                 }
                 ui.separator();
                 // Cross-file search
-                if ui.button("横断検索").clicked() {
+                if ui.button(pick("Search all", "横断検索")).clicked() {
                     self.start_grep();
                 }
                 let grep_box = ui.add(
                     egui::TextEdit::singleline(&mut self.grep_query)
                         .id_salt("grep-query")
-                        .hint_text("フォルダ内を検索 (Ctrl+Shift+F)")
+                        .hint_text(pick(
+                            "Search in the folder (Ctrl+Shift+F)",
+                            "フォルダ内を検索 (Ctrl+Shift+F)",
+                        ))
                         .desired_width(200.0),
                 );
                 if std::mem::take(&mut self.focus_grep) {
@@ -1135,12 +1190,16 @@ impl Gui {
                 }
                 ui.separator();
                 // In-page search
-                if ui.small_button("▼").on_hover_text("次 (F3 / n)").clicked() {
+                if ui
+                    .small_button("▼")
+                    .on_hover_text(pick("Next (F3 / n)", "次 (F3 / n)"))
+                    .clicked()
+                {
                     self.step_match(true);
                 }
                 if ui
                     .small_button("▲")
-                    .on_hover_text("前 (Shift+F3 / N)")
+                    .on_hover_text(pick("Previous (Shift+F3 / N)", "前 (Shift+F3 / N)"))
                     .clicked()
                 {
                     self.step_match(false);
@@ -1153,14 +1212,17 @@ impl Gui {
                     };
                     let label = match current {
                         Some(i) => format!("{}/{total}", i + 1),
-                        None => format!("{total}件"),
+                        None => tr!("{total} matches", "{total}件"),
                     };
                     ui.label(label);
                 }
                 let search_box = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .id_salt("search-query")
-                        .hint_text("文書内を検索 (Ctrl+F)")
+                        .hint_text(pick(
+                            "Search in the document (Ctrl+F)",
+                            "文書内を検索 (Ctrl+F)",
+                        ))
                         .desired_width(200.0),
                 );
                 if std::mem::take(&mut self.focus_search) {
@@ -1193,7 +1255,7 @@ impl Gui {
                 if let Some(e) = &self.epub
                     && let Some(book) = e.book()
                 {
-                    ui.label(format!("{}/{} 章", e.chapter + 1, book.chapters.len()));
+                    ui.label(tr!("Chapter {}/{}", "{}/{} 章", e.chapter + 1, book.chapters.len()));
                 }
             } else if self.html_active() {
                 ui.label("HTML");
@@ -1209,7 +1271,7 @@ impl Gui {
             if self.pdf_active() {
                 let pages = self.pdf.as_ref().map_or(0, |p| p.page_count());
                 if pages > 0 {
-                    ui.label(format!("{}/{pages} ページ", self.pdf_top_page() + 1));
+                    ui.label(tr!("Page {}/{pages}", "{}/{pages} ページ", self.pdf_top_page() + 1));
                 }
                 let zoom = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
                 ui.label(format!("{:.0}%", zoom * 100.0));
@@ -1217,31 +1279,31 @@ impl Gui {
                 let pages = self.view.page_items.len();
                 if pages > 1 {
                     let cur = self.view.page_of(self.top_item()) + 1;
-                    ui.label(format!("{cur}/{pages} ページ"));
+                    ui.label(tr!("Page {cur}/{pages}", "{cur}/{pages} ページ"));
                 }
             }
             if self.format == Some(Format::Pdf)
                 && let Some(Err(e)) = &self.pdfium
             {
-                ui.weak(format!("（{e}。文字だけを表示しています）"))
-                    .on_hover_text("pdfium のライブラリを wviewer と同じフォルダに置くと、PDF をページのまま表示します");
+                ui.weak(tr!("({e}; showing text only)", "（{e}。文字だけを表示しています）"))
+                    .on_hover_text(pick("Put the pdfium library in the same folder as wviewer to show PDF pages as pages", "pdfium のライブラリを wviewer と同じフォルダに置くと、PDF をページのまま表示します"));
             }
             if let Some(Some(e)) = self.pdf.as_ref().map(|p| p.failed.as_ref()) {
-                ui.weak(format!("（{e}。文字だけを表示しています）"));
+                ui.weak(tr!("({e}; showing text only)", "（{e}。文字だけを表示しています）"));
             }
             match self.loading {
                 Some(Some((done, total))) => {
                     ui.spinner();
-                    ui.label(format!("読み込み中 {done}/{total}"));
+                    ui.label(tr!("Loading {done}/{total}", "読み込み中 {done}/{total}"));
                 }
                 Some(None) => {
                     ui.spinner();
-                    ui.label("読み込み中…");
+                    ui.label(pick("Loading…", "読み込み中…"));
                 }
                 None => {}
             }
             if self.wrap && self.text_lines() > MAX_WRAP_LINES {
-                ui.label("（行が多いので折り返していません）");
+                ui.label(pick("(not wrapped: too many lines)", "（行が多いので折り返していません）"));
             }
             if !self.message.is_empty() {
                 ui.colored_label(
@@ -1251,7 +1313,7 @@ impl Gui {
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 // Same hints as the terminal status line (keys from the config file)
-                ui.weak(format!("{} W:折り返し", crate::config::get().keys.help()));
+                ui.weak(tr!("{} W:wrap", "{} W:折り返し", crate::config::get().keys.help()));
             });
         });
     }
@@ -1266,21 +1328,28 @@ impl Gui {
 
     fn left_panel(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, LeftTab::Files, "ファイル");
+            ui.selectable_value(&mut self.tab, LeftTab::Files, pick("Files", "ファイル"));
             let label = if self.grep.query.is_empty() {
-                "検索結果".to_owned()
+                pick("Results", "検索結果").to_owned()
             } else {
-                format!("検索結果 ({})", self.grep.hits.len())
+                tr!("Results ({})", "検索結果 ({})", self.grep.hits.len())
             };
             ui.add_enabled_ui(!self.grep.query.is_empty(), |ui| {
                 ui.selectable_value(&mut self.tab, LeftTab::Grep, label);
             });
             if ui
-                .selectable_label(self.tab == LeftTab::Bookmarks, "ブックマーク")
+                .selectable_label(
+                    self.tab == LeftTab::Bookmarks,
+                    pick("Bookmarks", "ブックマーク"),
+                )
                 .on_hover_text({
                     let keys = &crate::config::get().keys;
-                    let k = |a| keys.label(a).unwrap_or_else(|| "（なし）".to_owned());
-                    format!(
+                    let k = |a| {
+                        keys.label(a)
+                            .unwrap_or_else(|| pick("(none)", "（なし）").to_owned())
+                    };
+                    tr!(
+                        "Folder bookmarks ({} lists, {} adds, {} goes)",
                         "フォルダのブックマーク ({} で一覧、{} で追加、{} で移動)",
                         k(crate::app::Key::Bookmarks),
                         k(crate::app::Key::AddBookmark),
@@ -1358,13 +1427,21 @@ impl Gui {
             Some((done, total)) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(format!("検索中 {done}/{total}"));
+                    ui.label(tr!("Searching {done}/{total}", "検索中 {done}/{total}"));
                 });
             }
             None => {
-                let mut s = format!("「{}」 {}件", self.grep.query, self.grep.hits.len());
+                let mut s = tr!(
+                    "\"{}\" {} matches",
+                    "「{}」 {}件",
+                    self.grep.query,
+                    self.grep.hits.len()
+                );
                 if self.grep.truncated {
-                    s.push_str("（多すぎるので打ち切りました）");
+                    s.push_str(pick(
+                        " (stopped: too many)",
+                        "（多すぎるので打ち切りました）",
+                    ));
                 }
                 ui.label(s);
             }
@@ -1433,7 +1510,7 @@ impl Gui {
         }
         if self.path.is_none() {
             ui.centered_and_justified(|ui| {
-                ui.weak("左の一覧からファイルを選んでください（ファイルをここへドロップしても開けます）");
+                ui.weak(pick("Choose a file from the list on the left (or drop a file here to open it)", "左の一覧からファイルを選んでください（ファイルをここへドロップしても開けます）"));
             });
             return;
         }
@@ -1703,7 +1780,11 @@ impl Gui {
             }
             Kind::Image(index) => {
                 let Some(Some(pic)) = view.pictures.get(*index) else {
-                    put_left(ui, rect, Label::new(RichText::new("[画像]").weak()));
+                    put_left(
+                        ui,
+                        rect,
+                        Label::new(RichText::new(crate::document::image_placeholder()).weak()),
+                    );
                     return;
                 };
                 let tex = self.textures.entry(*index).or_insert_with(|| {
@@ -1834,7 +1915,10 @@ impl Gui {
             ui.scope_id().with(("row", table, row)),
             Sense::click(),
         );
-        resp.clone().on_hover_text("ダブルクリックで行をコピー");
+        resp.clone().on_hover_text(pick(
+            "Double-click to copy the row",
+            "ダブルクリックで行をコピー",
+        ));
         if resp.double_clicked() {
             ui.ctx().copy_text(cells.join("\t"));
         }
@@ -1995,14 +2079,20 @@ impl Gui {
         let shown = crate::width::sanitize(&url, 1);
         let modal = egui::Modal::new(egui::Id::unique("confirm-external")).show(ctx, |ui| {
             ui.set_max_width(560.0);
-            ui.heading("ブラウザで開きますか？");
+            ui.heading(pick("Open in the browser?", "ブラウザで開きますか？"));
             ui.add_space(6.0);
-            ui.label("このページの中のリンクは、次の場所を指しています。");
+            ui.label(pick(
+                "This link in the page points to:",
+                "このページの中のリンクは、次の場所を指しています。",
+            ));
             ui.add(egui::Label::new(egui::RichText::new(&shown).monospace()).wrap());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let no = ui.button("開かない (N)");
-                if ui.button("ブラウザで開く (Y)").clicked() {
+                let no = ui.button(pick("Do not open (N)", "開かない (N)"));
+                if ui
+                    .button(pick("Open in the browser (Y)", "ブラウザで開く (Y)"))
+                    .clicked()
+                {
                     choice = Some(true);
                 }
                 if no.clicked() {
@@ -2017,13 +2107,19 @@ impl Gui {
             Some(true) => {
                 self.confirm_url = None;
                 self.message = match html::open_external(&url) {
-                    Ok(()) => format!("ブラウザで開きました: {shown}"),
-                    Err(e) => format!("{shown} をブラウザで開けません: {e}"),
+                    Ok(()) => tr!(
+                        "Opened in the browser: {shown}",
+                        "ブラウザで開きました: {shown}"
+                    ),
+                    Err(e) => tr!(
+                        "Cannot open {shown} in the browser: {e}",
+                        "{shown} をブラウザで開けません: {e}"
+                    ),
                 };
             }
             Some(false) => {
                 self.confirm_url = None;
-                self.message = format!("開きませんでした: {shown}");
+                self.message = tr!("Not opened: {shown}", "開きませんでした: {shown}");
             }
             None => {}
         }
@@ -2050,7 +2146,7 @@ impl Gui {
         let sections = crate::help::gui(&crate::config::get().keys);
         let modal = egui::Modal::new(egui::Id::unique("key-help")).show(ctx, |ui| {
             ui.set_max_width(640.0);
-            ui.heading("キー操作");
+            ui.heading(pick("Keys", "キー操作"));
             ui.add_space(4.0);
             let max_h = (ctx.content_rect().height() - 140.0).max(120.0);
             egui::ScrollArea::vertical()
@@ -2078,7 +2174,7 @@ impl Gui {
                         });
                 });
             ui.add_space(8.0);
-            if ui.button("閉じる").clicked() {
+            if ui.button(pick("Close", "閉じる")).clicked() {
                 close = true;
             }
         });

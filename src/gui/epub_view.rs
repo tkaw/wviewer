@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use eframe::egui::{self, Ui};
 
 use super::Gui;
+use crate::lang::pick;
 use crate::loader::{self, Book};
 
 /// The open EPUB.
@@ -77,7 +78,10 @@ impl Gui {
         let dir = match crate::tempdir::create("wviewer-epub") {
             Ok(dir) => dir,
             Err(e) => {
-                let _ = book.set(Err(format!("一時フォルダを作れません: {e}")));
+                let _ = book.set(Err(tr!(
+                    "Cannot create a temporary folder: {e}",
+                    "一時フォルダを作れません: {e}"
+                )));
                 PathBuf::new()
             }
         };
@@ -168,7 +172,12 @@ impl Gui {
         }
         match e.chapter_of(path) {
             Some(i) => self.epub_goto(i, fragment),
-            None => self.message = "本の中の、章ではないファイルへのリンクです".into(),
+            None => {
+                self.message = tr!(
+                    "This link is to a file in the book that is not a chapter",
+                    "本の中の、章ではないファイルへのリンクです"
+                )
+            }
         }
         true
     }
@@ -197,7 +206,10 @@ impl Gui {
         if let Some(err) = e.failed() {
             let err = err.to_owned();
             ui.colored_label(ui.visuals().error_fg_color, err);
-            ui.label("P で文字の表示に切り替えられます");
+            ui.label(pick(
+                "P switches to text display",
+                "P で文字の表示に切り替えられます",
+            ));
             return;
         }
         let Some(book) = e.book() else {
@@ -210,8 +222,11 @@ impl Gui {
         let mut goto = None;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(chapter > 0, egui::Button::new("◀ 前の章"))
-                .on_hover_text("前の章 ([)")
+                .add_enabled(
+                    chapter > 0,
+                    egui::Button::new(pick("◀ Previous chapter", "◀ 前の章")),
+                )
+                .on_hover_text(pick("Previous chapter ([)", "前の章 ([)"))
                 .clicked()
             {
                 goto = Some((chapter - 1, None));
@@ -248,13 +263,16 @@ impl Gui {
                     }
                 });
             if ui
-                .add_enabled(chapter + 1 < count, egui::Button::new("次の章 ▶"))
-                .on_hover_text("次の章 (])")
+                .add_enabled(
+                    chapter + 1 < count,
+                    egui::Button::new(pick("Next chapter ▶", "次の章 ▶")),
+                )
+                .on_hover_text(pick("Next chapter (])", "次の章 (])"))
                 .clicked()
             {
                 goto = Some((chapter + 1, None));
             }
-            ui.weak(format!("{}/{count} 章", chapter + 1));
+            ui.weak(tr!("Chapter {}/{count}", "{}/{count} 章", chapter + 1));
         });
         if let Some((c, f)) = goto {
             self.epub_goto(c, f);

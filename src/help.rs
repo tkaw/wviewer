@@ -5,6 +5,7 @@
 
 use crate::app::Key;
 use crate::config::KeyMap;
+use crate::lang::pick;
 
 /// One help line: the key text and what it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,79 +21,174 @@ pub struct Section {
 }
 
 /// Terminal version actions. Every action with a name in the config file appears here exactly once.
-const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
-    (
-        "移動",
-        &[
-            (Key::Up, "上へ（一覧の選択、プレビューのスクロール）"),
-            (Key::Down, "下へ"),
-            (Key::PageUp, "1画面上へ"),
-            (Key::PageDown, "1画面下へ"),
-            (Key::Top, "先頭へ"),
-            (Key::Bottom, "末尾へ"),
-            (Key::Enter, "フォルダに入る / ファイルを開く"),
-            (Key::Back, "親フォルダへ / 一覧に戻る"),
-            (Key::SwitchFocus, "左右の画面を切り替える"),
-            (Key::ToggleLayout, "1画面 / 2画面"),
-        ],
-    ),
-    (
-        "検索",
-        &[
-            (
-                Key::SearchStart,
-                "文書の中を検索（Enter で決定、Esc でやめる）",
-            ),
-            (Key::SearchNext, "次の一致"),
-            (Key::SearchPrev, "前の一致"),
-            (Key::Grep, "フォルダ以下の全ファイルを検索"),
-        ],
-    ),
-    (
-        "表示",
-        &[
-            (Key::NextPage, "次のページ（シート、スライド、章）"),
-            (Key::PrevPage, "前のページ"),
-            (Key::ScrollRight, "右へスクロール"),
-            (Key::ScrollLeft, "左へスクロール"),
-            (Key::CycleImageProtocol, "画像の表示方式を切り替える"),
-            (Key::RotateRight, "画像を時計回りに 90° 回す"),
-            (Key::RotateLeft, "画像を反時計回りに 90° 回す"),
-        ],
-    ),
-    (
-        "ブックマーク",
-        &[
-            (Key::Bookmarks, "フォルダのブックマークの一覧"),
-            (Key::AddBookmark, "いまのフォルダをブックマークに加える"),
-            // Bookmarks 1-9 share one line (GoBookmark(2..=9) also shows on this line)
-            (Key::GoBookmark(1), "1〜9 番目のブックマークへ移る"),
-        ],
-    ),
-    (
-        "その他",
-        &[
-            (Key::Help, "このヘルプを開く / 閉じる"),
-            (Key::Quit, "終了"),
-        ],
-    ),
-];
+fn tui_groups() -> Vec<(&'static str, Vec<(Key, &'static str)>)> {
+    vec![
+        (
+            pick("Move", "移動"),
+            vec![
+                (
+                    Key::Up,
+                    pick(
+                        "Up (list selection, preview scrolling)",
+                        "上へ（一覧の選択、プレビューのスクロール）",
+                    ),
+                ),
+                (Key::Down, pick("Down", "下へ")),
+                (Key::PageUp, pick("Up one screen", "1画面上へ")),
+                (Key::PageDown, pick("Down one screen", "1画面下へ")),
+                (Key::Top, pick("To the top", "先頭へ")),
+                (Key::Bottom, pick("To the end", "末尾へ")),
+                (
+                    Key::Enter,
+                    pick(
+                        "Enter a folder / open a file",
+                        "フォルダに入る / ファイルを開く",
+                    ),
+                ),
+                (
+                    Key::Back,
+                    pick(
+                        "To the parent folder / back to the list",
+                        "親フォルダへ / 一覧に戻る",
+                    ),
+                ),
+                (
+                    Key::SwitchFocus,
+                    pick(
+                        "Switch between the left and right panes",
+                        "左右の画面を切り替える",
+                    ),
+                ),
+                (
+                    Key::ToggleLayout,
+                    pick("One pane / two panes", "1画面 / 2画面"),
+                ),
+            ],
+        ),
+        (
+            pick("Search", "検索"),
+            vec![
+                (
+                    Key::SearchStart,
+                    pick(
+                        "Search in the document (Enter to confirm, Esc to cancel)",
+                        "文書の中を検索（Enter で決定、Esc でやめる）",
+                    ),
+                ),
+                (Key::SearchNext, pick("Next match", "次の一致")),
+                (Key::SearchPrev, pick("Previous match", "前の一致")),
+                (
+                    Key::Grep,
+                    pick(
+                        "Search all files under the folder",
+                        "フォルダ以下の全ファイルを検索",
+                    ),
+                ),
+            ],
+        ),
+        (
+            pick("View", "表示"),
+            vec![
+                (
+                    Key::NextPage,
+                    pick(
+                        "Next page (sheet, slide, chapter)",
+                        "次のページ（シート、スライド、章）",
+                    ),
+                ),
+                (Key::PrevPage, pick("Previous page", "前のページ")),
+                (Key::ScrollRight, pick("Scroll right", "右へスクロール")),
+                (Key::ScrollLeft, pick("Scroll left", "左へスクロール")),
+                (
+                    Key::CycleImageProtocol,
+                    pick(
+                        "Switch the image display method",
+                        "画像の表示方式を切り替える",
+                    ),
+                ),
+                (
+                    Key::RotateRight,
+                    pick(
+                        "Rotate the image 90° clockwise",
+                        "画像を時計回りに 90° 回す",
+                    ),
+                ),
+                (
+                    Key::RotateLeft,
+                    pick(
+                        "Rotate the image 90° counterclockwise",
+                        "画像を反時計回りに 90° 回す",
+                    ),
+                ),
+            ],
+        ),
+        (
+            pick("Bookmarks", "ブックマーク"),
+            vec![
+                (
+                    Key::Bookmarks,
+                    pick("List of folder bookmarks", "フォルダのブックマークの一覧"),
+                ),
+                (
+                    Key::AddBookmark,
+                    pick(
+                        "Bookmark the current folder",
+                        "いまのフォルダをブックマークに加える",
+                    ),
+                ),
+                // Bookmarks 1-9 share one line (GoBookmark(2..=9) also shows on this line)
+                (
+                    Key::GoBookmark(1),
+                    pick("Go to bookmark 1-9", "1〜9 番目のブックマークへ移る"),
+                ),
+            ],
+        ),
+        (
+            pick("Other", "その他"),
+            vec![
+                (
+                    Key::Help,
+                    pick("Open / close this help", "このヘルプを開く / 閉じる"),
+                ),
+                (Key::Quit, pick("Quit", "終了")),
+            ],
+        ),
+    ]
+}
 
 /// Keys that work only inside the bookmark list (fixed, cannot be changed). Same in the terminal and GUI versions.
 fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
     vec![
         fixed(
-            "（文字）",
-            "一覧の中: 名前やパスで絞り込む（Enter でそこへ移る）",
+            pick("(characters)", "（文字）"),
+            pick(
+                "In the list: filter by name or path (Enter goes there)",
+                "一覧の中: 名前やパスで絞り込む（Enter でそこへ移る）",
+            ),
         ),
-        fixed("Insert", "一覧の中: いまのフォルダを加える"),
-        fixed("F2", "一覧の中: 名前を変える"),
+        fixed(
+            "Insert",
+            pick(
+                "In the list: add the current folder",
+                "一覧の中: いまのフォルダを加える",
+            ),
+        ),
+        fixed("F2", pick("In the list: rename", "一覧の中: 名前を変える")),
         Entry {
             keys: move_keys.to_owned(),
-            text: "一覧の中: 1つ上 / 下へ動かす（番号が変わる）",
+            text: pick(
+                "In the list: move up / down one (the number changes)",
+                "一覧の中: 1つ上 / 下へ動かす（番号が変わる）",
+            ),
         },
-        fixed("Delete", "一覧の中: 一覧から外す（フォルダはそのまま）"),
-        fixed("Esc", "一覧を閉じる"),
+        fixed(
+            "Delete",
+            pick(
+                "In the list: remove from the list (the folder stays)",
+                "一覧の中: 一覧から外す（フォルダはそのまま）",
+            ),
+        ),
+        fixed("Esc", pick("Close the list", "一覧を閉じる")),
     ]
 }
 
@@ -104,11 +200,11 @@ pub fn go_bookmark_keys(keys: &KeyMap) -> String {
         .enumerate()
         .all(|(i, l)| l.len() == 1 && l[0] == (i + 1).to_string());
     if default {
-        return "1〜9".to_owned();
+        return pick("1-9", "1〜9").to_owned();
     }
     let all: Vec<String> = per.into_iter().flatten().collect();
     if all.is_empty() {
-        "（なし）".to_owned()
+        none().to_owned()
     } else {
         all.join(" ")
     }
@@ -116,13 +212,13 @@ pub fn go_bookmark_keys(keys: &KeyMap) -> String {
 
 /// Help for the terminal version. `keys` is the key binding in use.
 pub fn tui(keys: &KeyMap) -> Vec<Section> {
-    let mut sections: Vec<Section> = TUI_GROUPS
-        .iter()
+    let mut sections: Vec<Section> = tui_groups()
+        .into_iter()
         .map(|(title, items)| Section {
             title,
             entries: items
-                .iter()
-                .map(|&(action, text)| Entry {
+                .into_iter()
+                .map(|(action, text)| Entry {
                     keys: match action {
                         Key::GoBookmark(_) => go_bookmark_keys(keys),
                         _ => keys_text(keys, action),
@@ -132,11 +228,17 @@ pub fn tui(keys: &KeyMap) -> Vec<Section> {
                 .collect(),
         })
         .collect();
-    if let Some(bm) = sections.iter_mut().find(|s| s.title == "ブックマーク") {
+    if let Some(bm) = sections
+        .iter_mut()
+        .find(|s| s.title == pick("Bookmarks", "ブックマーク"))
+    {
         bm.entries.extend(bookmark_list_entries("C-Up C-Down"));
     }
     if let Some(other) = sections.last_mut() {
-        other.entries.push(fixed("C-c", "終了（変えられません）"));
+        other.entries.push(fixed(
+            "C-c",
+            pick("Quit (cannot be changed)", "終了（変えられません）"),
+        ));
     }
     sections
 }
@@ -160,97 +262,184 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
         .collect();
     vec![
         Section {
-            title: "移動",
+            title: pick("Move", "移動"),
             entries: vec![
                 e(
                     join(&[&k(Key::Up), &k(Key::Down)]),
-                    "本文: 1行上 / 下へ。一覧: 選択を動かして開く",
+                    pick(
+                        "Body: up / down one line. List: move the selection and open",
+                        "本文: 1行上 / 下へ。一覧: 選択を動かして開く",
+                    ),
                 ),
-                e(k(Key::PageDown), "1画面下へ"),
-                e(join(&[&k(Key::PageUp), "Shift+Space"]), "1画面上へ"),
+                e(k(Key::PageDown), pick("Down one screen", "1画面下へ")),
+                e(
+                    join(&[&k(Key::PageUp), "Shift+Space"]),
+                    pick("Up one screen", "1画面上へ"),
+                ),
                 e(
                     join(&[&k(Key::Top), "/", &k(Key::Bottom)]),
-                    "先頭へ / 末尾へ",
+                    pick("To the top / to the end", "先頭へ / 末尾へ"),
                 ),
-                e(k(Key::Enter), "フォルダに入る / ファイルを開いて本文へ"),
+                e(
+                    k(Key::Enter),
+                    pick(
+                        "Enter a folder / open a file and go to the body",
+                        "フォルダに入る / ファイルを開いて本文へ",
+                    ),
+                ),
                 e(
                     k(Key::Back),
-                    "本文から一覧へ / 検索結果からファイル一覧へ / 親フォルダへ",
+                    pick(
+                        "From the body to the list / from search results to the file list / to the parent folder",
+                        "本文から一覧へ / 検索結果からファイル一覧へ / 親フォルダへ",
+                    ),
                 ),
                 e(
                     k(Key::SwitchFocus),
-                    "一覧 / 本文を切り替える（クリックでも。キーの効く側に枠）",
+                    pick(
+                        "Switch between list and body (click works too; a frame marks where keys go)",
+                        "一覧 / 本文を切り替える（クリックでも。キーの効く側に枠）",
+                    ),
                 ),
-                e(k(Key::ToggleLayout), "左の一覧を隠す / 出す"),
+                e(
+                    k(Key::ToggleLayout),
+                    pick("Hide / show the list on the left", "左の一覧を隠す / 出す"),
+                ),
             ],
         },
         Section {
-            title: "検索",
+            title: pick("Search", "検索"),
             entries: vec![
                 e(
                     join(&[&k(Key::SearchStart), &c("F")]),
-                    "文書の中を検索（Enter で次、Shift+Enter で前）",
+                    pick(
+                        "Search in the document (Enter: next, Shift+Enter: previous)",
+                        "文書の中を検索（Enter で次、Shift+Enter で前）",
+                    ),
                 ),
-                e(join(&[&k(Key::SearchNext), "F3"]), "次の一致"),
-                e(join(&[&k(Key::SearchPrev), "Shift+F3"]), "前の一致"),
+                e(
+                    join(&[&k(Key::SearchNext), "F3"]),
+                    pick("Next match", "次の一致"),
+                ),
+                e(
+                    join(&[&k(Key::SearchPrev), "Shift+F3"]),
+                    pick("Previous match", "前の一致"),
+                ),
                 e(
                     join(&[&k(Key::Grep), &c("Shift+F")]),
-                    "フォルダ以下の全ファイルを検索",
+                    pick(
+                        "Search all files under the folder",
+                        "フォルダ以下の全ファイルを検索",
+                    ),
                 ),
-                fixed("Esc", "検索をやめる / 検索結果を閉じる"),
+                fixed(
+                    "Esc",
+                    pick(
+                        "Cancel the search / close the search results",
+                        "検索をやめる / 検索結果を閉じる",
+                    ),
+                ),
             ],
         },
         Section {
-            title: "表示",
+            title: pick("View", "表示"),
             entries: vec![
                 e(
                     join(&[&k(Key::NextPage), &k(Key::PrevPage)]),
-                    "次 / 前のページ（シート、スライド、章）",
+                    pick(
+                        "Next / previous page (sheet, slide, chapter)",
+                        "次 / 前のページ（シート、スライド、章）",
+                    ),
                 ),
-                fixed("W", "長い行を折り返す / 折り返さない"),
+                fixed(
+                    "W",
+                    pick(
+                        "Wrap long lines / do not wrap",
+                        "長い行を折り返す / 折り返さない",
+                    ),
+                ),
                 e(
                     join(&[&k(Key::ScrollRight), &k(Key::ScrollLeft)]),
-                    "右へ / 左へスクロール（幅の広い表。Shift+ホイールでも）",
+                    pick(
+                        "Scroll right / left (wide tables; Shift+wheel works too)",
+                        "右へ / 左へスクロール（幅の広い表。Shift+ホイールでも）",
+                    ),
                 ),
                 fixed(
                     "P",
-                    "PDF のページ表示・HTML の見た目の表示 / 文字だけの表示",
+                    pick(
+                        "PDF page view and rendered HTML / text only",
+                        "PDF のページ表示・HTML の見た目の表示 / 文字だけの表示",
+                    ),
                 ),
-                fixed("+ - 0", "PDF の拡大 / 縮小 / 幅に合わせる"),
-                e(join(&[&c("+"), &c("-")]), "文字を大きく / 小さく"),
+                fixed(
+                    "+ - 0",
+                    pick(
+                        "PDF zoom in / zoom out / fit to width",
+                        "PDF の拡大 / 縮小 / 幅に合わせる",
+                    ),
+                ),
+                e(
+                    join(&[&c("+"), &c("-")]),
+                    pick("Larger / smaller text", "文字を大きく / 小さく"),
+                ),
                 e(
                     k(Key::RotateRight),
-                    "画像を時計回りに 90° 回す（画像のある文書）",
+                    pick(
+                        "Rotate images 90° clockwise (documents with images)",
+                        "画像を時計回りに 90° 回す（画像のある文書）",
+                    ),
                 ),
                 e(
                     k(Key::RotateLeft),
-                    "画像を反時計回りに 90° 回す（画像のある文書）",
+                    pick(
+                        "Rotate images 90° counterclockwise (documents with images)",
+                        "画像を反時計回りに 90° 回す（画像のある文書）",
+                    ),
                 ),
             ],
         },
         Section {
-            title: "ブックマーク",
+            title: pick("Bookmarks", "ブックマーク"),
             entries: [
                 e(
                     k(Key::Bookmarks),
-                    "フォルダのブックマークの一覧（左の「ブックマーク」タブ）",
+                    pick(
+                        "List of folder bookmarks (the \"Bookmarks\" tab on the left)",
+                        "フォルダのブックマークの一覧（左の「ブックマーク」タブ）",
+                    ),
                 ),
-                e(k(Key::AddBookmark), "いまのフォルダをブックマークに加える"),
-                e(go_bookmark_keys(keys), "1〜9 番目のブックマークへ移る"),
+                e(
+                    k(Key::AddBookmark),
+                    pick(
+                        "Bookmark the current folder",
+                        "いまのフォルダをブックマークに加える",
+                    ),
+                ),
+                e(
+                    go_bookmark_keys(keys),
+                    pick("Go to bookmark 1-9", "1〜9 番目のブックマークへ移る"),
+                ),
             ]
             .into_iter()
             .chain(bookmark_list_entries(&join(&[&c("↑"), &c("↓")])))
             .collect(),
         },
         Section {
-            title: "その他",
+            title: pick("Other", "その他"),
             entries: vec![
                 e(
                     join(&[&c("R"), "F5"]),
-                    "読み直す（画像のない文書では r でも）",
+                    pick(
+                        "Reload (also r in documents without images)",
+                        "読み直す（画像のない文書では r でも）",
+                    ),
                 ),
-                e(join(&[&k(Key::Help), "Esc"]), "このヘルプを開く / 閉じる"),
-                e(join(&[&quit.join(" "), &c("Q")]), "終了"),
+                e(
+                    join(&[&k(Key::Help), "Esc"]),
+                    pick("Open / close this help", "このヘルプを開く / 閉じる"),
+                ),
+                e(join(&[&quit.join(" "), &c("Q")]), pick("Quit", "終了")),
             ],
         },
     ]
@@ -260,7 +449,7 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
 fn keys_text(keys: &KeyMap, action: Key) -> String {
     let labels = keys.labels(action);
     if labels.is_empty() {
-        "（なし）".to_owned()
+        none().to_owned()
     } else {
         labels.join(" ")
     }
@@ -270,10 +459,15 @@ fn keys_text(keys: &KeyMap, action: Key) -> String {
 fn join(parts: &[&str]) -> String {
     parts
         .iter()
-        .filter(|p| !p.is_empty() && **p != "（なし）")
+        .filter(|p| !p.is_empty() && **p != none())
         .copied()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Shown for an action with no key.
+fn none() -> &'static str {
+    pick("(none)", "（なし）")
 }
 
 fn fixed(keys: &str, text: &'static str) -> Entry {
@@ -318,13 +512,34 @@ mod tests {
                 Key::GoBookmark(_) => &Key::GoBookmark(1),
                 a => a,
             };
-            let n = TUI_GROUPS
+            let n = tui_groups()
                 .iter()
                 .flat_map(|(_, items)| items.iter())
                 .filter(|(a, _)| a == action)
                 .count();
             assert_eq!(n, 1, "{name}");
         }
+    }
+
+    /// Whether `s` has Japanese characters (kana, kanji, full-width punctuation).
+    fn has_japanese(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff01}'..='\u{ff5e}')
+        })
+    }
+
+    #[test]
+    fn english_help_has_no_japanese() {
+        use crate::lang::{Lang, with};
+        let keys = KeyMap::default();
+        let (tui_lines, gui_lines) = with(Lang::En, || (lines(&tui(&keys)), lines(&gui(&keys))));
+        assert_eq!(tui_lines[0], "Move");
+        for line in tui_lines.iter().chain(&gui_lines) {
+            assert!(!has_japanese(line), "{line}");
+        }
+        let ja = with(Lang::Ja, || lines(&tui(&keys)));
+        assert_eq!(ja[0], "移動");
+        assert_eq!(ja.len(), tui_lines.len());
     }
 
     #[test]

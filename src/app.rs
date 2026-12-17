@@ -7,6 +7,7 @@ use crate::bookmarks::Bookmarks;
 use crate::document::{ImageSlot, Lines};
 use crate::grep::Grep;
 use crate::images::{Images, Turn};
+use crate::lang::pick;
 use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
 use crate::positions::{Position, Positions};
@@ -253,7 +254,8 @@ impl App {
             Some(entry) if !entry.is_dir => self.open_preview(Some(entry.path)),
             Some(entry) => {
                 self.open_preview(None);
-                self.preview_lines = vec![format!("[ディレクトリ] {}", entry.name)].into();
+                self.preview_lines =
+                    vec![tr!("[directory] {}", "[ディレクトリ] {}", entry.name)].into();
             }
             None => self.open_preview(None),
         }
@@ -297,7 +299,7 @@ impl App {
                 // Loading happens in the background; if it does not finish at once, show "loading" and keep taking keys.
                 // While files are switched one after another, read once the selection rests
                 self.loading = Some(None);
-                self.preview_lines = vec!["読み込み中…"].into();
+                self.preview_lines = vec![pick("Loading…", "読み込み中…")].into();
                 if self.input_pending || rapid {
                     self.deferred = Some((path, now + SETTLE));
                 } else {
@@ -550,7 +552,10 @@ impl App {
                 .unwrap_or_default()
         } else {
             if let Some(n) = self.bookmarks.number_of(&dir) {
-                self.message = format!("このフォルダはブックマーク {n} です");
+                self.message = tr!(
+                    "This folder is bookmark {n}",
+                    "このフォルダはブックマーク {n} です"
+                );
                 return;
             }
             String::new()
@@ -581,20 +586,26 @@ impl App {
                 let result = if n.rename {
                     self.bookmarks
                         .rename(&n.dir, name)
-                        .map(|_| "名前を変えました".to_owned())
+                        .map(|_| pick("Renamed", "名前を変えました").to_owned())
                 } else {
                     self.bookmarks.add(&n.dir, name).map(|_| {
                         let num = self.bookmarks.number_of(&n.dir).unwrap_or(0);
                         if num <= 9 {
-                            format!("ブックマーク {num} に加えました（{num} キーで移れます）")
+                            tr!(
+                                "Added as bookmark {num} (key {num} goes there)",
+                                "ブックマーク {num} に加えました（{num} キーで移れます）"
+                            )
                         } else {
-                            format!("ブックマーク {num} に加えました")
+                            tr!("Added as bookmark {num}", "ブックマーク {num} に加えました")
                         }
                     })
                 };
                 self.message = match result {
                     Ok(m) => m,
-                    Err(e) => format!("ブックマークを保存できません: {e}"),
+                    Err(e) => tr!(
+                        "Cannot save the bookmarks: {e}",
+                        "ブックマークを保存できません: {e}"
+                    ),
                 };
             }
         }
@@ -671,9 +682,18 @@ impl App {
                 if let Some(dir) = chosen {
                     match self.bookmarks.remove(&dir) {
                         Ok(_) => {
-                            self.message = format!("ブックマークから外しました: {}", dir.display())
+                            self.message = tr!(
+                                "Removed from the bookmarks: {}",
+                                "ブックマークから外しました: {}",
+                                dir.display()
+                            )
                         }
-                        Err(e) => self.message = format!("ブックマークを保存できません: {e}"),
+                        Err(e) => {
+                            self.message = tr!(
+                                "Cannot save the bookmarks: {e}",
+                                "ブックマークを保存できません: {e}"
+                            )
+                        }
                     }
                 }
             }
@@ -689,7 +709,12 @@ impl App {
                             }
                         }
                         Ok(None) => {}
-                        Err(e) => self.message = format!("ブックマークを保存できません: {e}"),
+                        Err(e) => {
+                            self.message = tr!(
+                                "Cannot save the bookmarks: {e}",
+                                "ブックマークを保存できません: {e}"
+                            )
+                        }
                     }
                 }
             }
@@ -699,7 +724,7 @@ impl App {
     /// Go to a bookmarked folder. In the single-pane layout, show the file list.
     fn go_bookmark(&mut self, dir: PathBuf) {
         if !dir.is_dir() {
-            self.message = format!("見つかりません: {}", dir.display());
+            self.message = tr!("Not found: {}", "見つかりません: {}", dir.display());
             return;
         }
         if self.grep.active {
@@ -765,13 +790,16 @@ impl App {
             return format!("/{input}");
         }
         if let Some(input) = &self.grep.input {
-            return format!("全体検索: {input}");
+            return tr!("Search all: {input}", "全体検索: {input}");
         }
         if let Some(n) = &self.bookmark_name {
             let what = if n.rename {
-                "ブックマークの名前"
+                pick("Bookmark name", "ブックマークの名前")
             } else {
-                "ブックマークに加える（名前は空でもよい）"
+                pick(
+                    "Add bookmark (the name may be empty)",
+                    "ブックマークに加える（名前は空でもよい）",
+                )
             };
             return format!("{what}: {}", n.text);
         }
@@ -786,19 +814,19 @@ impl App {
         let image_mode = match self.images.protocol_name() {
             Some(name) if has_images => {
                 let keys = &crate::config::get().keys;
-                let mut s = format!("（画像: {name}");
+                let mut items = vec![tr!("image: {name}", "画像: {name}")];
                 if let Some(k) = keys.label(Key::CycleImageProtocol) {
-                    s.push_str(&format!("、{k} で切替"));
+                    items.push(tr!("{k} to switch", "{k} で切替"));
                 }
                 if let Some(k) = keys.label(Key::RotateRight) {
-                    s.push_str(&format!("、{k} で回転"));
+                    items.push(tr!("{k} to rotate", "{k} で回転"));
                 }
                 match self.images.rotation_degrees() {
                     0 => {}
-                    deg => s.push_str(&format!("、{deg}°")),
+                    deg => items.push(format!("{deg}°")),
                 }
-                s.push('）');
-                s
+                let (open, sep, close) = pick((" (", ", ", ")"), ("（", "、", "）"));
+                format!("{open}{}{close}", items.join(sep))
             }
             _ => String::new(),
         };
@@ -813,7 +841,7 @@ impl App {
             // The line count while loading is only partial, so do not show it
             let lines = match self.loading {
                 Some(_) => String::new(),
-                None => format!(" {}行", self.preview_lines.len()),
+                None => tr!(" {} lines", " {}行", self.preview_lines.len()),
             };
             // When coloring, show the language name in place of "text"
             let label = self
@@ -824,18 +852,28 @@ impl App {
             parts.push(format!("{label}{encoding}{lines}{image_mode}"));
         }
         match self.loading {
-            Some(Some((done, total))) => parts.push(format!("読み込み中 {done}/{total}ページ")),
-            Some(None) => parts.push("読み込み中…".into()),
+            Some(Some((done, total))) => parts.push(tr!(
+                "Loading {done}/{total} pages",
+                "読み込み中 {done}/{total}ページ"
+            )),
+            Some(None) => parts.push(pick("Loading…", "読み込み中…").into()),
             None => {}
         }
         if let Some((cur, total)) = self.page_position() {
-            parts.push(format!("ページ {cur}/{total}"));
+            parts.push(tr!("Page {cur}/{total}", "ページ {cur}/{total}"));
         }
         if !self.search.query.is_empty() {
             match (self.search.current, self.search.matches.len()) {
-                (_, 0) => parts.push(format!("「{}」なし", self.search.query)),
-                (Some(i), n) => parts.push(format!("「{}」{}/{n}", self.search.query, i + 1)),
-                (None, n) => parts.push(format!("「{}」{n}件", self.search.query)),
+                (_, 0) => parts.push(tr!("\"{}\" not found", "「{}」なし", self.search.query)),
+                (Some(i), n) => parts.push(tr!(
+                    "\"{}\" {}/{n}",
+                    "「{}」{}/{n}",
+                    self.search.query,
+                    i + 1
+                )),
+                (None, n) => {
+                    parts.push(tr!("\"{}\" {n} matches", "「{}」{n}件", self.search.query))
+                }
             }
         }
         parts.join(&format!(" {} ", crate::config::get().glyphs().vbar))
@@ -845,9 +883,10 @@ impl App {
     fn grep_status(&self) -> String {
         let g = &self.grep;
         let mut s = match g.hits.len() {
-            0 if g.searching() => format!("全体「{}」検索中", g.query),
-            0 => format!("全体「{}」なし", g.query),
-            n => format!(
+            0 if g.searching() => tr!("All \"{}\" searching", "全体「{}」検索中", g.query),
+            0 => tr!("All \"{}\" not found", "全体「{}」なし", g.query),
+            n => tr!(
+                "All \"{}\" {}/{n} ({} files)",
                 "全体「{}」{}/{n}件（{}ファイル）",
                 g.query,
                 g.selected + 1,
@@ -855,11 +894,17 @@ impl App {
             ),
         };
         match g.progress {
-            Some((done, total)) if total > 0 => s.push_str(&format!(" 検索中 {done}/{total}")),
+            Some((done, total)) if total > 0 => {
+                s.push_str(&tr!(" searching {done}/{total}", " 検索中 {done}/{total}"))
+            }
             _ => {}
         }
         if g.truncated {
-            s.push_str(&format!(" {}件で打ち切り", crate::grep::MAX_HITS));
+            s.push_str(&tr!(
+                " stopped at {}",
+                " {}件で打ち切り",
+                crate::grep::MAX_HITS
+            ));
         }
         s
     }
@@ -896,7 +941,7 @@ impl App {
     fn change_dir(&mut self, dir: PathBuf) {
         let old = std::mem::replace(&mut self.dir, dir);
         if let Err(e) = self.read_dir() {
-            self.message = format!("開けません: {e}");
+            self.message = tr!("Cannot open: {e}", "開けません: {e}");
             self.dir = old;
             return;
         }
@@ -1076,7 +1121,9 @@ impl App {
                     let dir = b.path.clone();
                     self.go_bookmark(dir);
                 }
-                None => self.message = format!("ブックマーク {n} はありません"),
+                None => {
+                    self.message = tr!("There is no bookmark {n}", "ブックマーク {n} はありません")
+                }
             },
             Key::NextPage => self.jump_page(true, height),
             Key::PrevPage => self.jump_page(false, height),
@@ -1401,6 +1448,10 @@ mod tests {
         assert_eq!(app.search.matches, vec![3, 10, 17]);
         assert_eq!(app.preview_scroll, 3);
         assert_eq!(app.status_text(), "テキスト 20行 │ 「apple」1/3");
+        assert_eq!(
+            crate::lang::with(crate::lang::Lang::En, || app.status_text()),
+            "Text 20 lines │ \"apple\" 1/3"
+        );
 
         app.on_key(Key::SearchNext, 5);
         assert_eq!(app.preview_scroll, 10);

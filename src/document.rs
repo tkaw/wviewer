@@ -38,7 +38,12 @@ pub struct Table {
 const MAX_TABLE: usize = u32::MAX as usize;
 
 /// Text saying the table hit its limit and rows could not be added.
-pub const TABLE_TRUNCATED: &str = "（表が大きすぎるため、ここまでで打ち切りました）";
+pub fn table_truncated() -> &'static str {
+    crate::lang::pick(
+        "(the table is too large; it stops here)",
+        "（表が大きすぎるため、ここまでで打ち切りました）",
+    )
+}
 
 impl Table {
     /// Add one row. A row that would exceed the table limit (4 GiB) is not added, and false is returned.
@@ -179,7 +184,9 @@ pub struct ImageSlot {
 pub const IMAGE_ROWS: usize = 16;
 
 /// Text shown when an image cannot be shown.
-pub const IMAGE_PLACEHOLDER: &str = "[画像]";
+pub fn image_placeholder() -> &'static str {
+    crate::lang::pick("[image]", "[画像]")
+}
 
 /// Lines for display. The text of all lines is kept in one string.
 ///
@@ -259,7 +266,7 @@ impl std::ops::Index<usize> for Lines {
 
     fn index(&self, i: usize) -> &str {
         self.get(i)
-            .unwrap_or_else(|| panic!("{i} 行目はありません（{} 行）", self.len()))
+            .unwrap_or_else(|| panic!("no line {i} ({} lines)", self.len()))
     }
 }
 
@@ -359,7 +366,7 @@ impl Document {
                             rows: IMAGE_ROWS,
                             image: *i,
                         });
-                        lines.push(IMAGE_PLACEHOLDER);
+                        lines.push(image_placeholder());
                         for _ in 1..IMAGE_ROWS {
                             lines.push("");
                         }

@@ -62,7 +62,7 @@ impl Worker {
                     }
                 }
             })
-            .expect("読み込みスレッドを起動できません");
+            .expect("cannot start the loading thread");
         Worker {
             requests,
             updates,

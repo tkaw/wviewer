@@ -6223,6 +6223,7 @@ dependencies = [
  "ratatui-image",
  "serde",
  "syntect",
+ "sys-locale",
  "toml",
  "unicode-segmentation",
  "unicode-width",

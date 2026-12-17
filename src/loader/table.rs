@@ -5,7 +5,7 @@ use std::path::Path;
 
 use calamine::{Data, Reader};
 
-use crate::document::{Block, Document, Page, TABLE_TRUNCATED, Table};
+use crate::document::{Block, Document, Page, Table, table_truncated};
 
 use super::text::decode;
 use super::{LoadError, Progress};
@@ -33,7 +33,7 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
     // Broken rows are not skipped; reading stops there
     while let Ok(true) = reader.read_record(&mut record) {
         if !table.push_row(record.iter()) {
-            blocks.push(Block::Paragraph(TABLE_TRUNCATED.into()));
+            blocks.push(Block::Paragraph(table_truncated().into()));
             break;
         }
     }
@@ -203,7 +203,8 @@ fn xlsx_stream<RS: Read + Seek>(
         let width = if row_no == Some(r) { row.len() } else { 0 };
         filled += gap + c as usize + 1 - width;
         if filled > calamine::MAX_CELLS {
-            return Err(LoadError::Broken(format!(
+            return Err(LoadError::Broken(tr!(
+                "Sheet \"{name}\" has too many cells (the limit is {})",
                 "シート「{name}」のセルが多すぎます（上限は {} 個）",
                 calamine::MAX_CELLS
             )));
@@ -239,7 +240,7 @@ fn xlsx_stream<RS: Read + Seek>(
     }
     table.shrink_to_fit();
     if truncated {
-        blocks.push(Block::Paragraph(TABLE_TRUNCATED.into()));
+        blocks.push(Block::Paragraph(table_truncated().into()));
     }
     let mut page = table_page(name.into(), table);
     page.blocks.extend(blocks);
@@ -260,7 +261,9 @@ fn range_page(name: String, range: calamine::Range<Data>) -> Page {
 /// Turn a sheet's contents into one page.
 fn table_page(name: String, rows: Table) -> Page {
     let blocks = if rows.is_empty() {
-        vec![Block::Paragraph("（空のシート）".into())]
+        vec![Block::Paragraph(
+            crate::lang::pick("(empty sheet)", "（空のシート）").into(),
+        )]
     } else {
         vec![Block::Table(rows)]
     };

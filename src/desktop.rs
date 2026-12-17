@@ -60,19 +60,28 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     fs::write(path, bytes)?;
-    println!("書き込みました: {}", path.display());
+    println!("{}", tr!("Wrote {}", "書き込みました: {}", path.display()));
     Ok(())
 }
 
 pub fn install() -> io::Result<()> {
-    let data =
-        data_home().ok_or_else(|| io::Error::other("HOME が分からないので登録できません"))?;
+    let data = data_home().ok_or_else(|| {
+        io::Error::other(tr!(
+            "Cannot register: HOME is unknown",
+            "HOME が分からないので登録できません"
+        ))
+    })?;
     let exe = std::env::current_exe()?;
     let exe = exe.canonicalize().unwrap_or(exe);
     let exe = exe
         .to_str()
         .filter(|s| !s.contains(['\n', '\r']))
-        .ok_or_else(|| io::Error::other("実行ファイルのパスに使えない文字があります"))?;
+        .ok_or_else(|| {
+            io::Error::other(tr!(
+                "The executable path has characters that cannot be used",
+                "実行ファイルのパスに使えない文字があります"
+            ))
+        })?;
     write(
         &data.join("icons/hicolor/256x256/apps/wviewer.png"),
         ICON_PNG,
@@ -81,9 +90,19 @@ pub fn install() -> io::Result<()> {
         &data.join("applications/wviewer.desktop"),
         desktop_entry(exe).as_bytes(),
     )?;
-    println!("アイコンが変わらなければ、一度ログアウトしてください。");
     println!(
-        "実行ファイルを別の場所に移したら、もう一度 wviewer --install-desktop を実行してください。"
+        "{}",
+        crate::lang::pick(
+            "If the icon does not change, log out once.",
+            "アイコンが変わらなければ、一度ログアウトしてください。"
+        )
+    );
+    println!(
+        "{}",
+        crate::lang::pick(
+            "If you move the executable, run wviewer --install-desktop again.",
+            "実行ファイルを別の場所に移したら、もう一度 wviewer --install-desktop を実行してください。"
+        )
     );
     Ok(())
 }

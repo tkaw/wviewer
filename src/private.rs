@@ -19,7 +19,8 @@ pub fn read(path: &Path) -> io::Result<String> {
     let mut buf = Vec::new();
     file.take(MAX_SIZE + 1).read_to_end(&mut buf)?;
     if buf.len() as u64 > MAX_SIZE {
-        return Err(io::Error::other(format!(
+        return Err(io::Error::other(tr!(
+            "Too large, not read (the limit is {} MiB)",
             "大きすぎるので読みません（上限は {} MiB）",
             MAX_SIZE >> 20
         )));
@@ -97,7 +98,8 @@ struct Me {
 #[cfg(unix)]
 fn judge(uid: u32, gid: u32, mode: u32, is_dir: bool, me: Me) -> Option<String> {
     if uid != me.uid && uid != 0 {
-        return Some(format!(
+        return Some(tr!(
+            "is owned by another user (uid {uid}) (fix with sudo chown $USER)",
             "の持ち主が別の利用者（uid {uid}）です（sudo chown $USER で直せます）"
         ));
     }
@@ -106,12 +108,16 @@ fn judge(uid: u32, gid: u32, mode: u32, is_dir: bool, me: Me) -> Option<String> 
         return None;
     }
     if mode & 0o002 != 0 {
-        return Some("はほかの利用者も書き換えられます（chmod o-w で直せます）".into());
+        return Some(tr!(
+            "can be modified by other users (fix with chmod o-w)",
+            "はほかの利用者も書き換えられます（chmod o-w で直せます）"
+        ));
     }
     // A private group (the group named after the user) may have write access
     let private_group = gid == me.gid && gid == me.uid;
     if mode & 0o020 != 0 && !private_group {
-        return Some(format!(
+        return Some(tr!(
+            "can be modified by other users in the group (gid {gid}) (fix with chmod g-w)",
             "はグループ（gid {gid}）のほかの利用者も書き換えられます（chmod g-w で直せます）"
         ));
     }

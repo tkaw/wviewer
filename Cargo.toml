@@ -21,6 +21,8 @@ quick-xml = "0.42"
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
+# Language of on-screen text when the environment variables do not say (Windows, macOS apps)
+sys-locale = "0.3"
 # Source code coloring. Regexes use pure-Rust fancy-regex (not C oniguruma).
 # Only the chosen language definitions are embedded, in assets/syntaxes.packdump (src/syntax.rs, scripts/gen-syntaxes).
 # When upgrading, bump the version in scripts/gen-syntaxes as well and rebuild the definitions

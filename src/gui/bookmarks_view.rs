@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, RichText, ScrollArea, Ui, vec2};
 
 use super::{Gui, LeftTab};
+use crate::lang::pick;
 
 /// Bookmark name being typed.
 pub(super) struct NameEdit {
@@ -55,7 +56,10 @@ impl Gui {
     /// Add the current folder (asking for a name).
     pub(super) fn add_bookmark(&mut self) {
         if let Some(n) = self.bookmarks.number_of(&self.dir) {
-            self.message = format!("このフォルダはブックマーク {n} です");
+            self.message = tr!(
+                "This folder is bookmark {n}",
+                "このフォルダはブックマーク {n} です"
+            );
             return;
         }
         self.bm_name = Some(NameEdit {
@@ -73,13 +77,13 @@ impl Gui {
                 let dir = b.path.clone();
                 self.go_bookmark(dir);
             }
-            None => self.message = format!("ブックマーク {n} はありません"),
+            None => self.message = tr!("There is no bookmark {n}", "ブックマーク {n} はありません"),
         }
     }
 
     fn go_bookmark(&mut self, dir: PathBuf) {
         if !dir.is_dir() {
-            self.message = format!("見つかりません: {}", dir.display());
+            self.message = tr!("Not found: {}", "見つかりません: {}", dir.display());
             return;
         }
         self.tab = LeftTab::Files;
@@ -131,7 +135,12 @@ impl Gui {
                             self.bm_tab.scroll = true;
                         }
                         Ok(None) => {}
-                        Err(e) => self.message = format!("ブックマークを保存できません: {e}"),
+                        Err(e) => {
+                            self.message = tr!(
+                                "Cannot save the bookmarks: {e}",
+                                "ブックマークを保存できません: {e}"
+                            )
+                        }
                     }
                 }
             }
@@ -181,8 +190,15 @@ impl Gui {
             return;
         };
         self.message = match self.bookmarks.remove(&dir) {
-            Ok(_) => format!("ブックマークから外しました: {}", dir.display()),
-            Err(e) => format!("ブックマークを保存できません: {e}"),
+            Ok(_) => tr!(
+                "Removed from the bookmarks: {}",
+                "ブックマークから外しました: {}",
+                dir.display()
+            ),
+            Err(e) => tr!(
+                "Cannot save the bookmarks: {e}",
+                "ブックマークを保存できません: {e}"
+            ),
         };
     }
 
@@ -190,8 +206,9 @@ impl Gui {
     pub(super) fn bookmark_list(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
-                .button("＋ このフォルダ")
-                .on_hover_text(format!(
+                .button(pick("＋ This folder", "＋ このフォルダ"))
+                .on_hover_text(tr!(
+                    "Bookmark the current folder ({} / Insert)",
                     "いまのフォルダをブックマークに加える ({} / Insert)",
                     add_key()
                 ))
@@ -202,29 +219,32 @@ impl Gui {
             let chosen = self.chosen_bookmark().is_some();
             ui.add_enabled_ui(chosen, |ui| {
                 if ui
-                    .small_button("名前")
-                    .on_hover_text("名前を変える (F2)")
+                    .small_button(pick("Rename", "名前"))
+                    .on_hover_text(pick("Rename (F2)", "名前を変える (F2)"))
                     .clicked()
                 {
                     self.rename_chosen();
                 }
                 if ui
                     .small_button("▲")
-                    .on_hover_text("上へ (Ctrl+↑)")
+                    .on_hover_text(pick("Up (Ctrl+↑)", "上へ (Ctrl+↑)"))
                     .clicked()
                 {
                     self.bookmark_key(Key::ArrowUp, true, false, false);
                 }
                 if ui
                     .small_button("▼")
-                    .on_hover_text("下へ (Ctrl+↓)")
+                    .on_hover_text(pick("Down (Ctrl+↓)", "下へ (Ctrl+↓)"))
                     .clicked()
                 {
                     self.bookmark_key(Key::ArrowDown, true, false, false);
                 }
                 if ui
-                    .small_button("外す")
-                    .on_hover_text("一覧から外す。フォルダそのものは消しません (Delete)")
+                    .small_button(pick("Remove", "外す"))
+                    .on_hover_text(pick(
+                        "Remove from the list. The folder itself is not deleted (Delete)",
+                        "一覧から外す。フォルダそのものは消しません (Delete)",
+                    ))
                     .clicked()
                 {
                     self.remove_chosen();
@@ -234,7 +254,7 @@ impl Gui {
         let filter = ui.add(
             egui::TextEdit::singleline(&mut self.bm_tab.filter)
                 .id_salt("bookmark-filter")
-                .hint_text("絞り込み（名前・パス）")
+                .hint_text(pick("Filter (name, path)", "絞り込み（名前・パス）"))
                 .desired_width(f32::INFINITY),
         );
         if std::mem::take(&mut self.bm_tab.focus_filter) {
@@ -249,12 +269,12 @@ impl Gui {
         let matches = self.bookmark_matches();
         if matches.is_empty() {
             ui.weak(if self.bookmarks.items().is_empty() {
-                format!(
-                    "ブックマークはありません。\n「＋ このフォルダ」か {} で、いまのフォルダを加えます。",
+                tr!(
+                    "No bookmarks.\n\"＋ This folder\" or {} adds the current folder.", "ブックマークはありません。\n「＋ このフォルダ」か {} で、いまのフォルダを加えます。",
                     add_key()
                 )
             } else {
-                "一致するものはありません".to_owned()
+                pick("No matches", "一致するものはありません").to_owned()
             });
             return;
         }
@@ -278,7 +298,11 @@ impl Gui {
                     let path = crate::width::sanitize(&b.path.display().to_string(), 1);
                     let missing = !b.path.is_dir();
                     let mut text = if missing {
-                        RichText::new(format!("{num}📁 {label}（見つかりません）")).weak()
+                        RichText::new(tr!(
+                            "{num}📁 {label} (not found)",
+                            "{num}📁 {label}（見つかりません）"
+                        ))
+                        .weak()
                     } else {
                         RichText::new(format!("{num}📁 {label}"))
                             .color(ui.visuals().hyperlink_color)
@@ -323,9 +347,9 @@ impl Gui {
         let modal = egui::Modal::new(egui::Id::unique("bookmark-name")).show(ctx, |ui| {
             ui.set_max_width(480.0);
             ui.heading(if edit.rename {
-                "ブックマークの名前"
+                pick("Bookmark name", "ブックマークの名前")
             } else {
-                "ブックマークに加える"
+                pick("Add bookmark", "ブックマークに加える")
             });
             ui.add_space(6.0);
             ui.label(crate::width::sanitize(&edit.dir.display().to_string(), 1));
@@ -333,7 +357,10 @@ impl Gui {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut edit.text)
                     .char_limit(crate::bookmarks::MAX_NAME_CHARS)
-                    .hint_text("名前（空ならパスを表示）")
+                    .hint_text(pick(
+                        "Name (the path is shown if empty)",
+                        "名前（空ならパスを表示）",
+                    ))
                     .desired_width(f32::INFINITY),
             );
             if std::mem::take(&mut edit.focus) {
@@ -347,7 +374,7 @@ impl Gui {
                 if ui.button("OK (Enter)").clicked() {
                     done = Some(true);
                 }
-                if ui.button("やめる (Esc)").clicked() {
+                if ui.button(pick("Cancel (Esc)", "やめる (Esc)")).clicked() {
                     done = Some(false);
                 }
             });
@@ -364,20 +391,26 @@ impl Gui {
                 let result = if edit.rename {
                     self.bookmarks
                         .rename(&edit.dir, name)
-                        .map(|_| "名前を変えました".to_owned())
+                        .map(|_| pick("Renamed", "名前を変えました").to_owned())
                 } else {
                     self.bookmarks.add(&edit.dir, name).map(|_| {
                         match self.bookmarks.number_of(&edit.dir).unwrap_or(0) {
                             n @ 1..=9 => {
-                                format!("ブックマーク {n} に加えました（{n} キーで移れます）")
+                                tr!(
+                                    "Added as bookmark {n} (key {n} goes there)",
+                                    "ブックマーク {n} に加えました（{n} キーで移れます）"
+                                )
                             }
-                            n => format!("ブックマーク {n} に加えました"),
+                            n => tr!("Added as bookmark {n}", "ブックマーク {n} に加えました"),
                         }
                     })
                 };
                 self.message = match result {
                     Ok(m) => m,
-                    Err(e) => format!("ブックマークを保存できません: {e}"),
+                    Err(e) => tr!(
+                        "Cannot save the bookmarks: {e}",
+                        "ブックマークを保存できません: {e}"
+                    ),
                 };
             }
             Some(false) => self.bm_name = None,

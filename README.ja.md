@@ -240,6 +240,7 @@ show_hidden = true       # . で始まるファイルも出す
 tab_width = 4
 ambiguous_wide = true    # 下の「日本語の表示幅」を参照
 image = "blocks"         # auto / kitty / sixel / iterm2 / blocks / off
+language = "ja"          # 画面の言語: auto / en / ja
 
 [colors]
 border_focused = "#ff8800"
@@ -251,6 +252,9 @@ page_down = ["Space", "C-f"]
 page_up = ["b", "C-b"]   # less のように b で戻す（ブックマークは別のキーに）
 bookmarks = "m"
 ```
+
+画面の文言（ステータス行、メッセージ、ヘルプ、`--help`、GUI の表示）は英語で、ロケールが日本語の時
+（`LC_ALL`・`LC_MESSAGES`・`LANG` が `ja` で始まる、Windows・macOS では OS の言語が日本語）は日本語になります。`language = "en"` か `"ja"` で固定できます。
 
 書き間違いがあると、起動時に下のステータス行で知らせます（構文の誤りの時は全項目を既定値にします）。
 

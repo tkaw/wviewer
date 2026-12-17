@@ -62,14 +62,17 @@ macro_rules! lib {
                     .map(|n| unsafe { libc::dlopen(n.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
                     .find(|h| !h.is_null())
                     .ok_or_else(|| {
-                        "WebKitGTK（libwebkit2gtk-4.1）が見つからないため、HTML は文字で表示します".to_string()
+                        tr!(
+                            "WebKitGTK (libwebkit2gtk-4.1) was not found, so HTML is shown as text",
+                            "WebKitGTK（libwebkit2gtk-4.1）が見つからないため、HTML は文字で表示します"
+                        )
                     })?;
                 Ok(Lib {
                     $($name: unsafe {
                         let name = concat!(stringify!($name), "\0");
                         let f = libc::dlsym(handle, name.as_ptr().cast());
                         if f.is_null() {
-                            return Err(format!("WebKitGTK に {} がありません", stringify!($name)));
+                            return Err(tr!("WebKitGTK has no {}", "WebKitGTK に {} がありません", stringify!($name)));
                         }
                         std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(f)
                     },)*
@@ -168,7 +171,7 @@ pub fn init() -> Result<&'static Lib, String> {
     if ok {
         Ok(lib)
     } else {
-        Err("GTK を初期化できません".into())
+        Err(tr!("Cannot initialize GTK", "GTK を初期化できません"))
     }
 }
 
@@ -322,7 +325,7 @@ unsafe extern "C" fn on_button_press(_w: Ptr, _event: Ptr, data: Ptr) -> GBool {
 
 /// GTK functions are only called after init(), so they are loaded.
 fn lib_unchecked() -> &'static Lib {
-    lib().expect("WebKitGTK は読み込み済み")
+    lib().expect("WebKitGTK is loaded")
 }
 
 /// Collect files dropped onto the WebView (same steps as wry).
@@ -438,7 +441,10 @@ impl WebView {
         unsafe {
             let display = (lib.gdk_display_get_default)();
             if display.is_null() {
-                return Err("X11 のディスプレイを開けません".into());
+                return Err(tr!(
+                    "Cannot open the X11 display",
+                    "X11 のディスプレイを開けません"
+                ));
             }
             let xdisplay = (lib.gdk_x11_display_get_xdisplay)(display).cast();
             let (x, y, w, h_) = bounds;

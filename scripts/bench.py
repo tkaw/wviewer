@@ -11,7 +11,7 @@
 `tui` starts `BIN FILE` in a detached tmux pane (160x48) for each file and
 watches the screen every 2 ms:
   - first screen: the first line of the file is on the screen
-  - fully loaded: the status line shows the line count ("N行") and no "読み込み中"
+  - fully loaded: the status line shows the line count ("N lines") and no "Loading"
   - memory: VmRSS of the process at each point and its peak (VmHWM)
   - scroll: time from a PageDown key to the changed screen (median of 20)
   - switch: in a directory listing, time from `j` (next file) to its preview
@@ -169,7 +169,7 @@ def start(cmd, env_home):
     time.sleep(0.3)
     t0 = time.perf_counter()
     tmux("new-session", "-d", "-s", "b", "-x", "160", "-y", "48",
-         f"exec env -u TMUX -u TERM_PROGRAM HOME={env_home} XDG_CONFIG_HOME={env_home} TERM=xterm-256color {cmd}")
+         f"exec env -u TMUX -u TERM_PROGRAM LC_ALL=C.UTF-8 HOME={env_home} XDG_CONFIG_HOME={env_home} TERM=xterm-256color {cmd}")
     pid = int(tmux("display", "-p", "-t", "b", "#{pane_pid}").strip())
     return t0, pid
 
@@ -177,7 +177,7 @@ def start(cmd, env_home):
 def loaded(s):
     last = [l for l in s.splitlines() if l.strip()]
     status = "\n".join(last[-2:])
-    return re.search(r"\d+行", status) and "読み込み中" not in s
+    return re.search(r"\d+ lines", status) and "Loading" not in s
 
 
 def changed_after(key, timeout=10.0):
@@ -225,7 +225,7 @@ def tui(bin_, d):
         t = time.perf_counter()
         tmux("send-keys", "-t", "b", "j")
         t1, _ = wait(lambda s: title.search(s) and MARK in s, 30)
-        t2, _ = wait(lambda s: "読み込み中" not in s, 30)
+        t2, _ = wait(lambda s: "Loading" not in s, 30)
         print(f"{name:<22}{fmt_ms((t1 - t) * 1000 if t1 else None):>9}"
               f"{fmt_ms((t2 - t) * 1000 if t2 else None):>9}")
         time.sleep(0.5)
