@@ -1,24 +1,24 @@
-//! フォルダのブックマーク。手で編集できる小さな TOML ファイルに保存する（wfiler の bookmark.rs と同じ形）。
+//! Folder bookmarks, saved in a small TOML file that can be edited by hand (same form as wfiler's bookmark.rs).
 //!
 //! ```toml
 //! [[bookmark]]
-//! name = "資料"          # 省略可。なければパスを表示する
-//! path = "~/docs"        # 絶対パス、または ~（ホーム）で始まるパス
+//! name = "Papers"        # Optional. The path is shown if there is none
+//! path = "~/docs"        # Absolute path, or a path starting with ~ (home)
 //!
 //! [[bookmark]]
 //! path = 'D:\Books'
 //! ```
 //!
-//! ファイルの中の順が一覧の順で、先頭の 9 件は数字キー 1〜9 で移れる。
-//! wviewer で変えるたびにファイルを書き直す（コメントは残らない）。変える前と一覧を開く時に、
-//! ファイルがディスク上で変わっていれば読み直すので、手で直した分やほかの wviewer が書いた分を上書きしない。
-//! ファイルを読めない（書き間違いなど）間は、一覧はそれまでの中身のままで何も保存しない（手で直した分を消さない）。
+//! The order in the file is the order of the list; the first nine can be reached with the keys 1-9.
+//! The file is rewritten on every change made in wviewer (comments are not kept). Before a change and when the list
+//! is opened, the file is read again if it changed on disk, so hand edits and writes by other wviewer instances are not overwritten.
+//! While the file cannot be read (a typo and so on), the list keeps its earlier contents and nothing is saved (hand edits are not lost).
 //!
-//! 置き場所は設定ファイルと同じフォルダ（`~/.config/wviewer/bookmarks.toml`、
-//! Windows は `%APPDATA%\wviewer\bookmarks.toml`）。環境変数 `WVIEWER_BOOKMARKS` で直接指定もできる。
-//! 書く時は自分だけが読み書きできるようにし（0600）、読む大きさに上限を付ける（`crate::private`）。
-//! 設定ファイルと同じく、ほかの利用者が書き換えられるなら使わない（ブックマークを別の場所へ向けられるため）。
-//! 名前からは制御文字を除く（端末を操作されないように）。
+//! It lives in the same folder as the config file (`~/.config/wviewer/bookmarks.toml`,
+//! Windows: `%APPDATA%\wviewer\bookmarks.toml`). The `WVIEWER_BOOKMARKS` environment variable can name it directly.
+//! It is written readable and writable by the owner only (0600), and reads are size-limited (`crate::private`).
+//! As with the config file, it is not used if other users can modify it (they could point bookmarks elsewhere).
+//! Control characters are removed from names (so they cannot control the terminal).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,9 +26,9 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-/// ファイルに書けるブックマークの数。
+/// Number of bookmarks the file may hold.
 pub const MAX_BOOKMARKS: usize = 1000;
-/// 名前はこの文字数までにする。
+/// Names are cut to this many characters.
 pub const MAX_NAME_CHARS: usize = 100;
 
 const HEADER: &str = "\
@@ -42,13 +42,13 @@ const HEADER: &str = "\
 # name: optional, shown instead of the path.
 ";
 
-/// ブックマークした1つのフォルダ。
+/// One bookmarked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bookmark {
     pub path: PathBuf,
-    /// あればパスの代わりに表示する名前
+    /// Name shown in place of the path, if any
     pub name: Option<String>,
-    /// ファイルに `~` で始まる形で書いてあった時のその文字列（保存しても展開しないため）
+    /// The string as written in the file when it started with `~` (so saving does not expand it)
     written: Option<String>,
 }
 
@@ -61,7 +61,7 @@ impl Bookmark {
         }
     }
 
-    /// 名前。なければパス。
+    /// The name, or the path if there is none.
     pub fn label(&self) -> String {
         match &self.name {
             Some(n) => n.clone(),
@@ -70,8 +70,8 @@ impl Bookmark {
     }
 }
 
-/// 保存する形の名前。制御文字を除き、前後の空白を取り、`MAX_NAME_CHARS` 文字までにする。
-/// 空なら名前なし。
+/// The name in the form it is saved: control characters removed, surrounding spaces trimmed, cut to `MAX_NAME_CHARS` characters.
+/// None if empty.
 pub fn clean_name(name: &str) -> Option<String> {
     let s: String = name.chars().filter(|c| !c.is_control()).collect();
     let s: String = s.trim().chars().take(MAX_NAME_CHARS).collect();
@@ -79,22 +79,22 @@ pub fn clean_name(name: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// ブックマークの一覧（一覧の順）。
+/// List of bookmarks (in list order).
 #[derive(Debug, Clone, Default)]
 pub struct Bookmarks {
     items: Vec<Bookmark>,
-    /// 保存先（None なら起動している間だけ覚える）
+    /// Where to save (None: kept only while running)
     file: Option<PathBuf>,
-    /// `~` を展開するホームフォルダ
+    /// Home folder used to expand `~`
     home: Option<PathBuf>,
-    /// 最後に読んだか書いた時の、ファイルの大きさと更新時刻
+    /// Size and modification time of the file when last read or written
     stamp: Option<(u64, Option<SystemTime>)>,
-    /// ファイルを使えない理由。その間は保存しない
+    /// Why the file cannot be used. Nothing is saved meanwhile
     problem: Option<String>,
 }
 
 impl Bookmarks {
-    /// 既定の場所から読む。テストの時は保存しない。
+    /// Read from the default location. Nothing is saved in tests.
     pub fn load_default() -> Bookmarks {
         if cfg!(test) {
             return Bookmarks::default();
@@ -105,8 +105,8 @@ impl Bookmarks {
         }
     }
 
-    /// `file` から読み（なければ空）、以後そこへ保存する。`home` は先頭の `~` に使う。
-    /// 読めなければ空で始め、直るまで保存しない（`problem` で理由が分かる）。
+    /// Read from `file` (empty if missing) and save there from then on. `home` is used for a leading `~`.
+    /// If it cannot be read, start empty and do not save until fixed (`problem` tells why).
     pub fn load(file: impl Into<PathBuf>, home: Option<PathBuf>) -> Bookmarks {
         let mut b = Bookmarks {
             file: Some(file.into()),
@@ -121,22 +121,22 @@ impl Bookmarks {
         &self.items
     }
 
-    /// `n` 番目（1 から数える）。
+    /// The `n`th (counting from 1).
     pub fn nth(&self, n: usize) -> Option<&Bookmark> {
         n.checked_sub(1).and_then(|i| self.items.get(i))
     }
 
-    /// `dir` が何番目か（1 から数える）。
+    /// Position of `dir` (counting from 1).
     pub fn number_of(&self, dir: &Path) -> Option<usize> {
         self.items.iter().position(|b| b.path == dir).map(|i| i + 1)
     }
 
-    /// ファイルを使えない理由。直るまで変更は断る。
+    /// Why the file cannot be used. Changes are refused until it is fixed.
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }
 
-    /// ファイルが前に読み書きした時から変わっていれば読み直す。何か変わったかを返す。
+    /// Read the file again if it changed since it was last read or written. Returns whether anything changed.
     pub fn reload_if_changed(&mut self) -> bool {
         let Some(file) = self.file.clone() else {
             return false;
@@ -146,12 +146,12 @@ impl Bookmarks {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return self.set_problem(format!("ブックマークを読めません: {e}")),
         };
-        // 持ち主や権限を直しても大きさと時刻は変わらないので、使えない間は毎回確かめる
+        // Fixing the owner or permissions does not change the size or time, so check every time while the file is unusable
         if stamp.is_some() && stamp == self.stamp && self.problem.is_none() {
             return false;
         }
         let Some(_) = stamp else {
-            // ファイルがない: 手で消した（空になった）か、まだ保存していない
+            // No file: removed by hand (emptied), or not saved yet
             let changed = self.stamp.is_some() || self.problem.is_some();
             if self.stamp.is_some() {
                 self.items.clear();
@@ -167,7 +167,7 @@ impl Bookmarks {
                 None => parse(&text, self.home.as_deref())
                     .map_err(|e| format!("ブックマークのファイルの誤り（{e}）")),
             },
-            // 今まさに消された: ないのと同じ
+            // Removed just now: same as missing
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(format!("ブックマークを読めません: {e}")),
         };
@@ -188,7 +188,7 @@ impl Bookmarks {
         changed
     }
 
-    /// 外での変更を取り込み、ファイルを使えなければ断る。
+    /// Take in outside changes, and refuse if the file is unusable.
     fn prepare(&mut self) -> io::Result<()> {
         self.reload_if_changed();
         match &self.problem {
@@ -197,7 +197,7 @@ impl Bookmarks {
         }
     }
 
-    /// `dir` を末尾に加えて保存する。すでにあれば false（何も変えない）。
+    /// Add `dir` at the end and save. false if it is already there (nothing changes).
     pub fn add(&mut self, dir: &Path, name: Option<&str>) -> io::Result<bool> {
         self.prepare()?;
         if self.number_of(dir).is_some() {
@@ -218,7 +218,7 @@ impl Bookmarks {
         self.save().map(|_| true)
     }
 
-    /// `dir` を一覧から外して保存する（フォルダそのものは触らない）。あったかを返す。
+    /// Remove `dir` from the list and save (the folder itself is not touched). Returns whether it was there.
     pub fn remove(&mut self, dir: &Path) -> io::Result<bool> {
         self.prepare()?;
         let before = self.items.len();
@@ -229,7 +229,7 @@ impl Bookmarks {
         self.save().map(|_| true)
     }
 
-    /// `dir` の名前を変えて保存する（None か空白だけなら名前なし）。ブックマークしてあるかを返す。
+    /// Rename `dir` and save (None or only spaces means no name). Returns whether it is bookmarked.
     pub fn rename(&mut self, dir: &Path, name: Option<&str>) -> io::Result<bool> {
         self.prepare()?;
         let Some(b) = self.items.iter_mut().find(|b| b.path == dir) else {
@@ -243,8 +243,8 @@ impl Bookmarks {
         self.save().map(|_| true)
     }
 
-    /// `dir` を 1 つ上（`up`）か下へ動かして保存する。新しい番号（1 から）を返す。
-    /// ブックマークしていないか、すでに端なら None。
+    /// Move `dir` up one (`up`) or down one and save. Returns its new number (from 1).
+    /// None if it is not bookmarked or is already at that end.
     pub fn move_one(&mut self, dir: &Path, up: bool) -> io::Result<Option<usize>> {
         self.prepare()?;
         let Some(i) = self.items.iter().position(|b| b.path == dir) else {
@@ -264,7 +264,7 @@ impl Bookmarks {
         self.save().map(|_| Some(j + 1))
     }
 
-    /// 一覧をファイルに書く（保存先がないか、ファイルを使えない間は書かない）。
+    /// Write the list to the file (not while there is nowhere to save or the file is unusable).
     fn save(&mut self) -> io::Result<()> {
         let Some(file) = &self.file else {
             return Ok(());
@@ -280,9 +280,9 @@ impl Bookmarks {
     }
 }
 
-/// 既定の保存先: 設定ファイルと同じフォルダの bookmarks.toml。
-/// `WVIEWER_CONFIG` で設定ファイルを別の場所にしても、ブックマークは決まったフォルダに置く
-/// （wfiler と同じ。設定ファイルを試しに切り替えてもブックマークは変わらない）。
+/// Default location: bookmarks.toml in the same folder as the config file.
+/// Even when `WVIEWER_CONFIG` moves the config file elsewhere, bookmarks stay in the fixed folder
+/// (as in wfiler: trying another config file does not change the bookmarks).
 pub fn file_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WVIEWER_BOOKMARKS").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
@@ -351,7 +351,7 @@ fn parse(text: &str, home: Option<&Path>) -> Result<Vec<Bookmark>, String> {
     Ok(out)
 }
 
-/// `~`、`~/x`（Windows では `~\x` も）を `home` の下に。それ以外は None。
+/// `~` and `~/x` (also `~\x` on Windows) under `home`. None otherwise.
 fn expand_home(s: &str, home: Option<&Path>) -> Option<PathBuf> {
     let rest = s.strip_prefix('~')?;
     let home = home?;
@@ -379,8 +379,8 @@ fn to_toml(items: &[Bookmark]) -> String {
     out
 }
 
-/// TOML の文字列。読みやすく直しやすいリテラル文字列（'C:\Users'）にできればそうし、
-/// できなければエスケープした基本文字列にする。
+/// A TOML string. Use a literal string ('C:\Users'), easy to read and edit, when possible,
+/// otherwise an escaped basic string.
 fn toml_string(s: &str) -> String {
     if !s.contains('\'') && !s.contains(char::is_control) {
         return format!("'{s}'");
@@ -496,7 +496,7 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("path = '~/src'"), "{text}");
 
-        // 書き間違えたら、直すまで保存しない（一覧はそのまま）
+        // After a mistake in the file, nothing is saved until it is fixed (the list stays as it was)
         std::fs::write(&file, "[[bookmark]]\npath = \n").unwrap();
         assert!(b.add(&abs("new"), None).is_err());
         assert!(b.problem().unwrap().contains("2行目"), "{:?}", b.problem());
@@ -534,7 +534,7 @@ mod tests {
         assert!(b.items().is_empty());
         assert!(b.problem().unwrap().contains("使いません"));
         assert!(b.add(&abs("y"), None).is_err());
-        // 権限を直せば（大きさも時刻も変わらなくても）使う
+        // Once the permissions are fixed it is used (even if the size and time did not change)
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(b.reload_if_changed());
         assert_eq!(paths(&b), [PathBuf::from("/x")]);

@@ -1,7 +1,7 @@
-//! 端末への画像表示。
+//! Showing images in the terminal.
 //!
-//! 画像は見える位置に来た時に初めてデコードし、表示サイズごとに端末用のデータを作って使い回す。
-//! Kitty・Sixel・iTerm2 に対応した端末ではそのまま、それ以外は文字ブロックで描く。
+//! Images are decoded only when they come into view, and terminal data is made per display size and reused.
+//! Kitty, Sixel and iTerm2 capable terminals get the image as is; others get character blocks.
 
 use std::collections::HashMap;
 
@@ -13,9 +13,9 @@ use ratatui_image::{
     sliced::SlicedProtocol,
 };
 
-/// 画像をデコードする。細工した画像（縦横がとても大きいと書かれたものなど）で
-/// メモリを使い切らないよう、大きさと使うメモリに上限を付ける。
-/// 写真に書かれた向き（EXIF の Orientation）に合わせて回しておく。
+/// Decode an image. Limits on size and memory, so that a crafted image (one claiming a huge width
+/// and height and so on) cannot use up memory.
+/// The image is turned to match the orientation written in a photo (EXIF Orientation).
 pub fn decode(raw: &[u8]) -> Option<DynamicImage> {
     let limits = || {
         let mut limits = image::Limits::default();
@@ -29,9 +29,9 @@ pub fn decode(raw: &[u8]) -> Option<DynamicImage> {
         .ok()?;
     reader.limits(limits());
     let mut decoder = reader.into_decoder().ok()?;
-    // 向きが読めなくても画像は見せる
+    // Show the image even if the orientation cannot be read
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    // 画素を置くメモリも上限に数える（ImageReader::decode と同じ確認）
+    // Count the memory for the pixels against the limit too (the same check as ImageReader::decode)
     let mut budget = limits();
     budget.reserve(decoder.total_bytes()).ok()?;
     decoder.set_limits(budget).ok()?;
@@ -40,7 +40,7 @@ pub fn decode(raw: &[u8]) -> Option<DynamicImage> {
     Some(img)
 }
 
-/// 時計回りに 90° × `quarters` 回した画像。
+/// The image turned 90° x `quarters` clockwise.
 pub fn rotate(img: &DynamicImage, quarters: u8) -> DynamicImage {
     match quarters % 4 {
         1 => img.rotate90(),
@@ -50,16 +50,16 @@ pub fn rotate(img: &DynamicImage, quarters: u8) -> DynamicImage {
     }
 }
 
-/// 回転の向き。
+/// Direction of rotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
-    /// 時計回り
+    /// Clockwise
     Right,
-    /// 反時計回り
+    /// Counterclockwise
     Left,
 }
 
-/// 今の回転（時計回りに 90° を何回か）を `turn` の向きに 90° 進める。
+/// Advance the current rotation (a number of 90° clockwise turns) by 90° in the `turn` direction.
 pub fn turned(quarters: u8, turn: Turn) -> u8 {
     match turn {
         Turn::Right => (quarters + 1) % 4,
@@ -67,7 +67,7 @@ pub fn turned(quarters: u8, turn: Turn) -> u8 {
     }
 }
 
-/// 画像の縦横と、デコードに使うメモリの上限。
+/// Limits on image width and height and on memory used to decode.
 const MAX_DIMENSION: u32 = 20_000;
 const MAX_ALLOC: u64 = 512 << 20;
 
@@ -78,12 +78,12 @@ enum Decoded {
 }
 
 pub struct Images {
-    /// None なら画像は描かず「[画像]」の文字のままにする
+    /// None: images are not drawn and the "[image]" text stays
     picker: Option<Picker>,
     raw: Vec<Vec<u8>>,
     decoded: Vec<Decoded>,
     cache: HashMap<usize, (Size, SlicedProtocol)>,
-    /// 表示中の文書の画像を、時計回りに 90° を何回回して見せるか
+    /// How many 90° clockwise turns to show the current document's images with
     rotation: u8,
 }
 
@@ -98,13 +98,13 @@ impl Images {
         }
     }
 
-    /// 端末の画像表示方式を設定する。
+    /// Set the terminal image protocol.
     pub fn set_picker(&mut self, picker: Picker) {
         self.picker = Some(picker);
         self.cache.clear();
     }
 
-    /// 表示する文書の画像を入れ替える。
+    /// Replace the images of the document shown.
     pub fn set(&mut self, raw: Vec<Vec<u8>>) {
         self.decoded = raw.iter().map(|_| Decoded::NotYet).collect();
         self.raw = raw;
@@ -112,32 +112,32 @@ impl Images {
         self.rotation = 0;
     }
 
-    /// 表示中の文書の画像を 90° 回す。別のファイルを開くと元の向きに戻る。
+    /// Turn the current document's images by 90°. Opening another file resets the orientation.
     pub fn rotate(&mut self, turn: Turn) {
         self.rotation = turned(self.rotation, turn);
         self.cache.clear();
     }
 
-    /// 今の回転の角度（0・90・180・270）。
+    /// Current rotation angle (0, 90, 180, 270).
     pub fn rotation_degrees(&self) -> u16 {
         u16::from(self.rotation) * 90
     }
 
-    /// 表示中の文書の画像を取り出す（別のファイルへ移る時に取っておくため）。
+    /// Take out the current document's images (to keep them when moving to another file).
     pub fn take(&mut self) -> Vec<Vec<u8>> {
         self.decoded.clear();
         self.cache.clear();
         std::mem::take(&mut self.raw)
     }
 
-    /// いま使っている表示方式の名前。
+    /// Name of the protocol in use.
     pub fn protocol_name(&self) -> Option<&'static str> {
         self.picker
             .as_ref()
             .map(|p| protocol_label(p.protocol_type()))
     }
 
-    /// 表示方式を次のものに切り替える（端末の判定が外れた時のため）。
+    /// Switch to the next protocol (for when terminal detection gets it wrong).
     pub fn cycle_protocol(&mut self) {
         if let Some(picker) = self.picker.as_mut() {
             let next = picker.protocol_type().next();
@@ -146,12 +146,12 @@ impl Images {
         }
     }
 
-    /// 端末で描けるかどうか。
+    /// Whether the terminal can draw images.
     pub fn enabled(&self) -> bool {
         self.picker.is_some()
     }
 
-    /// `max` に収まる大きさで描くためのデータを返す。描けない画像なら None。
+    /// Data to draw the image within `max`. None if the image cannot be drawn.
     pub fn protocol(&mut self, index: usize, max: Size) -> Option<&SlicedProtocol> {
         let picker = self.picker.as_ref()?;
         if max.width == 0 || max.height == 0 {
@@ -169,11 +169,11 @@ impl Images {
                 return None;
             };
             let img = rotate(img, self.rotation);
-            // 元の大きさより大きくはしない
+            // Never larger than the original
             let natural = Resize::natural_size(&img, picker.font_size());
             let fit = fit_within(natural, max);
             let protocol =
-                // 縮小時のギザギザを抑えるため、最近傍ではなく三角フィルタで縮める
+                // Shrink with a triangle filter rather than nearest neighbor, to reduce jaggies
                 SlicedProtocol::new_with_resize(
                     picker,
                     img,
@@ -196,7 +196,7 @@ pub fn protocol_label(p: ProtocolType) -> &'static str {
     }
 }
 
-/// 環境変数 `WVIEWER_IMAGE` で表示方式を指定する（kitty / sixel / iterm2 / blocks）。
+/// The `WVIEWER_IMAGE` environment variable picks the protocol (kitty / sixel / iterm2 / blocks).
 pub fn protocol_from_env() -> Option<ProtocolType> {
     let v = std::env::var("WVIEWER_IMAGE").ok()?;
     Some(match v.to_ascii_lowercase().as_str() {
@@ -208,7 +208,7 @@ pub fn protocol_from_env() -> Option<ProtocolType> {
     })
 }
 
-/// 縦横比を保ったまま `max` に収まる大きさ。
+/// Size that fits within `max`, keeping the aspect ratio.
 fn fit_within(natural: Size, max: Size) -> Size {
     if natural.width <= max.width && natural.height <= max.height {
         return natural;
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn huge_images_are_not_decoded() {
-        // 1×1 の PNG の IHDR を 100000×100000 に書き換える（CRC は合わせない＝壊れた画像でもよい）
+        // Rewrite the IHDR of a 1x1 PNG to 100000x100000 (CRC not fixed: a broken image is fine)
         let mut png = Vec::new();
         image::DynamicImage::new_rgb8(1, 1)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -240,7 +240,7 @@ mod tests {
         assert!(decode(&png).is_none());
     }
 
-    /// `img` を JPEG にし、EXIF の向き（Orientation）を書き込む。
+    /// Encode `img` as JPEG with an EXIF Orientation.
     fn jpeg_with_orientation(img: &DynamicImage, orientation: u16) -> Vec<u8> {
         let mut jpeg = Vec::new();
         img.write_to(
@@ -248,14 +248,14 @@ mod tests {
             image::ImageFormat::Jpeg,
         )
         .unwrap();
-        // ビッグエンディアンの TIFF に、Orientation（0x0112、SHORT）を1つだけ持つ IFD
+        // A big-endian TIFF with an IFD holding only Orientation (0x0112, SHORT)
         let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
         exif.extend_from_slice(&orientation.to_be_bytes());
         exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
         let mut app1 = vec![0xFF, 0xE1];
         app1.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
         app1.extend_from_slice(&exif);
-        // SOI（先頭2バイト）の直後に APP1 を入れる
+        // Insert APP1 right after SOI (the first two bytes)
         jpeg.splice(2..2, app1);
         jpeg
     }
@@ -265,7 +265,7 @@ mod tests {
         let wide = DynamicImage::new_rgb8(40, 20);
         let plain = decode(&jpeg_with_orientation(&wide, 1)).unwrap();
         assert_eq!((plain.width(), plain.height()), (40, 20));
-        // 6 = 時計回りに 90° 回して見る
+        // 6 = view turned 90° clockwise
         let turned = decode(&jpeg_with_orientation(&wide, 6)).unwrap();
         assert_eq!((turned.width(), turned.height()), (20, 40));
     }

@@ -1,11 +1,11 @@
-//! Linux の WebView（WebKitGTK）を、実行時に読み込んで使う。
+//! Linux WebView (WebKitGTK), loaded at run time.
 //!
-//! WebKitGTK とその下の GTK・GLib をリンクせず、起動後に `dlopen` で探す。
-//! そのため、ビルドに WebKitGTK や GTK の開発用パッケージは要らない。
-//! 実行時に `libwebkit2gtk-4.1.so.0` がなければ、HTML は文字で表示する。
+//! WebKitGTK and the GTK and GLib under it are not linked; they are found with `dlopen` after startup.
+//! So building needs no WebKitGTK or GTK dev packages.
+//! If `libwebkit2gtk-4.1.so.0` is missing at run time, HTML is shown as text.
 //!
-//! 使う関数は少しなので、`webkit2gtk` などのクレートは使わずに C の関数を直接呼ぶ。
-//! 埋め込み方は wry（X11 の子ウィンドウに GTK のウィンドウを載せる）と同じ。
+//! Only a few functions are used, so the C functions are called directly, without crates such as `webkit2gtk`.
+//! Embedding works as in wry (a GTK window placed on an X11 child window).
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
@@ -18,7 +18,7 @@ type GBool = c_int;
 
 const LIB_NAMES: [&CStr; 2] = [c"libwebkit2gtk-4.1.so.0", c"libwebkit2gtk-4.1.so"];
 
-/// GPollFD（GLib）
+/// GPollFD (GLib)
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct GPollFd {
@@ -27,7 +27,7 @@ pub struct GPollFd {
     pub revents: u16,
 }
 
-/// GdkEventKey（GTK 3）の先頭
+/// Start of GdkEventKey (GTK 3)
 #[repr(C)]
 struct GdkEventKey {
     kind: c_int,
@@ -49,7 +49,7 @@ struct GtkAllocation {
 
 macro_rules! lib {
     ($($name:ident: fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
-        /// 読み込んだ WebKitGTK・GTK・GLib の関数
+        /// Loaded WebKitGTK, GTK and GLib functions
         #[allow(non_snake_case)]
         pub struct Lib {
             $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
@@ -140,13 +140,13 @@ lib! {
     webkit_network_proxy_settings_free: fn(Ptr);
 }
 
-/// WebKitGTK を読み込む（2 回目からは前の結果を返す）。
+/// Load WebKitGTK (later calls return the first result).
 pub fn lib() -> Result<&'static Lib, String> {
     static LIB: OnceLock<Result<Lib, String>> = OnceLock::new();
     LIB.get_or_init(Lib::load).as_ref().map_err(Clone::clone)
 }
 
-/// WebKitGTK が入っているか（読み込まずに見る）。
+/// Whether WebKitGTK is installed (checked without loading it).
 pub fn available() -> bool {
     LIB_NAMES.iter().any(|name| unsafe {
         let h = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
@@ -157,7 +157,7 @@ pub fn available() -> bool {
     })
 }
 
-/// GTK を X11 で初期化する。
+/// Initialize GTK on X11.
 pub fn init() -> Result<&'static Lib, String> {
     let lib = lib()?;
     static INIT: OnceLock<bool> = OnceLock::new();
@@ -172,9 +172,9 @@ pub fn init() -> Result<&'static Lib, String> {
     }
 }
 
-// ---- シグナル ----
+// ---- Signals ----
 
-/// Rust のクロージャを GObject のシグナルにつなぐ。`T` はシグナルごとの呼び出し口が受け取る型。
+/// Connect a Rust closure to a GObject signal. `T` is the type the signal's trampoline receives.
 unsafe fn connect<T>(lib: &Lib, obj: Ptr, signal: &CStr, trampoline: Ptr, data: T) {
     unsafe extern "C" fn drop_data<T>(data: Ptr, _closure: Ptr) {
         drop(unsafe { Box::from_raw(data.cast::<T>()) });
@@ -198,10 +198,10 @@ type OnPress = Box<dyn Fn()>;
 type OnDrop = Rc<Dropper>;
 type OnLink = Box<dyn Fn(&str, bool) -> bool>;
 
-/// ページの移動や、ファイルを受け取る時。
+/// On navigation, or when receiving a file.
 ///
-/// 移動は `on_link`（URL と、利用者の操作によるか）に任せ、true が返った移動は止める。
-/// 表示できない種類のファイルは受け取らない（ダウンロードさせない）。
+/// Navigation is left to `on_link` (the URL, and whether the user caused it); navigation it returns true for is stopped.
+/// Files of kinds that cannot be shown are not received (no downloads).
 unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, data: Ptr) -> GBool {
     let lib = lib_unchecked();
     // WEBKIT_POLICY_DECISION_TYPE_RESPONSE = 2
@@ -214,7 +214,7 @@ unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, da
         }
         return 0;
     }
-    // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION = 0、NEW_WINDOW_ACTION = 1
+    // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION = 0, NEW_WINDOW_ACTION = 1
     if kind != 0 && kind != 1 {
         return 0;
     }
@@ -236,7 +236,7 @@ unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, da
             return 1;
         }
         let user = (lib.webkit_navigation_action_is_user_gesture)(action) != 0;
-        // 新しいウィンドウは開かない（行き先はリンクとして扱う）
+        // No new windows (the destination is treated as a link)
         if f(&CStr::from_ptr(uri).to_string_lossy(), user) || kind == 1 {
             (lib.webkit_policy_decision_ignore)(decision);
             return 1;
@@ -245,14 +245,14 @@ unsafe extern "C" fn on_decide_policy(_view: Ptr, decision: Ptr, kind: c_int, da
     0
 }
 
-/// 外への通信を行き止まりにするプロキシ（このポートで待つものはふつうないので、すぐ失敗する）。
+/// Proxy that dead-ends outside traffic (nothing normally listens on this port, so it fails at once).
 const NO_NETWORK_PROXY: &CStr = c"http://127.0.0.1:1";
 
-/// ページの中身が何かを動かしたり、外と通信したりしないようにする（見るだけで何も起きない）。
+/// Make sure page contents cannot run anything or talk to the outside (viewing does nothing).
 ///
-/// - ページの中のスクリプトは動かさない（wviewer が入れるスクリプトだけ動く）
-/// - 開発者ツールと、スクリプトによる新しいウィンドウを止める
-/// - http(s) の通信は、どこにもつながらないプロキシに向ける（外の画像や CSS を読みに行かない）
+/// - Scripts in the page do not run (only the script wviewer injects runs)
+/// - Developer tools and new windows opened by scripts are blocked
+/// - http(s) traffic goes to a proxy that leads nowhere (outside images and CSS are not fetched)
 unsafe fn lock_down(lib: &Lib, view: Ptr) {
     unsafe {
         let settings = (lib.webkit_web_view_get_settings)(view);
@@ -320,15 +320,15 @@ unsafe extern "C" fn on_button_press(_w: Ptr, _event: Ptr, data: Ptr) -> GBool {
     0
 }
 
-/// GTK の関数は init() の後でしか呼ばれないので、読み込み済み。
+/// GTK functions are only called after init(), so they are loaded.
 fn lib_unchecked() -> &'static Lib {
     lib().expect("WebKitGTK は読み込み済み")
 }
 
-/// WebView の上に落とされたファイルを集める（wry と同じ手順）。
+/// Collect files dropped onto the WebView (same steps as wry).
 ///
-/// GTK はページの側へのドロップを drag-data-received → drag-leave → drag-drop の順で知らせる。
-/// 受け取ったパスを覚えておき、drag-drop で渡す（ページの移動はさせない）。
+/// GTK reports a drop on the page as drag-data-received -> drag-leave -> drag-drop.
+/// Remember the received paths and hand them over on drag-drop (the page does not navigate).
 struct Dropper {
     paths: RefCell<Option<Vec<PathBuf>>>,
     on_drop: Box<dyn Fn(Vec<PathBuf>)>,
@@ -344,7 +344,7 @@ unsafe extern "C" fn on_drag_data_received(
     _time: c_uint,
     user: Ptr,
 ) {
-    // WebKit の受け取る型のうち 2 番がファイルの URI の並び
+    // Of the types WebKit accepts, number 2 is a list of file URIs
     if info != 2 {
         return;
     }
@@ -393,10 +393,10 @@ unsafe extern "C" fn on_realize(window: Ptr, gdk_window: Ptr) {
     unsafe { (lib_unchecked().gtk_widget_set_window)(window, gdk_window) };
 }
 
-/// WebView に届いたキー。
+/// A key that reached the WebView.
 pub struct Key {
     pub pressed: bool,
-    /// GDK のキーの名前（"Return"、"a" など）
+    /// GDK key name ("Return", "a" and so on)
     pub name: String,
     pub text: Option<char>,
     pub shift: bool,
@@ -404,12 +404,12 @@ pub struct Key {
     pub alt: bool,
 }
 
-/// X11 のウィンドウに子として埋め込んだ WebKitGTK の WebView。
+/// WebKitGTK WebView embedded as a child of an X11 window.
 pub struct WebView {
     lib: &'static Lib,
     xlib: x11_dl::xlib::Xlib,
     xdisplay: *mut x11_dl::xlib::Display,
-    /// eframe のウィンドウの子に作った、WebView を載せる X11 のウィンドウ
+    /// X11 window made as a child of eframe's window, carrying the WebView
     container: c_ulong,
     window: Ptr,
     view: Ptr,
@@ -420,12 +420,12 @@ pub struct Handlers {
     pub on_key: Box<dyn Fn(Key) -> bool>,
     pub on_button_press: Box<dyn Fn()>,
     pub on_drop: Box<dyn Fn(Vec<PathBuf>)>,
-    /// ページを移ろうとした時に URL と、利用者の操作によるかを受け取り、止めるなら true を返す
+    /// Receives the URL, and whether the user caused it, when the page tries to navigate; returns true to stop it
     pub on_link: OnLink,
 }
 
 impl WebView {
-    /// `parent`（X11 のウィンドウ）の `bounds`（物理ピクセル）に WebView を作り、`url` を開く。
+    /// Create a WebView at `bounds` (physical pixels) in `parent` (an X11 window) and open `url`.
     pub fn new(
         lib: &'static Lib,
         parent: c_ulong,
@@ -446,9 +446,9 @@ impl WebView {
             (xlib.XMapWindow)(xdisplay, container);
 
             let gdk_window = (lib.gdk_x11_window_foreign_new_for_display)(display, container);
-            // GTK_WINDOW_TOPLEVEL。描画先を上の X11 のウィンドウにする
+            // GTK_WINDOW_TOPLEVEL. Draws into the X11 window above
             let window = (lib.gtk_window_new)(0);
-            // on_realize は data に GdkWindow を受け取るので、Box ではなくそのまま渡す
+            // on_realize receives the GdkWindow as data, so pass it as is, not boxed
             (lib.g_signal_connect_data)(
                 window,
                 c"realize".as_ptr(),
@@ -538,7 +538,7 @@ impl WebView {
         }
     }
 
-    /// `bounds` は物理ピクセル。GTK には論理ピクセルで渡す。
+    /// `bounds` is in physical pixels. GTK takes logical pixels.
     pub fn set_bounds(&self, (x, y, w, h): (i32, i32, u32, u32)) {
         unsafe {
             let scale = (self.lib.gtk_widget_get_scale_factor)(self.view).max(1);
@@ -588,11 +588,11 @@ impl WebView {
     }
 }
 
-/// GTK（GLib）のイベントを、忙しく回さずに eframe のイベントループで処理する。
+/// Handle GTK (GLib) events in eframe's event loop without busy looping.
 ///
-/// 描画のたびに GLib の待ち合わせ（prepare / query）だけをして、待つべきファイル記述子と
-/// 時間を見張りのスレッドに渡す。見張りはそれを poll し、何か起きたら egui を起こす。
-/// 起きた描画の終わりで check / dispatch をする。何も起きなければ CPU を使わない。
+/// On every draw, do only GLib's prepare / query and hand the file descriptors and timeout to wait on
+/// to a watcher thread. The watcher polls them and wakes egui when something happens.
+/// check / dispatch happen at the end of the draw that wakes. Nothing happening uses no CPU.
 pub mod pump {
     use super::{GPollFd, Lib, Ptr};
     use std::sync::mpsc::{Receiver, Sender, channel};
@@ -602,7 +602,7 @@ pub mod pump {
         ctx: Ptr,
         fds: Vec<GPollFd>,
         priority: i32,
-        /// prepare / query をして、check / dispatch をまだしていない
+        /// prepare / query done, check / dispatch not yet
         open: bool,
         send: Sender<(Vec<GPollFd>, i32)>,
         wake_write: i32,
@@ -611,7 +611,7 @@ pub mod pump {
     impl Pump {
         pub fn new(lib: &'static Lib, wake: impl Fn() + Send + 'static) -> Self {
             let ctx = unsafe { (lib.g_main_context_default)() };
-            // GTK の処理はこのスレッド（eframe の主スレッド）でしかしない
+            // GTK work happens only on this thread (eframe's main thread)
             unsafe { (lib.g_main_context_acquire)(ctx) };
             let mut pipe = [0i32; 2];
             unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
@@ -648,7 +648,7 @@ pub mod pump {
                     }
                     self.open = false;
                 }
-                // 溜まっているものを片付ける（回り続けるものがあっても上限で止める）
+                // Clear what has built up (stopping at a limit even if something keeps going)
                 for _ in 0..64 {
                     if (g.g_main_context_iteration)(self.ctx, 0) == 0 {
                         break;
@@ -673,7 +673,7 @@ pub mod pump {
                     self.fds.resize(n, GPollFd::default());
                 }
                 self.open = true;
-                // 見張りが古い待ち合わせで poll していたら起こしてから渡す
+                // If the watcher is polling an old wait, wake it before handing over
                 libc::write(self.wake_write, [0u8].as_ptr().cast(), 1);
                 let _ = self.send.send((self.fds.clone(), timeout));
             }
@@ -686,7 +686,7 @@ pub mod pump {
             while let Ok(n) = recv.try_recv() {
                 next = n;
             }
-            // 渡されたことを知らせる分は読み捨てる
+            // Discard the bytes that signal a hand-over
             while unsafe { libc::read(wake_read, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
             let (fds, timeout) = next;
             let mut pfds: Vec<libc::pollfd> = fds
@@ -704,7 +704,7 @@ pub mod pump {
             });
             let r = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, timeout) };
             if r > 0 && pfds.last().unwrap().revents != 0 {
-                // 新しい待ち合わせが来た（来るまで recv で待つ）
+                // A new wait has arrived (recv waits until it does)
                 continue;
             }
             wake();

@@ -1,4 +1,4 @@
-//! CSV・TSV と表計算ファイル（Excel など）のローダー。
+//! Loader for CSV, TSV and spreadsheet files (Excel and others).
 
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -10,10 +10,10 @@ use crate::document::{Block, Document, Page, TABLE_TRUNCATED, Table};
 use super::text::decode;
 use super::{LoadError, Progress};
 
-/// 大きなシートを先に見せる時に読む行数。
+/// Rows read when showing a large sheet first.
 const HEAD_ROWS: u32 = 200;
 
-/// CSV / TSV を表として読む。文字コードはテキストと同じく自動判定する。
+/// Read CSV / TSV as a table. The text encoding is detected automatically, as for text.
 pub fn load_delimited(path: &Path, delimiter: u8) -> Result<Document, LoadError> {
     let bytes = std::fs::read(path)?;
     Ok(delimited_from_bytes(&bytes, delimiter))
@@ -26,11 +26,11 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
         .has_headers(false)
         .flexible(true)
         .from_reader(text.as_bytes());
-    // 行ごとに同じ入れ物を使い回し、セルは表の1つの文字列に足していく
+    // Reuse one container per row; cells are appended to the table's single string
     let mut table = Table::default();
     let mut record = csv::StringRecord::new();
     let mut blocks = Vec::new();
-    // 壊れた行は読み飛ばさず、そこで打ち切る
+    // Broken rows are not skipped; reading stops there
     while let Ok(true) = reader.read_record(&mut record) {
         if !table.push_row(record.iter()) {
             blocks.push(Block::Paragraph(TABLE_TRUNCATED.into()));
@@ -49,18 +49,18 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
     }
 }
 
-/// 表計算ファイルの種類。
+/// Kind of spreadsheet file.
 #[derive(Debug, Clone, Copy)]
 pub enum Workbook {
     /// .xlsx / .xlsm
     Xlsx,
-    /// 旧形式の .xls
+    /// Legacy .xls
     Xls,
 }
 
-/// ワークブックを読み、シートごとに1ページにする。
+/// Read a workbook, one page per sheet.
 ///
-/// シートを読み終えるごとに `progress` に渡す。.xlsx は最初のシートの先頭だけを先に読んで見せる。
+/// Each sheet is passed to `progress` as it is read. For .xlsx, the start of the first sheet is read and shown first.
 pub fn load_workbook(
     path: &Path,
     kind: Workbook,
@@ -89,7 +89,7 @@ pub fn load_workbook(
     }
 }
 
-/// .xlsx のシートの先頭 `HEAD_ROWS` 行だけを読む。シート全体を展開しないので速い。
+/// Read only the first `HEAD_ROWS` rows of an .xlsx sheet. Fast, since the whole sheet is not unpacked.
 fn xlsx_head<RS: Read + Seek>(
     workbook: &mut calamine::Xlsx<RS>,
     name: &str,
@@ -98,7 +98,7 @@ fn xlsx_head<RS: Read + Seek>(
     let mut found = Vec::new();
     while let Some(cell) = cells.next_cell()? {
         let (row, col) = cell.get_position();
-        // 先頭の行から HEAD_ROWS 行まで（行の順に並んでいる）
+        // From the first row up to HEAD_ROWS rows (in row order)
         if found
             .first()
             .is_some_and(|&(r0, _, _): &(u32, u32, String)| row >= r0 + HEAD_ROWS)
@@ -108,7 +108,7 @@ fn xlsx_head<RS: Read + Seek>(
         let data: Data = cell.get_value().clone().into();
         found.push((row, col, cell_text(&data)));
     }
-    // 空でない最初の行・列を左上にそろえる（シート全体を読んだ時と同じ）
+    // Align the first non-empty row and column to the top left (same as reading the whole sheet)
     let Some(r0) = found.iter().map(|c| c.0).min() else {
         return Ok(Vec::new());
     };
@@ -128,8 +128,8 @@ fn xlsx_head<RS: Read + Seek>(
     Ok(rows)
 }
 
-/// .xlsx のシートを順に読む。シート全体のセルの表（calamine の `Range`）を作らずに、
-/// セルを読みながら表に足していく（20 万行のシートで読み込み中のメモリが半分ほどになる）。
+/// Read the .xlsx sheets in order. Instead of building a cell table of the whole sheet (calamine's `Range`),
+/// cells are added to the table as they are read (about half the memory while loading a 200,000-row sheet).
 fn xlsx_sheets<RS: Read + Seek>(
     mut workbook: calamine::Xlsx<RS>,
     progress: Progress,
@@ -139,7 +139,7 @@ fn xlsx_sheets<RS: Read + Seek>(
     for name in names.iter().cloned() {
         let page = match xlsx_stream(&mut workbook, &name) {
             Ok(Some(page)) => page,
-            // セルが行の順に並んでいない（ふつうは無い）時は、シート全体を読んで並べる
+            // When cells are not in row order (normally they are), read the whole sheet and sort it
             Ok(None) => {
                 let range = workbook
                     .worksheet_range(&name)
@@ -160,9 +160,9 @@ fn xlsx_sheets<RS: Read + Seek>(
     })
 }
 
-/// .xlsx のシートを、セルを読みながら表にする。セルが行・列の順に並んでいなければ None。
+/// Turn an .xlsx sheet into a table while reading cells. None if cells are not in row and column order.
 ///
-/// シート全体を読んだ時（`worksheet_range`）と同じく、空でない最初の行・列を左上にそろえる。
+/// As when reading the whole sheet (`worksheet_range`), the first non-empty row and column go to the top left.
 fn xlsx_stream<RS: Read + Seek>(
     workbook: &mut calamine::Xlsx<RS>,
     name: &str,
@@ -170,7 +170,7 @@ fn xlsx_stream<RS: Read + Seek>(
     let broken = |e: calamine::XlsxError| LoadError::Broken(e.to_string());
     let mut cells = match workbook.worksheet_cells_reader(name) {
         Ok(cells) => cells,
-        // グラフだけのシートなど
+        // Sheets with only charts and so on
         Err(calamine::XlsxError::NotAWorksheet(_)) => {
             return Ok(Some(table_page(name.into(), Table::default())));
         }
@@ -178,13 +178,13 @@ fn xlsx_stream<RS: Read + Seek>(
     };
     let mut table = Table::default();
     let mut blocks = Vec::new();
-    // 組み立て中の行（列 0 から。間の空のセルも入れる）と、その行番号
+    // Row being built (from column 0, empty cells in between included) and its row number
     let mut row: Vec<String> = Vec::new();
     let mut row_no: Option<u32> = None;
     let mut first_col = u32::MAX;
     let mut last = None;
-    // 足したセル（空のセル・空の行も数える）。細工したシートで、離れたセルの間を埋めるだけで
-    // メモリを使い切らないよう、シート全体を読む時（calamine）と同じ数を上限にする
+    // Cells added (counting empty cells and empty rows). So that a crafted sheet cannot use up memory just by filling
+    // the gaps between distant cells, the limit is the same as when reading the whole sheet (calamine)
     let mut filled = 0usize;
     let mut truncated = false;
     while let Some(cell) = cells.next_cell().map_err(broken)? {
@@ -214,7 +214,7 @@ fn xlsx_stream<RS: Read + Seek>(
                 break;
             }
             row.clear();
-            // 間の空の行
+            // Empty rows in between
             for _ in prev + 1..r {
                 table.push_row(std::iter::empty::<&str>());
             }
@@ -228,7 +228,7 @@ fn xlsx_stream<RS: Read + Seek>(
         truncated = true;
     }
     drop(cells);
-    // 空でない最初の列を左にそろえる
+    // Align the first non-empty column to the left
     if first_col > 0 && first_col != u32::MAX {
         let skip = first_col as usize;
         let mut moved = Table::default();
@@ -246,7 +246,7 @@ fn xlsx_stream<RS: Read + Seek>(
     Ok(Some(page))
 }
 
-/// シート全体のセルの表を1ページにする。
+/// Turn a cell table of a whole sheet into one page.
 fn range_page(name: String, range: calamine::Range<Data>) -> Page {
     let mut rows = Table::default();
     for row in range.rows() {
@@ -257,7 +257,7 @@ fn range_page(name: String, range: calamine::Range<Data>) -> Page {
     table_page(name, rows)
 }
 
-/// シートの中身を1ページにする。
+/// Turn a sheet's contents into one page.
 fn table_page(name: String, rows: Table) -> Page {
     let blocks = if rows.is_empty() {
         vec![Block::Paragraph("（空のシート）".into())]
@@ -301,7 +301,7 @@ fn cell_text(cell: &Data) -> String {
     }
 }
 
-/// Excel のシリアル値（1900年基準）を日付・時刻の文字列にする。
+/// Turn an Excel serial value (1900 date system) into a date/time string.
 fn excel_serial_to_string(serial: f64) -> String {
     let days = serial.floor() as i64;
     let secs = ((serial - serial.floor()) * 86_400.0).round() as i64;
@@ -314,7 +314,7 @@ fn excel_serial_to_string(serial: f64) -> String {
     if days == 0 {
         return time;
     }
-    // 1899-12-30 を 0 日目とする（1900年のうるう年バグを含めた Excel の数え方に合う）
+    // Day 0 is 1899-12-30 (matches Excel's counting, including the 1900 leap year bug)
     let (y, m, d) = civil_from_days(days - 25_569);
     if secs == 0 {
         format!("{y:04}-{m:02}-{d:02}")
@@ -323,7 +323,7 @@ fn excel_serial_to_string(serial: f64) -> String {
     }
 }
 
-/// 1970-01-01 からの日数を年月日にする（Howard Hinnant のアルゴリズム）。
+/// Turn days since 1970-01-01 into year, month, day (Howard Hinnant's algorithm).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn xlsx_sheets_become_pages() {
-        // tests/fixtures/make_xlsx.py で作ったファイル
+        // File made with tests/fixtures/make_xlsx.py
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.xlsx");
         assert_eq!(
             super::super::detect::detect(&path).unwrap(),
@@ -394,7 +394,7 @@ mod tests {
             true
         })
         .unwrap();
-        // 最初のシートの先頭を先に見せ、その後シートごとに進み具合を知らせる
+        // The start of the first sheet is shown first, then progress is reported sheet by sheet
         let progress: Vec<_> = seen.iter().map(|s| s.1).collect();
         assert_eq!(
             progress,
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn streamed_xlsx_matches_whole_range() {
-        // tests/fixtures/make_sparse_xlsx.py で作った、空の行・列をはさんだシート
+        // Sheet with empty rows and columns in between, made with tests/fixtures/make_sparse_xlsx.py
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sparse.xlsx");
         let open = || -> calamine::Xlsx<_> {
             calamine::open_workbook_from_rs(std::io::BufReader::new(

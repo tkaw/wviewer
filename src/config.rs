@@ -1,8 +1,8 @@
-//! 設定ファイル（TOML）。
+//! Config file (TOML).
 //!
-//! 置き場所は `WVIEWER_CONFIG` 環境変数、なければ
-//! Linux・macOS では `$XDG_CONFIG_HOME/wviewer/config.toml`（既定は `~/.config/wviewer/config.toml`）、
-//! Windows では `%APPDATA%\wviewer\config.toml`。ファイルがなければすべて既定値で動く。
+//! Location: the `WVIEWER_CONFIG` environment variable, otherwise
+//! `$XDG_CONFIG_HOME/wviewer/config.toml` on Linux and macOS (default `~/.config/wviewer/config.toml`),
+//! `%APPDATA%\wviewer\config.toml` on Windows. Without a file everything runs with defaults.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,28 +16,28 @@ use serde::Deserialize;
 
 use crate::app::Key;
 
-/// 既定の設定ファイル。`--print-config` で書き出す。
+/// Default config file, printed by `--print-config`.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.toml");
 
-/// 実行時の設定。
+/// Settings in effect.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub keys: KeyMap,
     pub colors: Colors,
-    /// 起動時に2画面で開くか（ファイルを指定して起動した時は常に1画面）
+    /// Whether to start with two panes (always one pane when started with a file)
     pub dual: bool,
-    /// 2画面の時のファイル一覧の幅（%）
+    /// Width of the file list in the two-pane layout (%)
     pub file_pane_percent: u16,
-    /// ドットファイルを一覧に出すか
+    /// Whether to list dot files
     pub show_hidden: bool,
-    /// タブを何桁ごとにそろえるか
+    /// Tab stop width in columns
     pub tab_width: usize,
-    /// 東アジアの「幅が曖昧な文字」を2桁で表示する端末向けに、罫線などを ASCII で描く
+    /// Draw lines and the like in ASCII, for terminals that show East Asian ambiguous-width characters as two columns
     pub ambiguous_wide: bool,
     pub image: ImageMode,
-    /// ファイルごとに最後に読んだ位置を覚え、次に開いた時にそこから見せる
+    /// Remember the last read position of each file and show it from there next time
     pub remember_position: bool,
-    /// テキストで言語が分かるファイル（ソースコード・設定ファイル）に色を付ける
+    /// Color text files whose language is known (source code, config files)
     pub syntax_highlight: bool,
 }
 
@@ -58,12 +58,12 @@ impl Default for Config {
     }
 }
 
-/// 画像の表示方式の指定。
+/// How images are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageMode {
-    /// 端末に問い合わせて決める
+    /// Ask the terminal
     Auto,
-    /// 画像を描かず「[画像]」の文字だけを出す
+    /// Do not draw images, show only the text "[image]"
     Off,
     Force(ProtocolType),
 }
@@ -73,18 +73,18 @@ pub struct Colors {
     pub border: Color,
     pub border_focused: Color,
     pub directory: Color,
-    /// None なら反転表示
+    /// None means reverse video
     pub selection_fg: Option<Color>,
     pub selection_bg: Option<Color>,
     pub status_fg: Color,
     pub status_bg: Color,
     pub match_fg: Color,
     pub match_bg: Color,
-    /// ソースコードの色（`syntax::Class` の順）
+    /// Source code colors (in `syntax::Class` order)
     pub syntax: [Color; 9],
 }
 
-/// ソースコードの色の、設定での名前（`syntax::Class::ALL` の順）。
+/// Config names of the source code colors (in `syntax::Class::ALL` order).
 pub const SYNTAX_COLOR_NAMES: [&str; 9] = [
     "syntax_comment",
     "syntax_string",
@@ -98,7 +98,7 @@ pub const SYNTAX_COLOR_NAMES: [&str; 9] = [
 ];
 
 impl Colors {
-    /// ソースコードの色の種類 `class` の色。
+    /// Color of the source code color class `class`.
     pub fn syntax(&self, class: crate::syntax::Class) -> Color {
         let i = crate::syntax::Class::ALL
             .iter()
@@ -135,7 +135,7 @@ impl Default for Colors {
     }
 }
 
-/// 罫線や省略記号など、ビューアが自分で描く記号。
+/// Symbols the viewer draws itself, such as lines and the ellipsis.
 #[derive(Debug, Clone, Copy)]
 pub struct Glyphs {
     pub vbar: &'static str,
@@ -182,17 +182,17 @@ impl Config {
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-/// 使用中の設定。`install` 前（テストなど）は既定値。
+/// Settings in use. Defaults before `install` (tests and so on).
 pub fn get() -> &'static Config {
     CONFIG.get_or_init(Config::default)
 }
 
-/// 起動時に一度だけ設定を確定する。
+/// Fix the settings once at startup.
 pub fn install(config: Config) {
     let _ = CONFIG.set(config);
 }
 
-/// 設定ファイルの場所。
+/// Location of the config file.
 pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WVIEWER_CONFIG").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
@@ -200,7 +200,7 @@ pub fn path() -> Option<PathBuf> {
     Some(default_dir()?.join("config.toml"))
 }
 
-/// 設定ファイルを置く決まったフォルダ（`WVIEWER_CONFIG` に関係なく）。ブックマークもここに置く。
+/// The fixed folder for the config file (regardless of `WVIEWER_CONFIG`). Bookmarks are kept here too.
 pub fn default_dir() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
@@ -213,13 +213,13 @@ pub fn default_dir() -> Option<PathBuf> {
     Some(base.join("wviewer"))
 }
 
-/// 設定ファイルを読む。問題があれば既定値で補い、知らせる文を返す。
+/// Read the config file. Problems are filled in with defaults and returned as messages.
 pub fn load() -> (Config, Vec<String>) {
     let Some(path) = path() else {
         return (Config::default(), Vec::new());
     };
     match crate::private::read(&path) {
-        // ほかの利用者が書き換えられる設定は使わない（既定の設定で動く）
+        // Settings that other users can modify are not used (run with the defaults)
         Ok(text) => match crate::private::untrusted(&path) {
             Some(why) => (
                 Config::default(),
@@ -269,7 +269,7 @@ enum OneOrMany {
     Many(Vec<String>),
 }
 
-/// 設定ファイルの中身を解釈する。
+/// Parse the contents of a config file.
 pub fn parse(text: &str) -> (Config, Vec<String>) {
     let mut config = Config::default();
     let mut warnings = Vec::new();
@@ -399,7 +399,7 @@ fn parse_image_mode(v: &str) -> Option<ImageMode> {
     })
 }
 
-/// 設定ファイルで使う操作の名前。
+/// Action names used in the config file.
 pub(crate) const ACTIONS: &[(&str, Key)] = &[
     ("quit", Key::Quit),
     ("up", Key::Up),
@@ -441,7 +441,7 @@ fn action_from_name(name: &str) -> Option<Key> {
     ACTIONS.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
 }
 
-/// 1つのキー（修飾キーを含む）。
+/// One key (with modifiers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyBinding {
     pub code: KeyCode,
@@ -449,7 +449,7 @@ pub struct KeyBinding {
 }
 
 impl KeyBinding {
-    /// 押されたキーを比較用にそろえる。文字キーの Shift は文字そのものに表れるので外す。
+    /// Normalize a pressed key for comparison. Shift on character keys shows in the character itself, so drop it.
     pub fn new(code: KeyCode, mods: KeyModifiers) -> Self {
         let mut mods = mods & (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
         let code = match code {
@@ -466,7 +466,7 @@ impl KeyBinding {
         KeyBinding { code, mods }
     }
 
-    /// `"q"`、`"Esc"`、`"C-f"`（Ctrl+F）、`"A-x"`（Alt+X）、`"F1"` などを読む。
+    /// Parse `"q"`, `"Esc"`, `"C-f"` (Ctrl+F), `"A-x"` (Alt+X), `"F1"` and so on.
     pub fn parse(spec: &str) -> Option<Self> {
         let mut mods = KeyModifiers::NONE;
         let mut rest = spec;
@@ -525,7 +525,7 @@ impl KeyBinding {
         Some(KeyBinding::new(code, mods))
     }
 
-    /// ヘルプに出す短い表記。
+    /// Short form shown in the help.
     pub fn label(&self) -> String {
         let mut s = String::new();
         if self.mods.contains(KeyModifiers::CONTROL) {
@@ -549,10 +549,10 @@ impl KeyBinding {
     }
 }
 
-/// キーと操作の対応表。
+/// Table of keys and actions.
 #[derive(Debug, Clone)]
 pub struct KeyMap {
-    /// 操作ごとのキー（ヘルプ表示に使うので順序を保つ）
+    /// Keys of each action (order kept, as the help shows it)
     bindings: Vec<(Key, Vec<KeyBinding>)>,
 }
 
@@ -610,7 +610,7 @@ impl Default for KeyMap {
 }
 
 impl KeyMap {
-    /// 操作のキーを置き換える。同じキーが他の操作に付いていれば、そちらからは外す。
+    /// Replace the keys of an action. If one of the keys is on another action, take it off that one.
     pub fn bind(&mut self, action: Key, keys: Vec<KeyBinding>) {
         for (a, list) in &mut self.bindings {
             if *a != action {
@@ -631,7 +631,7 @@ impl KeyMap {
             .map(|(a, _)| *a)
     }
 
-    /// 操作に割り当てた最初のキーの表記。割り当てがなければ None。
+    /// The first key bound to an action, as text. None if it has none.
     pub fn label(&self, action: Key) -> Option<String> {
         self.bindings
             .iter()
@@ -640,7 +640,7 @@ impl KeyMap {
             .map(KeyBinding::label)
     }
 
-    /// 操作に割り当てたキーすべての表記（ヘルプ画面用）。
+    /// All keys bound to an action, as text (for the help screen).
     pub fn labels(&self, action: Key) -> Vec<String> {
         self.bindings
             .iter()
@@ -649,7 +649,7 @@ impl KeyMap {
             .unwrap_or_default()
     }
 
-    /// ステータス行に出す操作の案内。
+    /// Key hints shown on the status line.
     pub fn help(&self) -> String {
         let items: &[(&[Key], &str)] = &[
             (&[Key::Help], "ヘルプ"),
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(k.lookup(KeyCode::Char('x'), none), Some(Key::Quit));
         assert_eq!(k.lookup(KeyCode::Char('q'), none), Some(Key::ToggleLayout));
         assert_eq!(k.lookup(KeyCode::Esc, none), None);
-        // Shift 付きで届く大文字もそのまま一致する
+        // Upper-case letters that arrive with Shift match as they are
         assert_eq!(
             k.lookup(KeyCode::Char('G'), KeyModifiers::SHIFT),
             Some(Key::Bottom)

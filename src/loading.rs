@@ -1,8 +1,8 @@
-//! プレビューの読み込みを裏のスレッドで行う。
+//! Load the preview on a background thread.
 //!
-//! 大きなファイルでも画面が固まらないよう、読み込みと表示用の展開は専用のスレッドで行い、
-//! 終わったものから受け取る。ページの多い PDF は読めたページから途中経過を送る。
-//! ファイルの選択が変わると、古い読み込みは結果を捨てる（PDF はその場で止める）。
+//! So the screen does not freeze on large files, loading and laying out for display happen on a dedicated thread,
+//! and results are taken as they finish. PDFs with many pages send progress as pages are read.
+//! When the selected file changes, old loads throw their results away (PDFs stop on the spot).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use crate::document::{Document, Rendered};
 use crate::loader::{self, Format, LoadError};
 
-/// 途中経過を送る間隔。描き直しの手間を抑えるため、ページごとには送らない。
+/// Interval between progress updates. Not sent per page, to limit redraw work.
 const PARTIAL_INTERVAL: Duration = Duration::from_millis(200);
 
-/// 読み込んで表示用に展開した文書。
+/// A document loaded and laid out for display.
 pub struct Loaded {
     pub format: Format,
     pub rendered: Rendered,
@@ -24,18 +24,18 @@ pub struct Loaded {
     pub images: Vec<Vec<u8>>,
 }
 
-/// 読み込みスレッドから届く知らせ。
+/// Messages from the loading thread.
 pub enum Update {
-    /// 途中まで読めた（ページ単位なら、読めたページ数と全ページ数つき）
+    /// Partly read (for paged formats, with pages read and total pages)
     Partial(Loaded, Option<(usize, usize)>),
-    /// 読み終えた、または失敗した
+    /// Finished reading, or failed
     Done(Result<Loaded, String>),
 }
 
 pub struct Loader {
     requests: Sender<(u64, PathBuf)>,
     updates: Receiver<(u64, Update)>,
-    /// 最新の依頼の番号。読み込みスレッドはこれが変わったら今の作業を捨てる
+    /// Number of the latest request. The loading thread drops its current work when this changes
     latest: Arc<AtomicU64>,
 }
 
@@ -56,20 +56,20 @@ impl Loader {
         }
     }
 
-    /// `path` の読み込みを頼む。それまでの依頼は取り消す。戻り値は依頼の番号。
+    /// Ask for `path` to be loaded. Earlier requests are cancelled. Returns the request number.
     pub fn request(&self, path: PathBuf) -> u64 {
         let id = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
-        // スレッドが止まっていれば送れないが、その時は結果が来ないだけ
+        // If the thread has stopped this cannot be sent, but then no result arrives, that is all
         let _ = self.requests.send((id, path));
         id
     }
 
-    /// 進行中の依頼を取り消す（ディレクトリを選んだ時など）。
+    /// Cancel the request in progress (when a directory is selected and so on).
     pub fn cancel(&self) {
         self.latest.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// 最新の依頼についての知らせを、`timeout` まで待って1つ受け取る。古い依頼の知らせは捨てる。
+    /// Wait up to `timeout` and receive one message about the latest request. Messages about old requests are dropped.
     pub fn recv(&self, timeout: Duration) -> Option<Update> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -91,7 +91,7 @@ fn worker(
     latest: Arc<AtomicU64>,
 ) {
     while let Ok(mut job) = requests.recv() {
-        // 溜まった依頼は最後のものだけやればよい（カーソルを素早く動かした時）
+        // Of queued requests only the last needs doing (when the cursor moved quickly)
         while let Ok(newer) = requests.try_recv() {
             job = newer;
         }
@@ -113,7 +113,7 @@ fn worker(
     }
 }
 
-/// 読み込んで表示用に展開する。途中経過は `partial` に渡し、`is_current` が false になればやめる。
+/// Load and lay out for display. Progress goes to `partial`; stop when `is_current` turns false.
 fn load(
     path: &std::path::Path,
     is_current: &dyn Fn() -> bool,
@@ -125,7 +125,7 @@ fn load(
         if !is_current() {
             return false;
         }
-        // 最初の途中経過はすぐ、その後は一定の間隔で見せる。最後のページは完成版で見せる
+        // Show the first progress at once, then at a fixed interval. The last page is shown in its finished form
         let due = last.is_none_or(|t| t.elapsed() >= PARTIAL_INTERVAL);
         let finished = progress.is_some_and(|(done, total)| done == total);
         if !due || finished {

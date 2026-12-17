@@ -1,12 +1,12 @@
-//! キー操作のヘルプ画面（`?` / F1）に出す一覧。
+//! List shown on the key help screen (`?` / F1).
 //!
-//! 端末版も GUI 版も、設定ファイルの [keys] で変えたキーをそのまま出す。
-//! GUI 版だけの操作（折り返し、PDF の拡大など）は決まったキーを出す。
+//! Both the terminal and GUI versions show the keys as changed in [keys] of the config file.
+//! GUI-only actions (wrapping, PDF zoom and so on) show their fixed keys.
 
 use crate::app::Key;
 use crate::config::KeyMap;
 
-/// ヘルプの1行: キーの表記と、その働き。
+/// One help line: the key text and what it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub keys: String,
@@ -19,7 +19,7 @@ pub struct Section {
     pub entries: Vec<Entry>,
 }
 
-/// 端末版の操作。設定ファイルで名前の付いた操作はすべてここに1回ずつ出す。
+/// Terminal version actions. Every action with a name in the config file appears here exactly once.
 const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
     (
         "移動",
@@ -65,7 +65,7 @@ const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
         &[
             (Key::Bookmarks, "フォルダのブックマークの一覧"),
             (Key::AddBookmark, "いまのフォルダをブックマークに加える"),
-            // 1〜9 番目はまとめて1行にする（GoBookmark(2..=9) もこの行に出る）
+            // Bookmarks 1-9 share one line (GoBookmark(2..=9) also shows on this line)
             (Key::GoBookmark(1), "1〜9 番目のブックマークへ移る"),
         ],
     ),
@@ -78,7 +78,7 @@ const TUI_GROUPS: &[(&str, &[(Key, &str)])] = &[
     ),
 ];
 
-/// ブックマークの一覧の中だけで効くキー（決まっていて変えられない）。端末版と GUI 版で同じ。
+/// Keys that work only inside the bookmark list (fixed, cannot be changed). Same in the terminal and GUI versions.
 fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
     vec![
         fixed(
@@ -96,7 +96,7 @@ fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
     ]
 }
 
-/// 1〜9 番目のブックマークへ移るキー。既定のままなら「1〜9」とまとめる。
+/// Keys that go to bookmarks 1-9. Shown together as "1-9" when left at the defaults.
 pub fn go_bookmark_keys(keys: &KeyMap) -> String {
     let per: Vec<Vec<String>> = (1..=9).map(|n| keys.labels(Key::GoBookmark(n))).collect();
     let default = per
@@ -114,7 +114,7 @@ pub fn go_bookmark_keys(keys: &KeyMap) -> String {
     }
 }
 
-/// 端末版のヘルプ。`keys` は使用中のキー割り当て。
+/// Help for the terminal version. `keys` is the key binding in use.
 pub fn tui(keys: &KeyMap) -> Vec<Section> {
     let mut sections: Vec<Section> = TUI_GROUPS
         .iter()
@@ -141,7 +141,7 @@ pub fn tui(keys: &KeyMap) -> Vec<Section> {
     sections
 }
 
-/// GUI 版のヘルプ。設定ファイルで名前の付いた操作は [keys] のキーを出し、GUI だけの操作を足す。
+/// Help for the GUI version. Actions named in the config file show their [keys] keys, and GUI-only actions are added.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn gui(keys: &KeyMap) -> Vec<Section> {
     let k = |action| keys_text(keys, action);
@@ -152,7 +152,7 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
     };
     let c = |k: &str| format!("{cmd}{k}");
     let e = |keys: String, text| Entry { keys, text };
-    // GUI では Esc は「やめる・閉じる」なので終了には使わない
+    // In the GUI Esc means "cancel / close", so it is not used to quit
     let quit: Vec<String> = keys
         .labels(Key::Quit)
         .into_iter()
@@ -256,7 +256,7 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
     ]
 }
 
-/// 操作に割り当てたキーを空白で区切って並べる。割り当てがなければ「（なし）」。
+/// Keys bound to an action, separated by spaces. "(none)" if nothing is bound.
 fn keys_text(keys: &KeyMap, action: Key) -> String {
     let labels = keys.labels(action);
     if labels.is_empty() {
@@ -283,7 +283,7 @@ fn fixed(keys: &str, text: &'static str) -> Entry {
     }
 }
 
-/// ヘルプを行に並べる（端末版の描画とテスト用）。キーの列は `key_width` 桁にそろえる。
+/// Lay the help out in lines (for terminal drawing and tests). The key column is padded to `key_width` columns.
 pub fn lines(sections: &[Section]) -> Vec<String> {
     let key_width = sections
         .iter()
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn every_configurable_action_is_listed_once() {
         for (name, action) in ACTIONS {
-            // 2〜9 番目のブックマークは 1 番目の行にまとめて出す
+            // Bookmarks 2-9 are shown on the line of bookmark 1
             let action = match action {
                 Key::GoBookmark(_) => &Key::GoBookmark(1),
                 a => a,
@@ -340,7 +340,7 @@ mod tests {
         let text = lines(&tui(&config.keys)).join("\n");
         assert!(text.contains("C-n"), "{text}");
         assert!(!text.contains("j Down"), "{text}");
-        // h は help に移ったので、戻るキーからは外れる
+        // h moved to help, so it is no longer a back key
         assert!(text.contains("Backspace Left"), "{text}");
         assert!(text.contains("  h "), "{text}");
     }
@@ -364,7 +364,7 @@ mod tests {
         assert!(text.contains("k Up j Down"), "{text}");
         assert!(text.contains("  Tab "), "{text}");
         assert!(text.contains("> L < H"), "{text}");
-        // GUI では Esc で終了しない
+        // Esc does not quit in the GUI
         assert!(
             text.contains("  q Ctrl+Q") || text.contains("  q ⌘Q"),
             "{text}"
@@ -384,7 +384,7 @@ mod tests {
     fn gui_help_lists_every_action_the_gui_uses() {
         let text = lines(&gui(&KeyMap::default())).join("\n");
         for (name, action) in ACTIONS {
-            // 端末の画像の表示方式は GUI にない。終了は Esc を除いて出す
+            // The GUI has no terminal image protocol. Quit is shown without Esc
             if matches!(action, Key::CycleImageProtocol | Key::Quit) {
                 continue;
             }

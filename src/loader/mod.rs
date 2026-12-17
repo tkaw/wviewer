@@ -1,4 +1,4 @@
-//! ファイル形式ごとのローダー。拡張子で振り分ける。
+//! Loaders for each file format. Dispatched by extension.
 
 mod detect;
 mod epub;
@@ -17,16 +17,16 @@ pub use detect::Format;
 #[allow(unused_imports)]
 pub use epub::{Book, TocEntry, chapter_path, extract as extract_epub};
 
-/// 読み込みの失敗。
+/// Load failure.
 #[derive(Debug)]
 pub enum LoadError {
-    /// 表示できない形式
+    /// Format that cannot be shown
     Unsupported(Format),
-    /// 読み込み中のエラー
+    /// Error while loading
     Io(std::io::Error),
-    /// ファイルの中身が壊れている、または読めない
+    /// The file contents are broken or cannot be read
     Broken(String),
-    /// 途中で読み込みをやめた（別のファイルが選ばれたなど）
+    /// Loading stopped partway (another file was selected and so on)
     Cancelled,
 }
 
@@ -52,29 +52,29 @@ impl From<std::io::Error> for LoadError {
     }
 }
 
-/// 読み込みの途中経過を受け取る関数。false を返すと読み込みをやめる。
+/// Function that receives loading progress. Returning false stops loading.
 ///
-/// 引数は途中までの内容と、ページ単位で読み進める形式なら（読み終えたページ数, 全ページ数）。
-/// 大きなファイルの先頭だけを先に見せる時は None。
+/// Arguments are the contents so far and, for formats read page by page, (pages read, total pages).
+/// None when showing just the start of a large file first.
 pub type Progress<'a> = &'a mut dyn FnMut(&[Page], Option<(usize, usize)>) -> bool;
 
-/// これより大きなテキスト系のファイルは、先頭だけを先に読んで見せる。
+/// Text-like files larger than this are shown from a first read of the start.
 const HEAD_THRESHOLD: u64 = 1 << 20;
-/// 先に読む先頭のバイト数（数千行。最初の画面には十分）。
+/// Leading bytes read first (a few thousand lines; enough for the first screen).
 const HEAD_BYTES: u64 = 256 * 1024;
 
-/// 中身から形式を判定し、対応するローダーで読み込む。
+/// Detect the format from the contents and load it with the matching loader.
 pub fn load(path: &Path) -> Result<(Format, Document), LoadError> {
     let format = detect(path)?;
     Ok((format, load_as(path, format, &mut |_, _| true)?))
 }
 
-/// 中身から形式を判定する。
+/// Detect the format from the contents.
 pub fn detect(path: &Path) -> Result<Format, LoadError> {
     Ok(detect::detect(path)?)
 }
 
-/// 判定済みの形式で読み込む。ページの多い形式（PDF）は途中経過を `progress` に渡す。
+/// Load with an already detected format. Formats with many pages (PDF) pass progress to `progress`.
 pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Document, LoadError> {
     if matches!(
         format,
@@ -83,7 +83,7 @@ pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Docume
     {
         return Err(LoadError::Cancelled);
     }
-    // ZIP の形式は、展開した大きさを先に確かめる（zip 爆弾）
+    // ZIP formats get their unpacked size checked first (zip bombs)
     if matches!(
         format,
         Format::Docx | Format::Xlsx | Format::Pptx | Format::Epub
@@ -101,7 +101,7 @@ pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Docume
         Format::Docx => ooxml::load_docx(path)?,
         Format::Pptx => ooxml::load_pptx(path)?,
         Format::Epub => epub::load(path)?,
-        // 旧形式のうち、Excel（.xls）だけは読める
+        // Of the legacy formats, only Excel (.xls) can be read
         Format::LegacyOffice if has_extension(path, "xls") => {
             table::load_workbook(path, table::Workbook::Xls, progress)?
         }
@@ -110,8 +110,8 @@ pub fn load_as(path: &Path, format: Format, progress: Progress) -> Result<Docume
     Ok(doc)
 }
 
-/// 大きなテキスト系のファイルなら、先頭の数千行だけを読んで `progress` に渡す。
-/// 全体を読み終えたら差し替わる。戻り値は `progress` の返した値（続けるなら true）。
+/// For a large text-like file, read only the first few thousand lines and pass them to `progress`.
+/// They are replaced once the whole file is read. Returns what `progress` returned (true to go on).
 fn show_head(path: &Path, format: Format, progress: Progress) -> Result<bool, LoadError> {
     use std::io::Read;
     let file = std::fs::File::open(path)?;
@@ -120,12 +120,12 @@ fn show_head(path: &Path, format: Format, progress: Progress) -> Result<bool, Lo
     }
     let mut head = Vec::with_capacity(HEAD_BYTES as usize);
     file.take(HEAD_BYTES).read_to_end(&mut head)?;
-    // UTF-16 は改行の位置で切れないので、先読みしない
+    // UTF-16 cannot be cut at line breaks, so it is not read ahead
     if head.starts_with(b"\xFF\xFE") || head.starts_with(b"\xFE\xFF") {
         return Ok(true);
     }
-    // 文字の途中で切らないよう、最後の改行までにする
-    // （Shift_JIS・EUC-JP でも 0x0A が2バイト文字の一部になることはない）
+    // Cut at the last line break so as not to cut through a character
+    // (0x0A is never part of a double-byte character in Shift_JIS or EUC-JP either)
     let Some(end) = head.iter().rposition(|&b| b == b'\n') else {
         return Ok(true);
     };
@@ -139,7 +139,7 @@ fn show_head(path: &Path, format: Format, progress: Progress) -> Result<bool, Lo
     Ok(progress(&doc.pages, None))
 }
 
-/// 画像ファイルを、画像1枚だけの文書にする。
+/// Turn an image file into a document with just that one image.
 fn image_file(path: &Path) -> Result<Document, LoadError> {
     Ok(Document {
         pages: vec![crate::document::Page {
@@ -193,11 +193,11 @@ mod tests {
         assert!(head_lines > 1000 && (head_lines as u64) < HEAD_BYTES);
         assert_eq!(doc.to_lines().len(), 200_000);
 
-        // 先頭を見せた所で取り消すと、全体は読まない
+        // Cancelling once the start is shown means the whole file is not read
         let stopped = load_as(&path, Format::Text, &mut |_, _| false);
         assert!(matches!(stopped, Err(LoadError::Cancelled)));
 
-        // 小さなファイルは先読みしない
+        // Small files are not read ahead
         std::fs::write(&path, line).unwrap();
         load_as(&path, Format::Text, &mut |_, _| panic!("先読みは要らない")).unwrap();
         std::fs::remove_dir_all(dir).unwrap();

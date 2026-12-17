@@ -1,33 +1,33 @@
-//! ファイルの中身を見て形式を判定する。拡張子は補助として使う。
+//! Detect the format from the file contents. The extension is used as a hint.
 
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::path::Path;
 
-/// 判定した形式。
+/// Detected format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Pdf,
     Docx,
     Xlsx,
     Pptx,
-    /// 電子書籍（EPUB）
+    /// E-book (EPUB)
     Epub,
-    /// 旧形式のOffice文書（.doc / .xls / .ppt）
+    /// Legacy Office documents (.doc / .xls / .ppt)
     LegacyOffice,
-    /// Office以外のZIP
+    /// ZIP other than Office
     Zip,
     Csv,
     Tsv,
     Markdown,
-    /// PNG・JPEG・GIF・BMP・WebP
+    /// PNG, JPEG, GIF, BMP, WebP
     Image,
     Text,
     Binary,
 }
 
 impl Format {
-    /// 画面に出す形式名。
+    /// Format name shown on screen.
     pub fn label(self) -> &'static str {
         match self {
             Format::Pdf => "PDF",
@@ -47,7 +47,7 @@ impl Format {
     }
 }
 
-/// テキストかどうかを調べるために読む先頭のバイト数。
+/// Number of leading bytes read to decide whether a file is text.
 const SNIFF_LEN: usize = 8192;
 
 const PDF_MAGIC: &[u8] = b"%PDF-";
@@ -55,7 +55,7 @@ const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const OLE_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
 pub fn detect(path: &Path) -> io::Result<Format> {
-    // パイプ（FIFO）やデバイスは開かない。開くだけで止まったり、読み終わらなかったりする
+    // Pipes (FIFOs) and devices are not opened. Just opening them can hang, or reading may never end
     if !std::fs::metadata(path)?.is_file() {
         return Err(io::Error::other(
             "ふつうのファイルではないので開きません（パイプやデバイスなど）",
@@ -78,7 +78,7 @@ pub fn detect(path: &Path) -> io::Result<Format> {
         file.rewind()?;
         return Ok(detect_zip(file));
     }
-    // UTF-16 は NUL を含むので、BOM を先に見る
+    // UTF-16 contains NULs, so check the BOM first
     if head.starts_with(b"\xFF\xFE") || head.starts_with(b"\xFE\xFF") {
         return Ok(text_format(path));
     }
@@ -97,7 +97,7 @@ fn is_image(head: &[u8]) -> bool {
         || head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP"
 }
 
-/// Office Open XML は ZIP の中の決まったファイル名で見分ける。
+/// Office Open XML is recognized by fixed file names inside the ZIP.
 fn detect_zip<R: Read + Seek>(reader: R) -> Format {
     let Ok(archive) = zip::ZipArchive::new(reader) else {
         return Format::Binary;
@@ -114,7 +114,7 @@ fn detect_zip<R: Read + Seek>(reader: R) -> Format {
     Format::Zip
 }
 
-/// テキストの種類は拡張子で決める。
+/// The kind of text is decided by extension.
 fn text_format(path: &Path) -> Format {
     let ext = path
         .extension()
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn detects_by_content_not_extension() {
-        // 拡張子が違っても中身で判定する
+        // Decide by content even if the extension is different
         assert_eq!(detect_bytes("a.txt", b"%PDF-1.7\n..."), Format::Pdf);
         assert_eq!(
             detect_bytes(

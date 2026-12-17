@@ -2,7 +2,7 @@
 name = "wviewer"
 version = "0.1.0"
 edition = "2024"
-description = "PDF・Word・Excel・PowerPoint・CSV・Markdown を閲覧する軽量な TUI ドキュメントビューア"
+description = "Lightweight read-only TUI/GUI document viewer for PDF, Word, Excel, PowerPoint, EPUB, CSV and Markdown"
 repository = "https://github.com/tkaw/wviewer"
 license = "MIT"
 publish = false
@@ -21,44 +21,44 @@ quick-xml = "0.42"
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
-# ソースコードの色付け。正規表現は pure Rust の fancy-regex（C の oniguruma を使わない）。
-# 言語の定義は選んだものだけを assets/syntaxes.packdump に入れて埋め込む（src/syntax.rs、scripts/gen-syntaxes）。
-# 版を上げる時は scripts/gen-syntaxes の版もそろえて、定義を作り直す
+# Source code coloring. Regexes use pure-Rust fancy-regex (not C oniguruma).
+# Only the chosen language definitions are embedded, in assets/syntaxes.packdump (src/syntax.rs, scripts/gen-syntaxes).
+# When upgrading, bump the version in scripts/gen-syntaxes as well and rebuild the definitions
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 toml = "1.2.3"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# GUI 版で HTML を見た目通りに表示するための WebView（OS のブラウザエンジン）。
-# Linux では wry を使わず、WebKitGTK を実行時に読み込む（src/gui/webkit.rs）ので、ビルドに開発用パッケージは要らない
+# WebView (the OS browser engine) to show HTML as it looks in the GUI.
+# On Linux wry is not used: WebKitGTK is loaded at run time (src/gui/webkit.rs), so building needs no dev packages
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-# mac-proxy: 外への通信を止めるためのプロキシ設定（macOS 14 以降で使う。src/gui/html.rs）
+# mac-proxy: proxy settings that block outside traffic (used on macOS 14 and later; src/gui/html.rs)
 wry = { version = "0.58", default-features = false, features = ["mac-proxy"], optional = true }
 
-# 設定ファイルの持ち主の確認（src/private.rs）と、Linux の WebKitGTK の読み込み（src/gui/webkit.rs）に使う
+# Used to check the config file's owner (src/private.rs) and to load WebKitGTK on Linux (src/gui/webkit.rs)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = { version = "2.21", optional = true }
-# Wayland の上では XWayland（X11）で起動して WebView を埋め込む（eframe と同じ winit）
+# On Wayland, start under XWayland (X11) to embed the WebView (same winit as eframe)
 winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
 
 [profile.release]
-# 配布用バイナリを小さくする。全体を opt-level = "s" にすると TUI 版（musl）は 8.5 MiB まで縮むが、
-# 大きなファイルの読み込みが 5〜30% 遅くなるので、速さ優先（3）のまま、下の依存だけを "s" にする。
-# lto = "fat" と合わせて 10.7 MiB → 9.8 MiB で、文書・画像の読み込みの速さは変わらない
-# （README の「速さと大きさ」、scripts/bench.py で測った）
+# Keep release binaries small. opt-level = "s" for everything shrinks the TUI build (musl) to 8.5 MiB,
+# but loading large files gets 5-30% slower, so keep speed (3) and use "s" only for the dependencies below.
+# Together with lto = "fat" this is 10.7 MiB -> 9.8 MiB with no change in document or image load speed
+# (measured with scripts/bench.py; see "Speed and size" in the README)
 strip = true
 lto = "fat"
 codegen-units = 1
 
-# サイズ優先にする依存。PDF 読み取り（pdf_oxide）が使う正規表現・フォント・暗号・圧縮などと、
-# Markdown・設定ファイルの読み取り。測って読み込みの速さが変わらなかったものだけ。
-# pdf_oxide 本体も "s" にするとさらに 0.6 MiB 減るが、500 ページの PDF を読み終えるまでが 6% 遅くなる。
-# 表（calamine・csv）、Office/EPUB の zip・XML、文字コード、画像のデコードと表示も
-# "s" にすると遅くなる（画像は 2〜3 割）ので、ここには入れない
+# Dependencies built for size: regex, fonts, crypto and compression used by the PDF reader (pdf_oxide),
+# plus the Markdown and config readers. Only those whose load speed did not change when measured.
+# Building pdf_oxide itself with "s" saves another 0.6 MiB but makes reading a 500-page PDF 6% slower.
+# Tables (calamine, csv), Office/EPUB zip and XML, text encodings, and image decoding and display
+# get slower with "s" (images by 20-30%), so they are not listed here
 [profile.release.package]
 office_oxide.opt-level = "s"
 regex.opt-level = "s"
@@ -89,9 +89,9 @@ toml.opt-level = "s"
 toml_parser.opt-level = "s"
 
 [features]
-# GUI 版（wviewer --gui）。外すには --no-default-features でビルドする
+# GUI (wviewer --gui). Build with --no-default-features to leave it out
 default = ["gui", "html"]
 gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
-# GUI 版で HTML を WebView で表示する。Linux では実行時に WebKitGTK（libwebkit2gtk-4.1-0）があれば使い、
-# なければ文字で表示する。外すには --no-default-features --features gui でビルドする
+# Show HTML in a WebView in the GUI. On Linux, uses WebKitGTK (libwebkit2gtk-4.1-0) at run time if present,
+# and falls back to text otherwise. Build with --no-default-features --features gui to leave it out
 html = ["gui", "dep:wry", "dep:x11-dl", "dep:winit"]

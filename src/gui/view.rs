@@ -1,7 +1,7 @@
-//! GUI で表示するための文書の並び。
+//! Document layout for the GUI.
 //!
-//! 文書を「1行ずつの項目」に分けておき、画面に見えている項目だけを描く。
-//! 項目には TUI の表示（`Document::render`）での行番号を持たせ、横断検索の結果から飛べるようにする。
+//! The document is split into one item per line, and only items visible on screen are drawn.
+//! Each item carries its line number in the TUI display (`Document::render`), so cross-file search results can jump to it.
 
 use std::sync::Arc;
 
@@ -9,49 +9,49 @@ use crate::config;
 use crate::document::{Block, Document, IMAGE_ROWS};
 use crate::width;
 
-/// 表示する項目の種類。
+/// Kinds of item shown.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// ページ・シート・スライドの見出し
+    /// Page, sheet or slide heading
     PageTitle(String),
-    /// 見出し（レベル1〜6）
+    /// Heading (level 1-6)
     Heading(u8, String),
-    /// 本文の1行
+    /// One body line
     Text(String),
-    /// ブロックの間の空き
+    /// Space between blocks
     Gap,
-    /// 表の1行（`View::tables` の添字と行番号）
+    /// One table row (index into `View::tables` and row number)
     Row { table: usize, row: usize },
-    /// 画像（`View::pictures` の添字）
+    /// Image (index into `View::pictures`)
     Image(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub kind: Kind,
-    /// TUI の表示での行番号
+    /// Line number in the TUI display
     pub line: usize,
 }
 
-/// 表。列幅は表示幅（半角1・全角2）で持つ。
+/// A table. Column widths are display widths (1 for half-width, 2 for full-width).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
-    /// 改行やタブを空白にしたセル
+    /// Cells with line breaks and tabs turned into spaces
     pub rows: crate::document::Table,
     pub widths: Vec<usize>,
-    /// 列幅を超えて折り返す行と、その行数（行の順）
+    /// Rows that wrap past the column width, and their line counts (in row order)
     pub tall: Vec<(u32, u32)>,
 }
 
 impl Table {
-    /// 行 `row` が折り返して何行になるか。
+    /// How many lines row `row` takes once wrapped.
     pub fn lines_of(&self, row: usize) -> usize {
         self.tall
             .binary_search_by_key(&(row as u32), |&(r, _)| r)
             .map_or(1, |i| self.tall[i].1 as usize)
     }
 
-    /// 行 `row` の `c` 列目のセルを列幅で折り返した行。
+    /// Lines of the cell in column `c` of row `row`, wrapped at the column width.
     pub fn cell_lines(&self, row: usize, c: usize) -> Vec<&str> {
         let cell = self.rows.row(row).get(c).unwrap_or("");
         if self.lines_of(row) == 1 {
@@ -62,7 +62,7 @@ impl Table {
     }
 }
 
-/// 表の1行が列幅で折り返して何行になるか。
+/// How many lines one table row takes when wrapped at the column widths.
 fn row_lines(row: crate::document::Row<'_>, widths: &[usize]) -> usize {
     row.iter()
         .zip(widths)
@@ -77,34 +77,34 @@ fn row_lines(row: crate::document::Row<'_>, widths: &[usize]) -> usize {
         .unwrap_or(1)
 }
 
-/// デコード済みの画像。
+/// A decoded image.
 #[derive(Clone)]
 pub struct Picture {
     pub size: [usize; 2],
     pub rgba: Arc<Vec<u8>>,
 }
 
-/// 表示用に分けた文書。
+/// A document split up for display.
 #[derive(Clone, Default)]
 pub struct View {
     pub items: Vec<Item>,
     pub tables: Vec<Table>,
-    /// 読めなかった画像は None
+    /// None for images that could not be read
     pub pictures: Vec<Option<Picture>>,
-    /// 各ページが始まる項目
+    /// Item where each page starts
     pub page_items: Vec<usize>,
-    /// 本文の行の最大表示幅（折り返さない時の横幅に使う）
+    /// Maximum display width of body lines (used as the width when not wrapping)
     pub max_width: usize,
     pub encoding: Option<&'static str>,
 }
 
-/// 表の1列の最大表示幅。
+/// Maximum display width of a table column.
 const MAX_COLUMN_WIDTH: usize = 50;
-/// 画像をデコードする最大の大きさ（ピクセル）。
+/// Largest image size to decode (pixels).
 const MAX_PICTURE: u32 = 2048;
 
 impl View {
-    /// 文書を項目に分ける。`decode_images` が false なら画像は読まない（途中経過用）。
+    /// Split a document into items. If `decode_images` is false, images are not read (for partial results).
     pub fn build(doc: &Document, decode_images: bool) -> View {
         let mut v = View {
             encoding: doc.encoding,
@@ -181,7 +181,7 @@ impl View {
                 widths[c] = widths[c].max(w.min(MAX_COLUMN_WIDTH));
             }
         }
-        // 列幅を超えるセルは折り返す。折り返す行だけ行数を持っておく
+        // Cells wider than the column wrap. Line counts are kept only for rows that wrap
         let mut tall = Vec::new();
         if long {
             for (r, row) in rows.rows().enumerate() {
@@ -192,7 +192,7 @@ impl View {
             }
         }
         let table_index = self.tables.len();
-        // 行番号は TUI の表示（折り返しや区切り線の行を含む）に合わせる
+        // Line numbers follow the TUI display (including wrapped lines and separator lines)
         let base = *line;
         *line += crate::document::table_line_starts(table, |row, offset| {
             self.items.push(Item {
@@ -206,7 +206,7 @@ impl View {
         self.tables.push(Table { rows, widths, tall });
     }
 
-    /// 項目の検索用の文字列。
+    /// Text of an item, for searching.
     pub fn text_of<'a>(&'a self, item: &'a Item) -> Option<std::borrow::Cow<'a, str>> {
         use std::borrow::Cow;
         match &item.kind {
@@ -218,7 +218,7 @@ impl View {
         }
     }
 
-    /// 大文字小文字を区別せずに `query` を含む項目を集める。
+    /// Collect items containing `query`, ignoring case.
     pub fn find(&self, query: &str) -> Vec<usize> {
         if query.is_empty() {
             return Vec::new();
@@ -241,14 +241,14 @@ impl View {
             .collect()
     }
 
-    /// TUI の表示での行番号 `line` に当たる項目。
+    /// Item at line `line` of the TUI display.
     pub fn item_at_line(&self, line: usize) -> usize {
         self.items
             .partition_point(|item| item.line <= line)
             .saturating_sub(1)
     }
 
-    /// 項目 `item` が何ページ目か（0始まり）。
+    /// Page of item `item` (from 0).
     pub fn page_of(&self, item: usize) -> usize {
         self.page_items
             .partition_point(|&p| p <= item)
@@ -256,7 +256,7 @@ impl View {
     }
 }
 
-/// タブを展開し、制御文字や見えない文字を目に見える記号にする。
+/// Expand tabs and turn control characters and invisible characters into visible symbols.
 fn clean(s: &str, tab_width: usize) -> String {
     if crate::sanitize::needs(s) {
         width::sanitize(s, tab_width)
@@ -265,7 +265,7 @@ fn clean(s: &str, tab_width: usize) -> String {
     }
 }
 
-/// セル内の改行やタブを空白にする。
+/// Turn line breaks and tabs inside a cell into spaces.
 fn flatten(s: &str) -> String {
     width::flatten(s)
 }
@@ -332,13 +332,13 @@ mod tests {
                 assert_eq!(&rendered.lines[item.line], expected, "{item:?}");
             }
         }
-        // 2ページ目の「後」は画像の分の行の後にある
+        // "後" on page 2 comes after the lines taken by the image
         let last = view.items.last().unwrap();
         assert_eq!(&rendered.lines[last.line], "後");
         assert_eq!(view.page_items.len(), 2);
         assert_eq!(view.page_of(view.items.len() - 1), 1);
         assert!(view.pictures[0].is_none());
-        // 行番号から項目を引ける（区切り線の行は直前の見出し行に当たる）
+        // Items can be looked up by line number (a separator line maps to the header row just before it)
         for (i, item) in view.items.iter().enumerate() {
             if !matches!(item.kind, Kind::Gap) {
                 assert_eq!(view.item_at_line(item.line), i);

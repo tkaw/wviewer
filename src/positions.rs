@@ -1,27 +1,27 @@
-//! ファイルごとに、最後に読んだ位置を覚えておく（次に開いた時に続きから見せる）。
+//! Remember the last read position of each file (to continue from there next time it opens).
 //!
-//! 置き場所は Linux・macOS では `$XDG_STATE_HOME/wviewer/positions.tsv`（既定は `~/.local/state/wviewer/`）、
-//! Windows では `%LOCALAPPDATA%\wviewer\positions.tsv`。環境変数 `WVIEWER_POSITIONS` で直接指定もできる。
-//! 1 行に 1 ファイルで、新しく読んだものほど後ろ。古いものから捨てて `MAX_ENTRIES` 件までにする。
+//! Location: `$XDG_STATE_HOME/wviewer/positions.tsv` on Linux and macOS (default `~/.local/state/wviewer/`),
+//! `%LOCALAPPDATA%\wviewer\positions.tsv` on Windows. The `WVIEWER_POSITIONS` environment variable can name it directly.
+//! One file per line, most recently read last. The oldest are dropped to keep at most `MAX_ENTRIES`.
 
 use std::path::{Path, PathBuf};
 
-/// 覚えておくファイルの数。
+/// Number of files remembered.
 const MAX_ENTRIES: usize = 1000;
 
-/// 読んでいた位置。
+/// Reading position.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Position {
-    /// 文字で表示した時の、画面の一番上の行（TUI の行番号。0 から）
+    /// Top line on screen in text display (TUI line number, from 0)
     pub line: usize,
-    /// PDF をページで表示した時の、画面の一番上のページ（0 から）と、そのページの中の位置（0〜1）
+    /// Top page on screen in PDF page view (from 0), and the position within that page (0-1)
     pub page: Option<(usize, f32)>,
-    /// HTML を見た目で表示した時の縦のスクロール量（CSS ピクセル）
+    /// Vertical scroll amount when HTML is shown rendered (CSS pixels)
     pub html_y: Option<f32>,
 }
 
 impl Position {
-    /// 先頭（覚えておく必要がない）か。
+    /// Whether it is the top (nothing to remember).
     pub fn is_start(&self) -> bool {
         self.line == 0
             && self.page.is_none_or(|(p, f)| p == 0 && f <= 0.0)
@@ -29,17 +29,17 @@ impl Position {
     }
 }
 
-/// 覚えている位置の一覧。
+/// List of remembered positions.
 pub struct Positions {
-    /// 保存先（None なら保存しない）
+    /// Where to save (None: not saved)
     file: Option<PathBuf>,
     entries: Vec<(PathBuf, Position)>,
-    /// 読み込んでから変えたもの（保存する時、ほかの wviewer が書いた分に重ねる）
+    /// Changed since loading (on save, laid over what other wviewer instances wrote)
     changed: Vec<(PathBuf, Option<Position>)>,
 }
 
 impl Positions {
-    /// 保存先から読む。覚えない設定、またはテストの時は空で、保存もしない。
+    /// Read from the save location. Empty, and never saved, when remembering is off or in tests.
     pub fn load() -> Positions {
         if cfg!(test) || !crate::config::get().remember_position {
             return Positions::at(None);
@@ -47,7 +47,7 @@ impl Positions {
         Positions::at(file_path())
     }
 
-    /// `file` を保存先にして読む。
+    /// Read with `file` as the save location.
     pub fn at(file: Option<PathBuf>) -> Positions {
         let entries = file
             .as_deref()
@@ -61,7 +61,7 @@ impl Positions {
         }
     }
 
-    /// `path` の位置。
+    /// Position of `path`.
     pub fn get(&self, path: &Path) -> Option<Position> {
         let key = key(path);
         self.entries
@@ -71,7 +71,7 @@ impl Positions {
             .map(|(_, pos)| *pos)
     }
 
-    /// `path` の位置を覚える。先頭なら忘れる。
+    /// Remember the position of `path`. Forget it if it is the top.
     pub fn set(&mut self, path: &Path, pos: Position) {
         let key = key(path);
         let pos = (!pos.is_start()).then_some(pos);
@@ -82,7 +82,7 @@ impl Positions {
         self.changed.push((key, pos));
     }
 
-    /// 変えたものがあれば書き出す。ほかの wviewer が書いた分は残す。
+    /// Write out if anything changed. What other wviewer instances wrote is kept.
     pub fn save(&mut self) {
         let Some(file) = &self.file else {
             self.changed.clear();
@@ -100,13 +100,13 @@ impl Positions {
         if entries.len() > MAX_ENTRIES {
             entries.drain(..entries.len() - MAX_ENTRIES);
         }
-        // 読んだ文書の場所の一覧なので、自分だけが読めるようにする（書きかけも残さない）
+        // It lists the documents read, so make it readable by the owner only (and leave no half-written file)
         let _ = crate::private::write(file, &format_entries(&entries));
         self.entries = entries;
     }
 }
 
-/// 覚える時のファイルの名前（絶対パス）。
+/// File name used for remembering (absolute path).
 fn key(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -118,7 +118,7 @@ fn apply(entries: &mut Vec<(PathBuf, Position)>, key: &Path, pos: Option<Positio
     }
 }
 
-/// 保存先の既定の場所。
+/// Default save location.
 fn file_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WVIEWER_POSITIONS").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
@@ -134,8 +134,8 @@ fn file_path() -> Option<PathBuf> {
     Some(base.join("wviewer").join("positions.tsv"))
 }
 
-/// 1 行は「行番号、ページ、ページ内の位置、HTML のスクロール量、パス」をタブで区切ったもの。
-/// ないものは `-`。
+/// Each line is "line, page, position in page, HTML scroll amount, path" separated by tabs.
+/// Missing values are `-`.
 fn parse(text: &str) -> Vec<(PathBuf, Position)> {
     let mut out = Vec::new();
     for l in text.lines() {
@@ -206,7 +206,7 @@ mod tests {
         };
         one.set(&a, pa);
         one.save();
-        // 別の wviewer が書いても、先に書かれた分は消えない
+        // Even when another wviewer writes, what was written earlier is not lost
         two.set(&b, pb);
         two.save();
 
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(back.get(&a), Some(pa));
         assert_eq!(back.get(&b), Some(pb));
 
-        // 先頭に戻したら忘れる
+        // Going back to the top forgets it
         let mut three = Positions::at(Some(file.clone()));
         three.set(&a, Position::default());
         three.save();

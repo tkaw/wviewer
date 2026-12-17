@@ -1,8 +1,8 @@
-//! GUI 版のフォルダのブックマーク（左のパネルの「ブックマーク」タブと、名前を入れる小さな窓）。
+//! Folder bookmarks in the GUI (the "Bookmarks" tab in the left panel, and the small window for a name).
 //!
-//! キーは TUI 版・wfiler と同じ: `b` で一覧、`B`（Shift+B）でいまのフォルダを加える、`1`〜`9` でそのブックマークへ。
-//! 一覧では文字を打つと絞り込み、↑↓ で選び Enter で移る。Insert で追加、F2 で名前、
-//! Ctrl+↑↓（Alt+↑↓）で並べ替え、Delete で外す、Esc でファイル一覧へ戻る。
+//! Keys are the same as in the TUI and wfiler: `b` lists them, `B` (Shift+B) adds the current folder, `1`-`9` go to that bookmark.
+//! In the list, typing filters, ↑↓ select and Enter goes there. Insert adds, F2 renames,
+//! Ctrl+↑↓ (Alt+↑↓) reorder, Delete removes, Esc goes back to the file list.
 
 use std::path::PathBuf;
 
@@ -10,31 +10,31 @@ use eframe::egui::{self, Key, RichText, ScrollArea, Ui, vec2};
 
 use super::{Gui, LeftTab};
 
-/// 入力中のブックマークの名前。
+/// Bookmark name being typed.
 pub(super) struct NameEdit {
     dir: PathBuf,
     text: String,
-    /// true なら名前の変更、false なら追加
+    /// true to rename, false to add
     rename: bool,
-    /// 開いた最初の描画で入力欄に移る
+    /// Move into the input field on the first draw after opening
     focus: bool,
 }
 
-/// ブックマークのタブの状態。
+/// State of the bookmarks tab.
 #[derive(Default)]
 pub(super) struct BookmarkTab {
     pub(super) filter: String,
-    /// 絞り込んだ中で選んでいる位置
+    /// Selected position within the filtered list
     selected: usize,
-    /// 次の描画で絞り込みの欄に移る
+    /// Move into the filter field on the next draw
     focus_filter: bool,
-    /// 絞り込みの欄に入力中か（前の描画の時点）
+    /// Whether the filter field is being typed in (as of the previous draw)
     filter_focused: bool,
     scroll: bool,
 }
 
 impl Gui {
-    /// ブックマークのタブを開く。ファイルが外で書き換えられていれば読み直す。
+    /// Open the bookmarks tab. Reread the file if it was changed outside.
     pub(super) fn open_bookmarks(&mut self) {
         self.bookmarks.reload_if_changed();
         if let Some(p) = self.bookmarks.problem() {
@@ -52,7 +52,7 @@ impl Gui {
         self.pane = super::Pane::List;
     }
 
-    /// いまのフォルダを加える（名前を聞く）。
+    /// Add the current folder (asking for a name).
     pub(super) fn add_bookmark(&mut self) {
         if let Some(n) = self.bookmarks.number_of(&self.dir) {
             self.message = format!("このフォルダはブックマーク {n} です");
@@ -66,7 +66,7 @@ impl Gui {
         });
     }
 
-    /// `n` 番目（1〜9）のブックマークへ。
+    /// Go to bookmark `n` (1-9).
     pub(super) fn go_bookmark_number(&mut self, n: u8) {
         match self.bookmarks.nth(n as usize) {
             Some(b) => {
@@ -86,7 +86,7 @@ impl Gui {
         self.change_dir(dir);
     }
 
-    /// 絞り込んだブックマークの、一覧での位置。
+    /// Position in the list of a filtered bookmark.
     fn bookmark_matches(&self) -> Vec<usize> {
         let filter = self.bm_tab.filter.to_lowercase();
         self.bookmarks
@@ -108,13 +108,13 @@ impl Gui {
         Some(self.bookmarks.items()[i].path.clone())
     }
 
-    /// ブックマークのタブで効くキー。処理したら true。
-    /// 絞り込みの欄に入力中でも効くもの（↑↓、Enter、Esc など）もここで扱う。
+    /// Keys that work in the bookmarks tab. true if handled.
+    /// Keys that work even while typing in the filter field (↑↓, Enter, Esc and so on) are handled here too.
     pub(super) fn bookmark_key(&mut self, key: Key, ctrl: bool, alt: bool, typing: bool) -> bool {
         if self.tab != LeftTab::Bookmarks {
             return false;
         }
-        // 絞り込みの欄以外（ページ内検索など）に入力中なら触らない
+        // Leave it alone while typing in a field other than the filter (in-page search and so on)
         if typing && !self.bm_tab.filter_focused {
             return false;
         }
@@ -151,7 +151,7 @@ impl Gui {
             Key::Escape => self.tab = LeftTab::Files,
             Key::Insert => self.add_bookmark(),
             Key::F2 => self.rename_chosen(),
-            // 絞り込みの文字を消す Delete とは取り合わないよう、欄が空の時だけ
+            // Only when the field is empty, so as not to fight with Delete erasing filter text
             Key::Delete if !typing || filter_empty => self.remove_chosen(),
             _ => return false,
         }
@@ -186,7 +186,7 @@ impl Gui {
         };
     }
 
-    /// 左のパネルのブックマークの一覧。
+    /// Bookmark list in the left panel.
     pub(super) fn bookmark_list(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
@@ -273,7 +273,7 @@ impl Gui {
                     } else {
                         "   ".to_owned()
                     };
-                    // 名前は制御文字を除いてあるが、見えない文字や向きを変える文字も見える形にする
+                    // Names have control characters removed, but invisible and direction-changing characters are made visible too
                     let label = crate::width::sanitize(&b.label(), 1);
                     let path = crate::width::sanitize(&b.path.display().to_string(), 1);
                     let missing = !b.path.is_dir();
@@ -314,7 +314,7 @@ impl Gui {
         }
     }
 
-    /// 名前を入れる窓。Enter で決め、Esc でやめる。
+    /// Window for typing a name. Enter confirms, Esc cancels.
     pub(super) fn bookmark_name_dialog(&mut self, ctx: &egui::Context) {
         let Some(edit) = self.bm_name.as_mut() else {
             return;
@@ -386,7 +386,7 @@ impl Gui {
     }
 }
 
-/// いまのフォルダを加えるキー（設定ファイルの add_bookmark）。
+/// Key that adds the current folder (add_bookmark in the config file).
 fn add_key() -> String {
     crate::config::get()
         .keys

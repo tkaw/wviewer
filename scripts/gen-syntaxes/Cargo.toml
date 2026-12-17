@@ -1,6 +1,6 @@
-# assets/syntaxes.packdump（wviewer が埋め込む、色付けの言語の定義）を作り直す道具。
-# wviewer の依存に .sublime-syntax の読み取り（yaml-rust、保守終了）を入れないよう、別のクレートにしてある。
-# 使い方は src/main.rs の先頭。
+# Tool that rebuilds assets/syntaxes.packdump (the language definitions for coloring that wviewer embeds).
+# Kept as a separate crate so that the .sublime-syntax reader (yaml-rust, unmaintained) is not a wviewer dependency.
+# Usage is at the top of src/main.rs.
 [package]
 name = "gen-syntaxes"
 version = "0.1.0"
@@ -8,8 +8,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# wviewer と同じ版にそろえる（違う版で作ったものは読めない）
+# Same version as wviewer (data built with another version cannot be read)
 syntect = { version = "=5.3.0", default-features = false, features = ["parsing", "regex-fancy", "yaml-load"] }
 
-# wviewer のワークスペースには入れない
+# Not part of the wviewer workspace
 [workspace]

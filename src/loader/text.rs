@@ -1,4 +1,4 @@
-//! プレーンテキストのローダー。文字コードは自動で判定する。
+//! Plain text loader. The text encoding is detected automatically.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -11,7 +11,7 @@ use super::LoadError;
 
 pub fn load(path: &Path) -> Result<Document, LoadError> {
     let bytes = std::fs::read(path)?;
-    // BOM のない UTF-8 なら、読んだバイト列をそのまま文字列にする（複製しない）
+    // For UTF-8 without a BOM, the bytes read become the string as they are (no copy)
     if Encoding::for_bom(&bytes).is_none() {
         match String::from_utf8(bytes) {
             Ok(text) => return Ok(document(Cow::Owned(text), UTF_8)),
@@ -27,7 +27,7 @@ pub fn from_bytes(bytes: &[u8]) -> Document {
 }
 
 fn document(text: Cow<'_, str>, encoding: &'static Encoding) -> Document {
-    // 改行コードの変換は CR がある時だけ（大きなファイルを無駄に複製しない）
+    // Line endings are converted only when there is a CR (no needless copy of large files)
     let text = if text.contains("\r\n") {
         crlf_to_lf(text.into_owned())
     } else {
@@ -43,7 +43,7 @@ fn document(text: Cow<'_, str>, encoding: &'static Encoding) -> Document {
     }
 }
 
-/// CRLF を LF にする。複製を作らずに、その場で詰める。
+/// Turn CRLF into LF, compacting in place without a copy.
 fn crlf_to_lf(text: String) -> String {
     let mut bytes = text.into_bytes();
     let mut w = 0;
@@ -54,16 +54,16 @@ fn crlf_to_lf(text: String) -> String {
         }
     }
     bytes.truncate(w);
-    // ASCII の CR を抜いただけなので UTF-8 のまま
+    // Only ASCII CRs were removed, so it is still UTF-8
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-/// 文字コードを判定してデコードする。
+/// Detect the text encoding and decode.
 ///
-/// 1. BOM があればそれに従う（UTF-8 / UTF-16LE / UTF-16BE）
-/// 2. UTF-8 として正しければ UTF-8
-/// 3. Shift_JIS と EUC-JP のうち、エラーなく読めて日本語らしい方
-/// 4. どれでもなければ UTF-8 として読み、壊れた部分は置換文字にする
+/// 1. If there is a BOM, follow it (UTF-8 / UTF-16LE / UTF-16BE)
+/// 2. If it is valid UTF-8, UTF-8
+/// 3. Of Shift_JIS and EUC-JP, the one that reads without errors and looks most like Japanese
+/// 4. Otherwise read as UTF-8, with broken parts replaced by the replacement character
 pub fn decode(bytes: &[u8]) -> (Cow<'_, str>, &'static Encoding) {
     if let Some((encoding, bom_len)) = Encoding::for_bom(bytes) {
         let (text, _) = encoding.decode_without_bom_handling(&bytes[bom_len..]);
@@ -78,7 +78,7 @@ pub fn decode(bytes: &[u8]) -> (Cow<'_, str>, &'static Encoding) {
             enc,
         )
     });
-    // 同点なら先に並べた Shift_JIS を選ぶ
+    // On a tie, pick Shift_JIS, listed first
     let best = candidates
         .into_iter()
         .filter_map(|(text, enc)| text.map(|t| (japanese_score(&t), t, enc)))
@@ -89,8 +89,8 @@ pub fn decode(bytes: &[u8]) -> (Cow<'_, str>, &'static Encoding) {
     (String::from_utf8_lossy(bytes), UTF_8)
 }
 
-/// 日本語の文章らしさ。ひらがな・カタカナ・漢字を加点し、
-/// 誤判定で出やすい半角カタカナを減点する。
+/// How much it looks like Japanese text. Hiragana, katakana and kanji add points;
+/// half-width katakana, common in misdetection, subtract points.
 fn japanese_score(text: &str) -> i64 {
     text.chars()
         .map(|c| match c {
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn detects_euc_jp() {
-        // EUC-JP の多くは Shift_JIS としても読めてしまうので、日本語らしさで選べるか確かめる
+        // Most EUC-JP can also be read as Shift_JIS, so check that the Japanese score can choose between them
         let (bytes, _, _) = EUC_JP.encode(SAMPLE);
         assert_eq!(decoded(&bytes), (SAMPLE.to_owned(), "EUC-JP"));
     }

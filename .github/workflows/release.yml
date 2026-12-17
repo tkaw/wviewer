@@ -1,4 +1,4 @@
-# v から始まるタグ（例: v0.2.0）を push すると、各 OS 向けのバイナリを作って GitHub Release に載せる。
+# Pushing a tag that starts with v (e.g. v0.2.0) builds binaries for each OS and puts them on a GitHub Release.
 name: Release
 
 on:
@@ -10,14 +10,14 @@ on:
         description: "リリースするタグ（例: v0.2.0）。既存のタグを指定する"
         required: true
 
-# トークンは読み取りだけ。リリースを作るジョブだけが書き込める（下の release）
+# The token is read-only. Only the job that creates the release can write (release, below)
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag || github.ref_name }}
-  # GUI 版に同梱する pdfium（https://github.com/bblanchon/pdfium-binaries）の版
+  # Version of pdfium (https://github.com/bblanchon/pdfium-binaries) bundled with the GUI build
   PDFIUM_VERSION: "8193"
 
 jobs:
@@ -26,16 +26,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 静的リンクの musl 版は GUI を含めない（GUI は実行時にシステムの X11/Wayland・OpenGL を読み込むため）
+          # The statically linked musl build leaves out the GUI (the GUI loads the system's X11/Wayland and OpenGL at run time)
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             flags: --no-default-features
-          # ARM 向けも x86_64 のランナーで作る（ARM ランナーは非公開リポジトリで使えないことがある）
+          # ARM builds are made on x86_64 runners too (ARM runners may not be available to private repositories)
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             flags: --no-default-features
-          # GUI 入りの Linux 版。glibc はビルドした OS の版以上が要るので、新しすぎるランナーでは作らない
-          # （ubuntu-latest の 26.04 で作ると glibc 2.43 が要り、Ubuntu 24.04 や Debian 12 で動かない）
+          # Linux build with the GUI. glibc must be at least the version of the OS it was built on, so do not build on too new a runner
+          # (building on ubuntu-latest 26.04 needs glibc 2.43 and does not run on Ubuntu 24.04 or Debian 12)
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             pdfium: linux-x64
@@ -53,7 +53,7 @@ jobs:
             pdfium: win-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      # 外部の Action はコミットの SHA で固定する（タグはコメント）。Dependabot が更新する
+      # Third-party Actions are pinned to a commit SHA (the tag is in the comment). Dependabot updates them
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
@@ -69,11 +69,11 @@ jobs:
 
       - name: Build
         env:
-          # 依存は Rust だけなので、Linux の ARM 向けは同梱のリンカーで静的リンクできる
+          # Dependencies are Rust only, so the Linux ARM build can be statically linked with the bundled linker
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
         run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.flags }}
 
-      # PDF をページのまま表示するための pdfium を、実行ファイルの横に置く
+      # Put pdfium, used to show PDF pages as pages, next to the executable
       - name: Fetch pdfium
         if: matrix.pdfium
         shell: bash
@@ -116,9 +116,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: write # リリースを作る
-      id-token: write # provenance（ビルドの出どころの証明）に署名する
-      attestations: write # provenance を保存する
+      contents: write # create the release
+      id-token: write # sign the provenance (proof of where the build came from)
+      attestations: write # store the provenance
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -129,8 +129,8 @@ jobs:
         run: |
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      # 署名つきの provenance（SLSA）。`gh attestation verify <ファイル> --repo tkaw/wviewer` で確かめられる。
-      # GitHub は公開リポジトリ（と Enterprise Cloud の非公開リポジトリ）でだけ使えるので、非公開の間は飛ばす
+      # Signed provenance (SLSA). Check it with `gh attestation verify <file> --repo tkaw/wviewer`.
+      # GitHub offers it only for public repositories (and private ones on Enterprise Cloud), so it is skipped while the repository is private
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !github.event.repository.private }}
         with:
@@ -142,7 +142,7 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            # 下書きで作る。中身とチェックサムを確かめてから、GitHub の画面で手で公開する
+            # Created as a draft. Publish it by hand on GitHub after checking the contents and checksums
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
               --draft --verify-tag
           fi

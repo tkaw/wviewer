@@ -1,8 +1,8 @@
-# cargo-deny の規則（https://embarkstudios.github.io/cargo-deny/）。wfiler の deny.toml と同じ考え方。
-# 手元では `cargo deny check`。CI は push ごとと毎週動かす（新しく見つかった脆弱性に気づくため）。
+# cargo-deny rules (https://embarkstudios.github.io/cargo-deny/). Same approach as wfiler's deny.toml.
+# Locally: `cargo deny check`. CI runs on every push and weekly (to notice newly found vulnerabilities).
 
 [graph]
-# 配布するすべての OS の依存を調べる（cargo-deny を動かす OS の分だけでなく）。
+# Check the dependencies of every OS we ship for (not only the OS cargo-deny runs on).
 targets = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
@@ -15,21 +15,21 @@ targets = [
 all-features = true
 
 [advisories]
-# 脆弱性・unsound・取り下げ・保守終了のクレートは、どれも失敗にする。
-# `ignore` に足す時は必ず理由を書く。
+# Vulnerable, unsound, yanked and unmaintained crates all fail.
+# Always give a reason when adding to `ignore`.
 unmaintained = "all"
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser は pdf_oxide（PDF の文字の取り出し）が使う。保守終了の知らせで、脆弱性ではない。代わりの版がない" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono は pdf_oxide が日付の読み取りに使う。保守終了の知らせで、脆弱性ではない。代わりの版がない" },
-    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 は syntect（ソースコードの色付け）が、埋め込んだ自前の言語の定義を読むのに使う。保守終了の知らせで、脆弱性ではない。作者は 1.3.3 を完成版としている" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is used by pdf_oxide (PDF text extraction). An unmaintained notice, not a vulnerability. No replacement version exists" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is used by pdf_oxide to read dates. An unmaintained notice, not a vulnerability. No replacement version exists" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 is used by syntect (source code coloring) to read our embedded language definitions. An unmaintained notice, not a vulnerability. The author considers 1.3.3 complete" },
 ]
 
 [licenses]
-# 一緒に配布してよいライセンス。
+# Licenses that may be shipped together.
 allow = [
     "ISC",
-    # egui の既定のフォント（epaint_default_fonts）
+    # egui's default fonts (epaint_default_fonts)
     "OFL-1.1",
     "Ubuntu-font-1.0",
     "MIT",
@@ -46,17 +46,17 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# wviewer 自身（MIT）は crates.io には公開しないので、自分のクレートの確認は省く
+# wviewer itself (MIT) is not published on crates.io, so our own crate is not checked
 [licenses.private]
 ignore = true
 
 [bans]
-# 同じクレートの複数の版はよくあり、大きさが増えるだけなので、知らせるが失敗にはしない。
+# Several versions of the same crate are common and only add size, so warn but do not fail.
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# crates.io だけ。git の依存やほかのレジストリは使わない。
+# crates.io only. No git dependencies or other registries.
 unknown-registry = "deny"
 unknown-git = "deny"

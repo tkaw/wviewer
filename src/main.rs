@@ -98,7 +98,7 @@ fn main() -> std::io::Result<()> {
         None => config::get().image,
     };
     if image_mode != config::ImageMode::Off {
-        // 端末が対応する画像表示方式を問い合わせる。分からなければ文字ブロックで描く
+        // Ask the terminal which image protocol it supports. If unknown, draw with character blocks
         let mut picker = ratatui_image::picker::Picker::from_query_stdio()
             .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
         if let config::ImageMode::Force(forced) = image_mode {
@@ -136,7 +136,7 @@ fn gui_main(_start: PathBuf, _warnings: &[String]) -> std::io::Result<()> {
     std::process::exit(2);
 }
 
-/// TUI を開かずに、表示内容をそのまま標準出力に書き出す。
+/// Write the display contents to standard output as they are, without opening the TUI.
 fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     let Some(path) = path else {
         eprintln!("--dump にはファイルを指定してください");
@@ -146,7 +146,7 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
         Ok((_, doc)) => {
             let rendered = doc.into_rendered();
             for (i, line) in rendered.lines.iter().enumerate() {
-                // 画像のために空けた行は、先頭の「[画像]」だけを出す
+                // For lines left free for an image, print only the first "[image]"
                 let in_image_gap = rendered
                     .images
                     .iter()
@@ -164,8 +164,8 @@ fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     }
 }
 
-/// TUI を開かずに横断検索し、「パス:行番号: 一致した行」の形で書き出す。
-/// 行番号はプレビューでの行番号（1始まり）。
+/// Search across files without opening the TUI and print "path:line: matching line".
+/// Line numbers are the preview's line numbers (from 1).
 fn grep_cli(
     query: Option<std::ffi::OsString>,
     dir: Option<std::ffi::OsString>,
@@ -192,7 +192,7 @@ fn grep_cli(
                 hit.line + 1,
                 hit.text
             );
-            // head などで出力先が閉じられたら、黙って終える
+            // If the output is closed (by head and so on), end quietly
             if writeln!(out, "{line}").is_err() {
                 return Ok(());
             }
@@ -212,7 +212,7 @@ fn grep_cli(
     Ok(())
 }
 
-/// 読み込み中に結果を確かめる間隔。
+/// Interval for checking results while loading.
 const LOADING_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
@@ -221,13 +221,13 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
         if app.poll_loading() {
             dirty = true;
         }
-        // キーが溜まっている間は描かずに先に処理する（押しっぱなしで動かした時に、
-        // 途中の画面を描いたりファイルを読んだりしない）
+        // While keys are queued, handle them before drawing (when a key is held down,
+        // intermediate screens are not drawn and files on the way are not read)
         if dirty && !event::poll(std::time::Duration::ZERO)? {
             terminal.draw(|f| ui::draw(f, &mut *app))?;
             dirty = false;
         }
-        // 読み込み中はキー入力を待ちながら、結果が届いたら描き直す。何も起きなければ描かない
+        // While loading, wait for key input and redraw when results arrive. Draw nothing if nothing happens
         if app.busy() && !event::poll(LOADING_POLL)? {
             continue;
         }
@@ -242,7 +242,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
             if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                 app.quit = true;
             } else if app.help.is_some() {
-                // Esc は割り当てを変えても、ヘルプを閉じるのに使える
+                // Esc can close the help even if bindings are changed
                 if key.code == KeyCode::Esc {
                     app.help = None;
                 } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
@@ -283,7 +283,7 @@ fn map_search_input(code: KeyCode) -> Option<SearchInput> {
     })
 }
 
-/// ブックマークの一覧を開いている時のキー（wfiler と同じ）。
+/// Keys while the bookmark list is open (same as wfiler).
 fn map_bookmark_input(code: KeyCode, mods: KeyModifiers) -> Option<BookmarkInput> {
     let moving = mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     Some(match code {

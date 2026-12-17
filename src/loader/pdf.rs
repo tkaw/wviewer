@@ -1,4 +1,4 @@
-//! PDF のローダー。ページごとに文字を取り出す。
+//! PDF loader. Extracts the text page by page.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -9,8 +9,8 @@ use super::{LoadError, Progress};
 
 pub fn load(path: &Path, progress: Progress) -> Result<Document, LoadError> {
     let bytes = std::fs::read(path)?;
-    // 壊れた PDF でライブラリが panic しても、ビューアごと落ちないようにする。
-    // ratatui の panic フックが端末を元に戻してしまうので、読み込みの間だけフックを外す。
+    // Keep the whole viewer from going down if the library panics on a broken PDF.
+    // ratatui's panic hook restores the terminal, so the hook is taken off only while loading.
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let result = catch_unwind(AssertUnwindSafe(|| extract(bytes, progress)));
@@ -22,9 +22,9 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
     let broken = |e: pdf_oxide::Error| LoadError::Broken(e.to_string());
     let doc = pdf_oxide::PdfDocument::from_bytes(bytes).map_err(broken)?;
     let count = doc.page_count().map_err(broken)?;
-    // pdf_oxide は最初にページの文字を取り出す時、ヘッダー・フッターを見分けるために
-    // 全ページを一度読む（500ページで 0.2 秒ほど）。それを待たずに見せられるよう、
-    // 1ページ目だけは手早く取り出した下書きを先に渡す。読み終えたページで差し替わる。
+    // The first time pdf_oxide extracts page text, it reads every page once to tell headers and footers apart
+    // (about 0.2 s for 500 pages). So as not to wait for that,
+    // a quickly extracted draft of page 1 is handed over first. It is replaced by the fully read page.
     if count >= 2
         && let Some(text) = quick_text(&doc, 0)
         && !progress(&[page(text, 0, count)], Some((0, count)))
@@ -51,7 +51,7 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
 
 fn page(text: String, index: usize, count: usize) -> Page {
     let blocks = if text.is_empty() {
-        // 文字のないページ（スキャン画像など）
+        // Pages without text (scanned images and so on)
         vec![Block::Paragraph("（文字のないページ）".into())]
     } else {
         vec![Block::Paragraph(text)]
@@ -62,8 +62,8 @@ fn page(text: String, index: usize, count: usize) -> Page {
     }
 }
 
-/// ページの文字を、ヘッダー・フッターの判定や段組みの解析をせずに手早く取り出す。
-/// 文字の断片を上から順に並べ、同じ高さのものを1行にまとめるだけ。文字がなければ None。
+/// Extract page text quickly, without header/footer detection or column analysis.
+/// Text fragments are only sorted top to bottom and those at the same height joined into a line. None if there is no text.
 fn quick_text(doc: &pdf_oxide::PdfDocument, index: usize) -> Option<String> {
     let spans = doc
         .extract_spans_filtered_with_reading_order(
@@ -77,7 +77,7 @@ fn quick_text(doc: &pdf_oxide::PdfDocument, index: usize) -> Option<String> {
     for span in spans.iter().filter(|s| !s.text.trim().is_empty()) {
         let (y, h) = (span.bbox.y, span.bbox.height.abs().max(1.0));
         match lines.last_mut() {
-            // 縦の位置が文字の高さの半分以内なら同じ行
+            // Same line if the vertical position is within half the text height
             Some((ly, lh, line)) if (*ly - y).abs() < lh.min(h) / 2.0 => line.push(span),
             _ => lines.push((y, h, vec![span])),
         }
@@ -90,7 +90,7 @@ fn quick_text(doc: &pdf_oxide::PdfDocument, index: usize) -> Option<String> {
     for (y, h, mut line) in lines {
         if let Some((py, ph)) = prev {
             out.push('\n');
-            // 行の間が大きく空いていれば段落の切れ目
+            // A large gap between lines is a paragraph break
             if (py - y).abs() > ph.max(h) * 2.0 {
                 out.push('\n');
             }
@@ -110,18 +110,18 @@ fn quick_text(doc: &pdf_oxide::PdfDocument, index: usize) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// 取り出した文字を見やすく整える。
+/// Tidy extracted text for reading.
 fn clean(text: &str) -> String {
     let mut out = Vec::new();
     let mut blank = 0;
     for line in text.lines() {
         let line = line
             .trim_end()
-            // Symbol フォントの箇条書き記号（私用領域）を置き換える
+            // Replace Symbol-font bullets (private use area)
             .replace(['\u{f0b7}', '\u{f0a7}', '\u{f0d8}'], "・");
         if line.trim().is_empty() {
             blank += 1;
-            // 空行は2行以上続けない
+            // No more than one blank line in a row
             if blank > 1 {
                 continue;
             }
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn japanese_cid_font_pages() {
-        // tests/fixtures/make_pdf.py で作った、ToUnicode のない日本語 PDF
+        // Japanese PDF without ToUnicode, made with tests/fixtures/make_pdf.py
         let doc = load(&fixture("sample.pdf"), &mut |_, _| true).unwrap();
         assert_eq!(doc.pages.len(), 2);
         assert_eq!(doc.pages[0].title.as_deref(), Some("ページ 1/2"));
@@ -169,7 +169,7 @@ mod tests {
             true
         })
         .unwrap();
-        // 1ページ目の下書き、読み終えた1ページ目、2ページ目の順
+        // Draft of page 1, fully read page 1, then page 2
         assert_eq!(
             seen,
             vec![(1, Some((0, 2))), (1, Some((1, 2))), (2, Some((2, 2)))]

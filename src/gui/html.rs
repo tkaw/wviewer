@@ -1,28 +1,28 @@
-//! HTML を OS のブラウザエンジン（WebView）で見た目通りに表示する。
+//! Show HTML as it looks, with the OS browser engine (WebView).
 //!
-//! WebView は egui の描画の上に重ねる子ウィンドウで、プレビューの場所に合わせて動かす。
-//! Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK（X11 のみ）を使う。
-//! Linux の WebKitGTK は実行時に読み込むので（`webkit`）、ビルドに開発用パッケージは要らない。
-//! Linux の Wayland では XWayland で起動して表示する（`prefer_x11`）。
-//! 作れない時（XWayland がない、ランタイムがない等）は `failed` に理由を入れ、文字の表示に戻す。
+//! The WebView is a child window laid over egui's drawing, moved to follow the preview area.
+//! WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux (X11 only).
+//! WebKitGTK on Linux is loaded at run time (`webkit`), so building needs no dev packages.
+//! On Linux Wayland, the app starts under XWayland to show it (`prefer_x11`).
+//! When it cannot be created (no XWayland, no runtime and so on), the reason goes in `failed` and text display is used instead.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-/// ページの中でクリックされたリンクの行き先。
+/// Where a link clicked in the page leads.
 #[derive(Debug, PartialEq)]
 pub enum Link {
-    /// 手元のファイル（`#` の後ろがあれば `fragment`）
+    /// A local file (`fragment` if there is anything after `#`)
     File {
         path: PathBuf,
         fragment: Option<String>,
     },
-    /// Web などのリンク（OS のブラウザで開く）
+    /// A web or other link (opened in the OS browser)
     External(String),
 }
 
-/// リンクの URL を行き先にする。扱わないもの（javascript: など）は None。
+/// Turn a link URL into a destination. None for what is not handled (javascript: and so on).
 pub fn parse_link(url: &str) -> Option<Link> {
     if url.len() >= 7 && url[..7].eq_ignore_ascii_case("file://") {
         let rest = &url[7..];
@@ -31,10 +31,10 @@ pub fn parse_link(url: &str) -> Option<Link> {
             None => (rest, None),
         };
         let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
-        // file://localhost/... の形
+        // The file://localhost/... form
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
         let mut path = percent_decode(rest);
-        // Windows の file:///C:/... の形
+        // The Windows file:///C:/... form
         let b = path.as_bytes();
         if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
             path.remove(0);
@@ -51,27 +51,27 @@ pub fn parse_link(url: &str) -> Option<Link> {
         .then(|| Link::External(url.to_owned()))
 }
 
-/// ページから wviewer に送る知らせの印。
+/// Marker for messages from the page to wviewer.
 const LINK_PREFIX: &str = "wviewer-link:";
 const SCROLL_PREFIX: &str = "wviewer-scroll:";
 
-/// WebView の外への通信を行き止まりにするプロキシ（このポートで待つものはふつうないので、すぐ失敗する）。
+/// Proxy that dead-ends the WebView's outside traffic (nothing normally listens on this port, so it fails at once).
 #[cfg_attr(any(not(feature = "html"), target_os = "linux"), allow(dead_code))]
 const NO_NETWORK_HOST: &str = "127.0.0.1";
 #[cfg_attr(any(not(feature = "html"), target_os = "linux"), allow(dead_code))]
 const NO_NETWORK_PORT: &str = "1";
 
-/// WebView のページの移動をどう扱うか。
+/// How to treat navigation in the WebView.
 #[derive(Debug, PartialEq)]
 #[cfg_attr(not(feature = "html"), allow(dead_code))]
 enum Navigation {
-    /// ページの中でクリックされたリンク（行き先の URL）
+    /// A link clicked in the page (destination URL)
     Link(String),
-    /// スクロール位置の知らせ
+    /// A scroll position report
     Scroll(Option<f32>),
-    /// そのまま移ってよい（手元のファイル、空のページ）
+    /// May go ahead (local files, the empty page)
     Allow,
-    /// 止める（Web など外への移動）
+    /// Stop it (navigation out, to the web and so on)
     Block,
 }
 
@@ -91,7 +91,7 @@ fn classify_navigation(url: &str) -> Navigation {
     }
 }
 
-/// %XX を戻す（UTF-8 として読めない分は置き換える）。
+/// Decode %XX (what is not valid UTF-8 is replaced).
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -113,7 +113,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Web のリンクなどを OS の既定のアプリ（ブラウザ）で開く。
+/// Open a web link or the like with the OS default app (the browser).
 pub fn open_external(url: &str) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     #[cfg(target_os = "windows")]
@@ -139,22 +139,22 @@ pub fn open_external(url: &str) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(|mut child| {
-            // 終わるのを待って片付ける（ゾンビを残さない）
+            // Wait for it to finish and clean up (leave no zombie)
             std::thread::spawn(move || child.wait());
         })
 }
 
-/// 見た目で表示する HTML か（拡張子で見る）。
+/// Whether the HTML is shown rendered (by extension).
 pub fn is_html(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml"))
 }
 
-/// Wayland の上で、HTML を見た目で表示するために X11（XWayland）で起動するか。
+/// Whether to start under X11 (XWayland) on Wayland, to show HTML rendered.
 ///
-/// Linux の WebKitGTK は Wayland の窓に埋め込めないため、XWayland があればそちらで起動する。
-/// 環境変数 WVIEWER_WAYLAND を設定すると Wayland のまま起動する（HTML は文字で表示する）。
+/// WebKitGTK on Linux cannot be embedded in a Wayland window, so start under XWayland if it is there.
+/// Setting the WVIEWER_WAYLAND environment variable starts on Wayland (HTML is shown as text).
 pub fn prefer_x11() -> bool {
     #[cfg(all(feature = "html", target_os = "linux"))]
     {
@@ -166,7 +166,7 @@ pub fn prefer_x11() -> bool {
     false
 }
 
-/// winit の X11 はキー配置に libxkbcommon-x11 を使い、ないと起動できない（panic する）。
+/// winit's X11 backend uses libxkbcommon-x11 for the keyboard layout and cannot start (panics) without it.
 #[cfg(all(feature = "html", target_os = "linux"))]
 fn has_xkbcommon_x11() -> bool {
     [c"libxkbcommon-x11.so.0", c"libxkbcommon-x11.so"]
@@ -180,13 +180,13 @@ fn has_xkbcommon_x11() -> bool {
         })
 }
 
-/// `set` は環境変数が空でなく設定されているか。
+/// `set` tells whether the environment variable is set and not empty.
 #[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
 fn wants_x11(set: impl Fn(&str) -> bool) -> bool {
     set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("WVIEWER_WAYLAND")
 }
 
-/// Wayland のまま起動していて HTML を埋め込めない時の説明。
+/// Explanation for when the app runs on Wayland and cannot embed HTML.
 #[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
 fn wayland_reason() -> String {
     if std::env::var_os("WVIEWER_WAYLAND").is_some_and(|v| !v.is_empty()) {
@@ -196,10 +196,10 @@ fn wayland_reason() -> String {
     }
 }
 
-/// ページの送り方。
+/// How to move through the page.
 #[derive(Clone, Copy)]
 pub enum Scroll {
-    /// 縦にこれだけ動かす（下が正）
+    /// Move this far vertically (positive is down)
     #[cfg_attr(not(feature = "html"), allow(dead_code))]
     By(f32),
     PageDown,
@@ -218,7 +218,7 @@ pub use stub::HtmlView;
 mod stub {
     use super::*;
 
-    /// html 機能を外してビルドした時の代わり。いつも文字で表示する。
+    /// Stand-in when built without the html feature. Always shows text.
     pub struct HtmlView {
         pub failed: Option<String>,
     }
@@ -267,7 +267,7 @@ mod imp {
     #[cfg(not(target_os = "linux"))]
     use wry::{DragDropEvent, PageLoadEvent, WebView, WebViewBuilder};
 
-    /// WebView にプロキシを設定できるか（macOS は 14 から。それより前に設定すると落ちる）。
+    /// Whether a proxy can be set on the WebView (macOS 14 and later; setting it earlier crashes).
     #[cfg(target_os = "macos")]
     fn proxy_supported() -> bool {
         std::process::Command::new("/usr/bin/sw_vers")
@@ -290,37 +290,37 @@ mod imp {
 
     pub struct HtmlView {
         webview: Option<WebView>,
-        /// WebView を作れなかった理由（作れないなら文字で表示する）
+        /// Why the WebView could not be created (text display is used if so)
         pub failed: Option<String>,
-        /// いま読み込んでいるファイル
+        /// File being loaded now
         shown: Option<PathBuf>,
         bounds: Option<(i32, i32, u32, u32)>,
         visible: bool,
-        /// いまのページを読み終えたか
+        /// Whether the current page has finished loading
         loaded: Arc<AtomicBool>,
-        /// ページを読み込んだので、キー入力を egui に戻す（WebKit は読み込むと入力を取る）
+        /// The page has loaded, so give key input back to egui (WebKit takes input when it loads)
         refocus: Arc<AtomicBool>,
-        /// 読み終えたら探す語と、その何番目か
+        /// Term to search for once loaded, and which occurrence
         pending_find: Option<(String, usize)>,
-        /// WebView の上に落とされたファイル
+        /// File dropped onto the WebView
         dropped: Rc<RefCell<Vec<PathBuf>>>,
-        /// クリックされたリンクの URL
+        /// URL of a clicked link
         links: Rc<RefCell<Vec<String>>>,
-        /// ページから知らされた縦のスクロール量
+        /// Vertical scroll amount reported by the page
         page_y: Rc<std::cell::Cell<Option<f32>>>,
-        /// 読み終えたら戻す縦のスクロール量（前に読んでいた位置）
+        /// Vertical scroll amount to restore once loaded (the earlier reading position)
         restore_y: Option<(PathBuf, f32)>,
-        /// ページを読み終えたので、リンクを横取りするスクリプトを入れる
+        /// The page has loaded, so inject the script that intercepts links
         inject: Arc<AtomicBool>,
-        /// 次に開く時に `#` の後ろに付けるもの（リンクの行き先）
+        /// What to append after `#` next time it opens (the link destination)
         fragment: Option<(PathBuf, String)>,
         #[cfg(target_os = "linux")]
         pump: Option<webkit::pump::Pump>,
-        /// eframe のウィンドウ（X11）と、入力を戻すための接続
-        /// WebView に届いたキーのうち egui に回すもの（X11 ではポインタの下の子ウィンドウにキーが届く）
+        /// eframe's window (X11) and the connection used to take input back
+        /// Keys that reached the WebView and go on to egui (on X11 keys go to the child window under the pointer)
         #[cfg(target_os = "linux")]
         keys: Rc<RefCell<Vec<egui::Event>>>,
-        /// WebView をクリックしてキー入力を渡したか
+        /// Whether the WebView was clicked and given key input
         #[cfg(target_os = "linux")]
         web_has_keys: Rc<std::cell::Cell<bool>>,
         #[cfg(target_os = "linux")]
@@ -359,7 +359,7 @@ mod imp {
             }
         }
 
-        /// `path` を `rect`（egui の座標）に表示する。
+        /// Show `path` at `rect` (egui coordinates).
         pub fn show(
             &mut self,
             frame: &eframe::Frame,
@@ -458,13 +458,13 @@ mod imp {
                         loaded.store(true, Ordering::Relaxed);
                         inject.store(true, Ordering::Relaxed);
                     }
-                    // 一覧を j/k で送っている途中で HTML を開いても、キーが egui に届くように
+                    // So that keys reach egui even when HTML opens while moving through the list with j/k
                     refocus.store(true, Ordering::Relaxed);
                     ctx_load.request_repaint();
                 }),
                 on_key: linux_keys::forward(ctx, &self.keys, &self.web_has_keys),
                 on_button_press: Box::new(move || has.set(true)),
-                // WebView の上に落とされたファイルは、ページの移動ではなく wviewer で開く
+                // A file dropped onto the WebView is opened in wviewer, not navigated to
                 on_drop: Box::new(move |paths| {
                     dropped.borrow_mut().extend(paths);
                     ctx_drop.request_repaint();
@@ -507,11 +507,11 @@ mod imp {
                         loaded.store(true, Ordering::Relaxed);
                         inject.store(true, Ordering::Relaxed);
                     }
-                    // 一覧を j/k で送っている途中で HTML を開いても、キーが egui に届くように
+                    // So that keys reach egui even when HTML opens while moving through the list with j/k
                     refocus.store(true, Ordering::Relaxed);
                     ctx_load.request_repaint();
                 })
-                // WebView の上に落とされたファイルは、ページの移動ではなく wviewer で開く
+                // A file dropped onto the WebView is opened in wviewer, not navigated to
                 .with_drag_drop_handler(move |event| {
                     if let DragDropEvent::Drop { paths, .. } = event {
                         dropped.borrow_mut().extend(paths);
@@ -519,15 +519,15 @@ mod imp {
                     }
                     true
                 })
-                // クリックされたリンクは、ページを移らずに wviewer で開く
+                // A clicked link is opened in wviewer without the page navigating
                 .with_ipc_handler(move |req| {
                     navigate(req.body(), false, &links_ipc, &page_y_ipc, &ctx_ipc);
                 })
-                // ページの移動は手元のファイルの中だけ。外へのリンクは知らせとして受け取る
+                // Navigation only within local files. Links out are received as messages
                 .with_navigation_handler(move |url| {
                     !navigate(&url, false, &links, &page_y, &ctx_link)
                 })
-                // ページの中身は動かさない・新しいウィンドウを開かない・ダウンロードしない・外と通信しない
+                // Page contents do not run, no new windows open, no downloads, no outside traffic
                 .with_javascript_disabled()
                 .with_devtools(false)
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -536,13 +536,13 @@ mod imp {
                 .map_err(|e| format!("WebView を作れません: {e}"))
         }
 
-        /// WebView に届いたキーを egui の入力に足す。
+        /// Add keys that reached the WebView to egui's input.
         pub fn take_keys(&mut self, _raw: &mut egui::RawInput) {
             #[cfg(target_os = "linux")]
             _raw.events.append(&mut self.keys.borrow_mut());
         }
 
-        /// ページはそのままにして、一時的に隠す（egui のポップアップを WebView の下に隠さないため）。
+        /// Hide it for now, keeping the page (so egui popups are not hidden under the WebView).
         pub fn conceal(&mut self) {
             if self.visible
                 && let Some(w) = &self.webview
@@ -557,14 +557,14 @@ mod imp {
                 && let Some(w) = &self.webview
             {
                 set_visible(w, false);
-                // 次に別の HTML を出す時に前のページが一瞬見えないよう、空にしておく
+                // Empty it, so the previous page does not flash when the next HTML is shown
                 load_url(w, "about:blank");
                 self.shown = None;
                 self.visible = false;
             }
         }
 
-        /// ページ内で語を探して選ぶ。
+        /// Find a term in the page and select it.
         pub fn find(&mut self, query: &str, forward: bool) {
             if query.is_empty() {
                 return;
@@ -576,7 +576,7 @@ mod imp {
             ));
         }
 
-        /// ページを読み終えたら（読み終えていればすぐ）、語の `nth` 番目（0 から）を探す。
+        /// Once the page has loaded (at once if it already has), find occurrence `nth` (from 0) of the term.
         pub fn find_after_load(&mut self, query: &str, nth: usize) {
             self.pending_find = Some((query.to_owned(), nth));
         }
@@ -595,7 +595,7 @@ mod imp {
             });
         }
 
-        /// キー入力を egui に戻す（WebView をクリックした後で一覧などを操作する時）。
+        /// Give key input back to egui (when using the list and so on after clicking the WebView).
         pub fn focus_parent(&self) {
             if self.visible {
                 self.give_focus_back();
@@ -605,11 +605,11 @@ mod imp {
         fn give_focus_back(&self) {
             #[cfg(target_os = "linux")]
             self.web_has_keys.set(false);
-            // Linux は X11 で eframe のウィンドウに入力を移す
+            // On Linux, move input to eframe's window with X11
             #[cfg(target_os = "linux")]
             if let Some((xlib, display, window)) = &self.x11_focus {
                 unsafe {
-                    // 入力が WebView（eframe のウィンドウの中）にある時だけ戻す。ほかのアプリからは取らない
+                    // Only take it back when input is in the WebView (inside eframe's window). Never from other apps
                     if x11_focus_inside(xlib, *display, *window) {
                         (xlib.XSetInputFocus)(
                             *display,
@@ -627,13 +627,13 @@ mod imp {
             }
         }
 
-        /// クリックされたリンクの URL。
+        /// URL of a clicked link.
         pub fn take_links(&mut self) -> Vec<String> {
             std::mem::take(&mut *self.links.borrow_mut())
         }
 
-        /// `path` を次に表示する時に、ページの中の `fragment`（id）の場所を出す。
-        /// いま表示しているページなら、すぐに移る。
+        /// Next time `path` is shown, show the place of `fragment` (an id) in the page.
+        /// If that page is being shown now, go there at once.
         pub fn open_fragment(&mut self, path: &Path, fragment: String) {
             if self.shown.as_deref() == Some(path) {
                 self.eval(&format!("location.hash = {}", js_string(&fragment)));
@@ -642,8 +642,8 @@ mod imp {
             }
         }
 
-        /// `path` を次に読み終えたら、縦のスクロール量 `y` の位置へ戻す。
-        /// `#` 付きのリンクで開く時は、そちらを優先する。
+        /// Next time `path` finishes loading, go back to vertical scroll amount `y`.
+        /// When opened from a link with `#`, that takes precedence.
         pub fn restore_scroll(&mut self, path: &Path, y: f32) {
             if self.fragment.as_ref().is_some_and(|(p, _)| p == path) {
                 return;
@@ -651,7 +651,7 @@ mod imp {
             self.restore_y = Some((path.to_path_buf(), y));
         }
 
-        /// `path` を表示していれば、その縦のスクロール量。
+        /// Vertical scroll amount of `path`, if it is being shown.
         pub fn scroll_y(&self, path: &Path) -> Option<f32> {
             if self.shown.as_deref() != Some(path) {
                 return None;
@@ -671,7 +671,7 @@ mod imp {
             }
         }
 
-        /// 描画の終わりに呼ぶ。読み終えた後の検索をし、Linux では GTK のイベントを処理する。
+        /// Called at the end of drawing. Runs the search waiting for the load, and on Linux handles GTK events.
         pub fn end_frame(&mut self) {
             if self.refocus.swap(false, Ordering::Relaxed) {
                 self.give_focus_back();
@@ -702,14 +702,14 @@ mod imp {
         }
     }
 
-    /// X11 では、ポインタが WebView の上にあるとキーが WebView に届く。
-    /// WebView をクリックするまでは、それを egui に回して一覧などの操作に使う。
+    /// On X11, keys go to the WebView while the pointer is over it.
+    /// Until the WebView is clicked, they are passed on to egui for the list and other actions.
     #[cfg(target_os = "linux")]
     mod linux_keys {
         use super::*;
         use crate::gui::webkit::Key;
 
-        /// WebView に届いたキーを `keys` に入れる関数。ページをクリックした後はページに任せる。
+        /// Function that puts keys that reached the WebView into `keys`. Once the page is clicked, the page handles them.
         pub fn forward(
             ctx: &egui::Context,
             keys: &Rc<RefCell<Vec<egui::Event>>>,
@@ -752,7 +752,7 @@ mod imp {
             })
         }
 
-        /// GDK のキーの名前を egui のキーにする。
+        /// Turn a GDK key name into an egui key.
         pub(super) fn egui_key(name: &str) -> Option<egui::Key> {
             let name = match name {
                 "Return" | "KP_Enter" => "Enter",
@@ -773,7 +773,7 @@ mod imp {
         }
     }
 
-    /// X11 の入力が `window` の子孫（`window` そのものは除く）にあるか。
+    /// Whether X11 input is in a descendant of `window` (not `window` itself).
     #[cfg(target_os = "linux")]
     unsafe fn x11_focus_inside(
         xlib: &x11_dl::xlib::Xlib,
@@ -811,7 +811,7 @@ mod imp {
         }
     }
 
-    // WebView の操作（Linux は webkit、ほかは wry）
+    // WebView operations (webkit on Linux, wry elsewhere)
 
     #[cfg(target_os = "linux")]
     fn load_url(w: &WebView, url: &str) {
@@ -856,13 +856,13 @@ mod imp {
         }
     }
 
-    /// ページを読み終えたら入れるスクリプト。
+    /// Script injected once the page has loaded.
     ///
-    /// - リンクのクリックを横取りして、行き先を wviewer に渡す。同じページの中（`#` だけが違う）は
-    ///   そのまま動かし、ページ自身が処理したクリックは触らない。
-    /// - スクロールが止まったら、その位置を知らせる（次に開いた時に続きから見せるため）。
+    /// - Intercepts link clicks and passes the destination to wviewer. Within the same page (only `#` differs)
+    ///   it lets them go, and clicks the page handled itself are left alone.
+    /// - When scrolling stops, reports the position (to continue from there next time).
     ///
-    /// wry（Windows / macOS）は IPC で、Linux は `wviewer-…:` への移動を止めて受け取る。
+    /// wry (Windows / macOS) uses IPC; on Linux navigation to `wviewer-…:` is stopped and received.
     const PAGE_JS: &str = r#"(function () {
   if (window.__wviewer) return;
   window.__wviewer = true;
@@ -892,10 +892,10 @@ mod imp {
   }, { passive: true });
 })();"#;
 
-    /// ページが移ろうとした時（ページからの知らせも、`wviewer-…:` への移動で届く）。止めるなら true。
+    /// When the page tries to navigate (messages from the page also arrive as navigation to `wviewer-…:`). true to stop it.
     ///
-    /// 移ってよいのは手元のファイル（`file:`）と空のページだけ。外へ移ろうとしたら止め、
-    /// 利用者がクリックした移動（`user`）なら行き先をリンクとして渡す（開く前に確かめる）。
+    /// Only local files (`file:`) and the empty page may be navigated to. Navigation out is stopped, and
+    /// if the user clicked it (`user`), the destination is passed on as a link (checked before opening).
     fn navigate(
         url: &str,
         user: bool,
@@ -924,7 +924,7 @@ mod imp {
         }
     }
 
-    /// URL の `#` の後ろに置けるようにする。
+    /// Make it safe to put after `#` in a URL.
     fn fragment_escape(f: &str) -> String {
         let mut out = String::new();
         for b in f.bytes() {
@@ -937,11 +937,11 @@ mod imp {
         out
     }
 
-    /// ファイルを開く URL（相対パスの画像や CSS も読めるよう、文字列ではなくファイルとして開く）。
+    /// URL that opens the file (opened as a file, not a string, so relative images and CSS load too).
     pub(super) fn file_url(path: &Path) -> String {
         let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let mut s = abs.to_string_lossy().replace('\\', "/");
-        // Windows の \\?\C:\... の形
+        // The Windows \\?\C:\... form
         if let Some(rest) = s.strip_prefix("//?/") {
             s = rest.to_owned();
         }
@@ -959,7 +959,7 @@ mod imp {
         url
     }
 
-    /// JavaScript の文字列リテラル。
+    /// A JavaScript string literal.
     pub(super) fn js_string(s: &str) -> String {
         let mut out = String::from("\"");
         for c in s.chars() {

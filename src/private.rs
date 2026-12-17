@@ -1,19 +1,19 @@
-//! 自分だけの設定・状態ファイル（`config.toml`、`positions.tsv`）の読み書き。
+//! Reading and writing private config and state files (`config.toml`, `positions.tsv`).
 //!
-//! - 読む大きさに上限を付ける（とても大きなファイルで固まらない）。
-//! - 設定ファイルは、ほかの利用者が書き換えられるなら使わない（OpenSSH と同じ考え方。wfiler の `trust.rs`）。
-//!   ファイルとその上のフォルダが、自分か root の持ち物で、ほかの人が書けないこと。
-//!   スティッキービットのあるフォルダ（/tmp など）は、ほかの人が中のものを差し替えられないのでよい。
-//! - 書く時は、自分だけが読み書きできるようにする（Unix はファイル 0600、新しく作るフォルダ 0700）。
-//!   読んだ文書の場所が、ほかの利用者に見えないように。
+//! - Reads are size-limited (no hang on huge files).
+//! - A config file that other users can modify is not used (same idea as OpenSSH; wfiler's `trust.rs`).
+//!   The file and the folders above it must belong to us or root, and not be writable by others.
+//!   Folders with the sticky bit (/tmp and so on) are fine, as others cannot replace what is inside.
+//! - Files are written readable and writable by the owner only (on Unix, files 0600, new folders 0700),
+//!   so other users cannot see where the documents read are.
 
 use std::io::{self, Read};
 use std::path::Path;
 
-/// 設定・状態ファイルを読む大きさの上限。
+/// Maximum size read for config and state files.
 pub const MAX_SIZE: u64 = 1 << 20;
 
-/// `path` を `MAX_SIZE` まで読む。大きすぎればエラー。
+/// Read `path` up to `MAX_SIZE`. Error if it is too large.
 pub fn read(path: &Path) -> io::Result<String> {
     let file = std::fs::File::open(path)?;
     let mut buf = Vec::new();
@@ -27,8 +27,8 @@ pub fn read(path: &Path) -> io::Result<String> {
     String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-/// `path` に `text` を書く。書きかけのファイルを残さないよう別名で書いてから置き換え、
-/// 自分だけが読み書きできるようにする。
+/// Write `text` to `path`. Written under another name and then swapped in, so no half-written file is left,
+/// and made readable and writable by the owner only.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -54,7 +54,7 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
     result
 }
 
-/// `path`（とその上のフォルダ）をほかの利用者が書き換えられるなら、その説明を返す。
+/// If other users can modify `path` (or the folders above it), return an explanation.
 #[cfg(unix)]
 pub fn untrusted(path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
@@ -65,7 +65,7 @@ pub fn untrusted(path: &Path) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
     let mut dirs = std::collections::BTreeSet::new();
     dirs.extend(real.ancestors().skip(1).map(Path::to_path_buf));
-    // リンクでたどった先だけでなく、たどる前のフォルダも見る
+    // Check the folders before following links, not only where links lead
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
         && let Ok(parent) = std::fs::canonicalize(parent)
     {
@@ -81,7 +81,7 @@ pub fn untrusted(path: &Path) -> Option<String> {
     None
 }
 
-/// Windows ではまだ確かめない（docs/DESIGN.md の「意図した限界」）。
+/// Not checked on Windows yet ("Intended limits" in docs/DESIGN.md).
 #[cfg(not(unix))]
 pub fn untrusted(_path: &Path) -> Option<String> {
     None
@@ -101,14 +101,14 @@ fn judge(uid: u32, gid: u32, mode: u32, is_dir: bool, me: Me) -> Option<String> 
             "の持ち主が別の利用者（uid {uid}）です（sudo chown $USER で直せます）"
         ));
     }
-    // スティッキービットのあるフォルダ（/tmp）は、ほかの人が中のものを消したり差し替えたりできない
+    // In folders with the sticky bit (/tmp) others cannot remove or replace what is inside
     if is_dir && mode & 0o1000 != 0 {
         return None;
     }
     if mode & 0o002 != 0 {
         return Some("はほかの利用者も書き換えられます（chmod o-w で直せます）".into());
     }
-    // 自分だけのグループ（ユーザー名と同じグループ）なら、グループに書けてもよい
+    // A private group (the group named after the user) may have write access
     let private_group = gid == me.gid && gid == me.uid;
     if mode & 0o020 != 0 && !private_group {
         return Some(format!(
@@ -160,12 +160,12 @@ mod tests {
         };
         assert!(judge(1000, 1000, 0o100644, false, me).is_none());
         assert!(judge(0, 0, 0o040755, true, me).is_none());
-        // 自分だけのグループならグループに書けてもよい
+        // A private group may have write access
         assert!(judge(1000, 1000, 0o100664, false, me).is_none());
         assert!(judge(1000, 100, 0o100664, false, me).is_some());
         assert!(judge(1000, 1000, 0o100666, false, me).is_some());
         assert!(judge(1001, 1001, 0o100644, false, me).is_some());
-        // /tmp（スティッキー）はよい
+        // /tmp (sticky) is fine
         assert!(judge(0, 0, 0o041777, true, me).is_none());
         assert!(judge(0, 0, 0o040777, true, me).is_some());
     }

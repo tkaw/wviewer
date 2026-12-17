@@ -1,14 +1,14 @@
-//! ソースコードの色付け（syntect）。
+//! Source code coloring (syntect).
 //!
-//! - 言語の定義は、よく使う言語だけを選んで `assets/syntaxes.packdump` に入れて埋め込む
-//!   （syntect の既定の 75 言語では 370 KB、選んだもので 160 KB。作り方は scripts/gen-syntaxes）。
-//! - 色を付けるのは画面に見えている行だけ。ただし行の色は前の行からの続き（複数行のコメントや文字列）で
-//!   決まるので、裏のスレッドがファイルの頭から読み進め、`BLOCK` 行ごとの読み取りの状態を残していく。
-//!   見えている行は、その手前の状態から読み直して色を決める。裏で読み終える前の所は色なしで見せる。
-//! - 大きすぎるファイル（`MAX_BYTES` 超）や、1行が長すぎるファイル（圧縮された JS など）には色を付けない。
-//!   正規表現の照合が遅い（1 秒に 0.5 MB ほど）ので、画面が固まらないようにするため。
+//! - Only commonly used languages are chosen and embedded, in `assets/syntaxes.packdump`
+//!   (syntect's default 75 languages take 370 KB, the chosen ones 160 KB; see scripts/gen-syntaxes for how they are built).
+//! - Only lines visible on screen are colored. But a line's colors depend on what carries over from earlier lines
+//!   (multi-line comments and strings), so a background thread reads from the top of the file and keeps the parse state every `BLOCK` lines.
+//!   Visible lines are parsed again from the state before them to get their colors. Parts not yet read in the background are shown uncolored.
+//! - Files that are too large (over `MAX_BYTES`) or have overly long lines (minified JS and so on) are not colored.
+//!   Regex matching is slow (about 0.5 MB a second), and this keeps the screen from freezing.
 //!
-//! 色の種類（`Class`）だけを決め、実際の色は TUI（設定の [colors]）と GUI（明暗のテーマ）が決める。
+//! Only the kind of color (`Class`) is decided here; the TUI ([colors] in the config) and the GUI (light/dark theme) pick the actual colors.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,37 +16,37 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
-/// 埋め込む言語の定義（scripts/gen-syntaxes で作る）。
+/// Embedded language definitions (built with scripts/gen-syntaxes).
 static PACKDUMP: &[u8] = include_bytes!("../assets/syntaxes.packdump");
 
-/// これより大きなファイルには色を付けない。
+/// Files larger than this are not colored.
 pub const MAX_BYTES: usize = 2 << 20;
-/// 1行がこれより長い行のあるファイルには色を付けない。
+/// Files with a line longer than this are not colored.
 pub const MAX_LINE: usize = 10_000;
-/// 読み取りの状態を残す間隔（行）。見えている行の色は、手前の状態からこの行数以内を読み直して決める。
+/// Interval (lines) at which parse state is kept. Visible lines are colored by reparsing at most this many lines from the state before them.
 const BLOCK: usize = 64;
-/// 色を決めた行を、ブロック単位でいくつまで取っておくか（画面数枚分）。
+/// How many colored blocks to keep (a few screens' worth).
 const CACHE_BLOCKS: usize = 16;
-/// 裏で読むのにこれより時間のかかったブロックは、画面の側で読み直さずに色なしで見せる
-/// （正規表現の後戻りが多くなるよう細工した行で、画面が固まらないように）。
+/// Blocks that took longer than this to read in the background are shown uncolored instead of being reparsed for the screen
+/// (so lines crafted to make regexes backtrack a lot cannot freeze the screen).
 const SLOW_BLOCK: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// 色の種類。
+/// Kinds of color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     Comment,
     String,
-    /// 数・true/false・エスケープ文字など
+    /// Numbers, true/false, escape characters and so on
     Constant,
     Keyword,
     Type,
-    /// 関数名、属性名、設定のキー
+    /// Function names, attribute names, config keys
     Function,
-    /// HTML/XML のタグ、TOML の表の見出し
+    /// HTML/XML tags, TOML table headers
     Tag,
-    /// 差分の追加行
+    /// Added lines of a diff
     Inserted,
-    /// 差分の削除行
+    /// Deleted lines of a diff
     Deleted,
 }
 
@@ -64,7 +64,7 @@ impl Class {
     ];
 }
 
-/// 行の中の、色を付ける範囲（バイト位置）。
+/// Range within a line to color (byte positions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
@@ -72,8 +72,8 @@ pub struct Span {
     pub class: Class,
 }
 
-/// スコープ名の頭と色の種類。内側のスコープから順に、最初に当てはまったもので決める。
-/// None は「色を付けない」（`keyword.operator` の `=` や `+` まで色を付けると読みにくい）。
+/// Scope name prefixes and color kinds. Decided by the first match, from the innermost scope out.
+/// None means "no color" (coloring even the `=` and `+` of `keyword.operator` is hard to read).
 const RULES: &[(&str, Option<Class>)] = &[
     ("comment", Some(Class::Comment)),
     ("constant.character.escape", Some(Class::Constant)),
@@ -82,8 +82,8 @@ const RULES: &[(&str, Option<Class>)] = &[
     ("keyword.operator.word", Some(Class::Keyword)),
     ("keyword.operator", None),
     ("keyword", Some(Class::Keyword)),
-    // storage.type は宣言の語（fn・def・class・let）と組み込みの型（int・i32）の両方に使われるので、
-    // 予約語の色にそろえる。型の色は型の名前（entity.name.type・support.type）に付ける
+    // storage.type is used both for declaration words (fn, def, class, let) and built-in types (int, i32),
+    // so it gets the keyword color. The type color goes on type names (entity.name.type, support.type)
     ("storage", Some(Class::Keyword)),
     ("entity.name.function", Some(Class::Function)),
     ("entity.name.tag", Some(Class::Tag)),
@@ -123,7 +123,7 @@ fn rules() -> &'static [(Scope, Option<Class>)] {
     })
 }
 
-/// スコープの積み重なりから色を決める。
+/// Decide the color from the scope stack.
 fn classify(stack: &[Scope]) -> Option<Class> {
     let rules = rules();
     for scope in stack.iter().rev() {
@@ -134,7 +134,7 @@ fn classify(stack: &[Scope]) -> Option<Class> {
     None
 }
 
-/// ファイル名（と先頭の行）から言語を選ぶ。色を付けない（知らない言語・ただの文章）なら None。
+/// Pick a language from the file name (and first line). None for no coloring (unknown language, plain prose).
 pub fn language(path: &Path, first_line: &str) -> Option<&'static SyntaxReference> {
     let set = syntaxes();
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -150,36 +150,36 @@ pub fn language(path: &Path, first_line: &str) -> Option<&'static SyntaxReferenc
     found.filter(|s| s.name != "Plain Text")
 }
 
-/// 読み取りの状態（その行を読む前）。
+/// Parse state (before reading that line).
 #[derive(Clone)]
 struct Checkpoint {
     parse: ParseState,
     scopes: ScopeStack,
 }
 
-/// 裏のスレッドと分け合うもの。
+/// Shared with the background thread.
 struct Shared {
-    /// 選んだ言語（裏のスレッドが決める）
+    /// Chosen language (decided by the background thread)
     syntax: OnceLock<&'static SyntaxReference>,
-    /// `BLOCK` 行ごとの状態。`checkpoints[b]` は `b * BLOCK` 行目を読む前
+    /// State every `BLOCK` lines. `checkpoints[b]` is before line `b * BLOCK`
     checkpoints: Mutex<Vec<Checkpoint>>,
-    /// 言語が分からなかった、または読み取りに失敗した（そこから先は色を付けない）
+    /// The language was unknown or parsing failed (nothing colored from there on)
     failed: AtomicBool,
-    /// 最後まで読んだ
+    /// Read to the end
     done: AtomicBool,
-    /// 読むのに時間のかかったブロック
+    /// Blocks that took long to read
     slow: Mutex<Vec<usize>>,
-    /// 表示を切り替えたので、読むのをやめる
+    /// The display changed, so stop reading
     stop: AtomicBool,
 }
 
-/// 1つのファイルの色付け。
+/// Coloring of one file.
 pub struct Highlighter {
     lines: usize,
     shared: Arc<Shared>,
-    /// 色を決めたブロック（ブロック番号、各行の範囲）。新しいものほど後ろ
+    /// Colored blocks (block number, ranges per line). Newest last
     cache: Vec<(usize, Vec<Vec<Span>>)>,
-    /// 裏で読み終えておらず、色なしで見せたブロックのうち最初のもの
+    /// First of the blocks shown uncolored because the background had not read them yet
     waiting: Option<usize>,
 }
 
@@ -190,9 +190,9 @@ impl Drop for Highlighter {
 }
 
 impl Highlighter {
-    /// `path` の言語で色付けを始める。`lines` は表示する行（改行なし）。
-    /// 大きすぎる、長すぎる行がある時は None。言語は裏のスレッドで選ぶ（言語の定義を広げるのに
-    /// 数 ms かかるので、画面を待たせない）。言語が分からなければ、色を付けないまま終わる。
+    /// Start coloring in the language of `path`. `lines` are the display lines (without line breaks).
+    /// None if it is too large or has overly long lines. The language is chosen on the background thread (expanding
+    /// the language definitions takes a few ms, so the screen is not kept waiting). If the language is unknown, it ends without coloring.
     pub fn new<'a>(path: &Path, lines: impl ExactSizeIterator<Item = &'a str>) -> Option<Self> {
         let count = lines.len();
         let mut text = String::new();
@@ -236,13 +236,13 @@ impl Highlighter {
         })
     }
 
-    /// 言語の名前。まだ選んでいない、または分からなければ None。
+    /// Name of the language. None if not chosen yet or unknown.
     pub fn name(&self) -> Option<&'static str> {
         self.shared.syntax.get().map(|s| s.name.as_str())
     }
 
-    /// `i` 行目の色の範囲。`line` で表示中の行を受け取る（`new` に渡したものと同じ並び）。
-    /// 裏でまだそこまで読めていなければ None（後で `ready` が true になる）。
+    /// Color ranges of line `i`. `line` provides the display lines (same order as passed to `new`).
+    /// None if the background has not read that far yet (`ready` turns true later).
     pub fn line<'s, 'l>(
         &'s mut self,
         i: usize,
@@ -271,7 +271,7 @@ impl Highlighter {
         self.cache[pos].1.get(i % BLOCK).map(Vec::as_slice)
     }
 
-    /// 色なしで見せた所が、裏で読めて色を付けられるようになったか。
+    /// Whether parts shown uncolored have been read in the background and can now be colored.
     pub fn ready(&self) -> bool {
         self.waiting.is_some_and(|w| {
             self.shared.failed.load(Ordering::Relaxed)
@@ -284,17 +284,17 @@ impl Highlighter {
         })
     }
 
-    /// 裏で読み進めるのを待っているか。
+    /// Whether we are waiting for the background to read further.
     pub fn waiting(&self) -> bool {
         self.waiting.is_some() && !self.shared.failed.load(Ordering::Relaxed)
     }
 
-    /// 色なしで見せた所をもう一度描く時に呼ぶ（次の描画で改めて確かめる）。
+    /// Called when drawing parts shown uncolored again (checked afresh on the next draw).
     pub fn clear_waiting(&mut self) {
         self.waiting = None;
     }
 
-    /// ブロック `block` の各行の色を決める。
+    /// Decide the colors of each line of block `block`.
     fn compute<'l>(
         &self,
         block: usize,
@@ -302,9 +302,9 @@ impl Highlighter {
     ) -> Option<Vec<Vec<Span>>> {
         let mut cp = {
             let checkpoints = self.shared.checkpoints.lock().ok()?;
-            // 裏のスレッドがこのブロックを読み終えてから使う。言語の正規表現は初めて使う時に
-            // 組み立てられ（Rust で 0.1 秒ほど）、ここで組み立てると画面が待たされる。
-            // 裏で読み終えた所なら、その行に要る正規表現はもう組み立ててある
+            // Used only after the background thread has read this block. A language's regexes are compiled
+            // the first time they are used (about 0.1 s in Rust), and compiling here would keep the screen waiting.
+            // Where the background has read, the regexes those lines need are already compiled
             let scanned = checkpoints.len() > block + 1 || self.shared.done.load(Ordering::Relaxed);
             if !scanned {
                 return None;
@@ -330,9 +330,9 @@ impl Highlighter {
     }
 }
 
-/// 1行を読み、色の範囲を返す。状態 `cp` は次の行の前まで進む。
+/// Read one line and return its color ranges. State `cp` advances to before the next line.
 fn parse_line(cp: &mut Checkpoint, text: &str, buf: &mut String) -> Option<Vec<Span>> {
-    // 言語の定義は行末の改行込みで書かれている
+    // Language definitions are written to include the trailing line break
     buf.clear();
     buf.push_str(text);
     buf.push('\n');
@@ -363,7 +363,7 @@ fn parse_line(cp: &mut Checkpoint, text: &str, buf: &mut String) -> Option<Vec<S
     Some(spans)
 }
 
-/// 裏のスレッド: 頭から読み、`BLOCK` 行ごとに状態を残す。
+/// Background thread: read from the top and keep the state every `BLOCK` lines.
 fn scan(syntax: &SyntaxReference, text: &str, shared: &Shared) {
     let mut cp = Checkpoint {
         parse: ParseState::new(syntax),
@@ -371,7 +371,7 @@ fn scan(syntax: &SyntaxReference, text: &str, shared: &Shared) {
     };
     let mut buf = String::new();
     let mut started = std::time::Instant::now();
-    // いまのブロックの始まりの状態と行（遅かった時に測り直すため）
+    // State and line at the start of the current block (to measure again if it was slow)
     let mut block_start = cp.clone();
     let mut block_lines: Vec<&str> = Vec::with_capacity(BLOCK);
     for (i, line) in text.split('\n').enumerate() {
@@ -401,9 +401,9 @@ fn scan(syntax: &SyntaxReference, text: &str, shared: &Shared) {
     shared.done.store(true, Ordering::Relaxed);
 }
 
-/// 読むのに時間のかかったブロックを覚える。初めて出てきた書き方の正規表現を組み立てる時間
-/// （言語によって 0.1 秒を超える）で遅かっただけのこともあるので、もう一度読んで測り直し、
-/// それでも遅い時だけ覚える。
+/// Remember blocks that took long to read. It may only have been the time to compile regexes for a construct seen
+/// for the first time (over 0.1 s for some languages), so read and measure again,
+/// and remember it only if it is still slow.
 fn check_slow(
     block: usize,
     started: std::time::Instant,
@@ -429,8 +429,8 @@ fn check_slow(
     }
 }
 
-/// 行を、色の範囲と検索の一致（バイト位置、重ならず昇順）で区切る。
-/// 戻り値は（始まり, 終わり, 色, 一致の中か）の並びで、行全体を覆う。
+/// Split a line by color ranges and search matches (byte positions, non-overlapping, ascending).
+/// Returns a list of (start, end, color, inside a match) covering the whole line.
 pub fn segments(
     len: usize,
     spans: &[Span],
@@ -473,7 +473,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// 裏の読み取りが終わるまで待って、各行の色を返す。
+    /// Wait for the background parse to finish and return the colors of each line.
     fn highlight(name: &str, text: &str) -> Vec<Vec<(String, Class)>> {
         let lines: Vec<&str> = text.lines().collect();
         let mut h = Highlighter::new(Path::new(name), lines.iter().copied()).expect(name);
@@ -512,7 +512,7 @@ mod tests {
         assert!(has(&out[1], "main", Class::Function));
         assert!(has(&out[2], "let", Class::Keyword));
         assert!(has(&out[2], "文字列", Class::String));
-        // 前の行から続くコメント
+        // Comment continuing from an earlier line
         assert!(has(&out[3], "コメント */", Class::Comment));
         assert!(has(&out[3], "42", Class::Constant));
     }
@@ -562,7 +562,7 @@ mod tests {
         let lines = ["ただの文章", "two"];
         let mut h = Highlighter::new(Path::new("notes.txt"), lines.into_iter()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        // 言語が分からないと分かるまでは待ち、分かったら待たない
+        // Wait until we know the language is unknown, and do not wait once known
         while !h.shared.failed.load(Ordering::Relaxed) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn far_lines_keep_state_from_earlier_blocks() {
-        // 長い文字列リテラルの途中（ブロックをまたぐ）も文字列の色になる
+        // The middle of a long string literal (spanning blocks) also gets the string color
         let mut text = String::from("s = \"\"\"\n");
         for i in 0..BLOCK * 3 {
             text.push_str(&format!("line {i}\n"));

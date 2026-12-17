@@ -1,4 +1,4 @@
-//! Markdown のローダー。見出し・段落・リスト・表・コード・引用を共通モデルに変換する。
+//! Markdown loader. Turns headings, paragraphs, lists, tables, code and quotes into the common model.
 
 use std::path::Path;
 
@@ -42,16 +42,16 @@ pub fn parse(src: &str) -> Document {
 #[derive(Default)]
 struct Builder {
     blocks: Vec<Block>,
-    /// 組み立て中の文字列
+    /// Text being built
     text: String,
     heading: Option<u8>,
     in_code: bool,
     quote_depth: usize,
-    /// 入れ子のリスト。番号付きなら次の番号を持つ
+    /// Nested lists. Numbered ones carry the next number
     lists: Vec<Option<u64>>,
-    /// 外側のリストが閉じるまでためておく行
+    /// Lines held until the outer list closes
     list_lines: Vec<String>,
-    /// 次に出す項目の行頭記号
+    /// Bullet for the next item
     item_prefix: Option<String>,
     table: Option<Vec<Vec<String>>>,
     row: Vec<String>,
@@ -93,7 +93,7 @@ impl Builder {
                 self.quote_depth += 1;
             }
             Tag::List(start) => {
-                // 項目の途中で入れ子のリストが始まったら、それまでの文を先に出す
+                // When a nested list starts partway through an item, emit the text so far first
                 self.flush();
                 self.lists.push(start);
             }
@@ -163,7 +163,7 @@ impl Builder {
         }
     }
 
-    /// ためている文字列をブロックにする。
+    /// Turn the held text into a block.
     fn flush(&mut self) {
         if self.in_code || self.table.is_some() {
             return;
@@ -180,7 +180,7 @@ impl Builder {
         }
     }
 
-    /// 文章を出す。リストの中なら行頭記号を付けてためておく。
+    /// Emit text. Inside a list, add the bullet and hold it.
     fn push_text(&mut self, text: String) {
         if self.lists.is_empty() {
             self.push(Block::Paragraph(text));

@@ -1,23 +1,23 @@
-//! 細工したファイルで固まったり、メモリやディスクを使い切ったりしないための上限。
+//! Limits so that crafted files cannot hang the viewer or use up memory or disk.
 //!
-//! ファイルの中身は信用しない。ZIP は中に書かれた大きさで先に確かめ（zip 爆弾）、
-//! 読む時もその大きさまでしか読まない（書かれた大きさが嘘でも止まる）。
+//! File contents are not trusted. ZIPs are checked first against the sizes written inside (zip bombs),
+//! and reading stops at that size too (so it stops even if the written size is a lie).
 
 use std::io::{Read, Seek};
 use std::path::Path;
 
 use super::LoadError;
 
-/// 画像のファイルとして読む大きさの上限。
+/// Maximum size read as an image file.
 pub const MAX_IMAGE_FILE: u64 = 256 << 20;
-/// ZIP（Office 文書・EPUB）の中身を展開した時の合計の上限。
+/// Maximum total size of ZIP contents (Office documents, EPUB) when unpacked.
 pub const MAX_ZIP_TOTAL: u64 = 1 << 30;
-/// ZIP の中のファイルの数の上限。
+/// Maximum number of files in a ZIP.
 pub const MAX_ZIP_ENTRIES: usize = 50_000;
-/// ZIP の中の 1 つのファイル（XML・画像）を読む大きさの上限。
+/// Maximum size read for one file (XML, image) in a ZIP.
 pub const MAX_ZIP_PART: u64 = 256 << 20;
 
-/// ZIP の中のファイルの数と、展開した時の合計の大きさを確かめる。
+/// Check the number of files in a ZIP and their total unpacked size.
 pub fn check_zip(path: &Path) -> Result<(), LoadError> {
     let file = std::io::BufReader::new(std::fs::File::open(path)?);
     check_zip_reader(file, MAX_ZIP_TOTAL)
@@ -38,7 +38,7 @@ fn check_zip_reader<R: Read + Seek>(reader: R, max_total: u64) -> Result<(), Loa
     Ok(())
 }
 
-/// `r` を `limit` バイトまで読む。それより長ければエラー。
+/// Read `r` up to `limit` bytes. Error if it is longer.
 pub fn read_to_end_limited(r: impl Read, limit: u64, what: &str) -> Result<Vec<u8>, LoadError> {
     let mut buf = Vec::new();
     r.take(limit + 1)
@@ -83,7 +83,7 @@ mod tests {
     fn zip_bombs_are_refused() {
         let limit = 8 << 20;
         assert!(check_zip_reader(Cursor::new(zip_with(&[("a.xml", 10)])), limit).is_ok());
-        // 0 ばかりなので小さく縮むが、展開すると上限を超える
+        // All zeros, so it compresses small but goes over the limit when unpacked
         let bomb = zip_with(&[("a", 6 << 20), ("b", 6 << 20)]);
         assert!(bomb.len() < 1 << 20);
         assert!(check_zip_reader(Cursor::new(bomb), limit).is_err());
