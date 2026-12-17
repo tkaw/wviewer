@@ -286,9 +286,11 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 
 | Key | Action |
 | --- | --- |
-| `↑` / `↓` (`j` / `k`) | Move the selection in the file list (or search results) and open it |
-| `Enter` / `→` | Enter a directory |
-| `Backspace` / `←` | Go to the parent directory (from search results, back to the file list) |
+| `↑` / `↓` (`j` / `k`) | In the list, move the selection and open it; in the document, scroll one line |
+| `Tab` | Switch the keys between the list and the document (a click does too; the side that gets keys has a frame) |
+| `Enter` / `→` (`l`) | Enter a directory; for a file, open it and move to the document |
+| `Backspace` / `←` (`h`) | From the document, back to the list; from search results, back to the file list; from the file list, to the parent directory |
+| `v` | Hide / show the list on the left |
 | `Space` / `PageDown`, `Shift+Space` / `PageUp` | Scroll the preview one screen down / up |
 | `Home` / `End` (`g` / `G`) | Top / bottom |
 | `Ctrl+F` / `/` | Search in the document (`Enter` for next, `Shift+Enter` for previous) |
@@ -304,9 +306,10 @@ Start it with `wviewer --gui` (or `-g`). Loading and searching files work the sa
 | `R` / `Ctrl+R` / `F5` | Reload (`Ctrl+R` or `F5` in documents with an image) |
 | `Ctrl` + `+` / `-` | Larger / smaller text |
 | `?` / `F1` | Show the list of keys (also the `?` button at the top right) |
-| `Q` / `Ctrl+Q` | Quit |
+| `q` / `Ctrl+Q` | Quit |
+| `Esc` | Stop searching / close search results (the GUI does not quit on `Esc`) |
 
-Apart from horizontal scrolling (`scroll_right` / `scroll_left`), image rotation (`rotate_right` / `rotate_left`), bookmarks (`bookmarks`, `add_bookmark`, `bookmark_1` … `bookmark_9`) and help (`help`), the GUI keys cannot be changed in the config file yet.
+The named actions in this table (moving, search, pages, horizontal scrolling, image rotation, bookmarks, help, quit and so on) follow `[keys]` in the config file, as in the TUI. `W`, `P`, `+` / `-` / `0`, keys with `Ctrl`, `F3`, `F5` and `Shift+Space` are GUI-only and cannot be changed.
 
 ### Icon (Linux)
 

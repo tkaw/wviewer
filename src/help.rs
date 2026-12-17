@@ -1,7 +1,7 @@
 //! キー操作のヘルプ画面（`?` / F1）に出す一覧。
 //!
-//! 端末版は設定ファイルの [keys] で変えたキーをそのまま出す。GUI 版のキーは
-//! 画像の回転（とこのヘルプ）以外は決まっているので、ここに書いたものを出す。
+//! 端末版も GUI 版も、設定ファイルの [keys] で変えたキーをそのまま出す。
+//! GUI 版だけの操作（折り返し、PDF の拡大など）は決まったキーを出す。
 
 use crate::app::Key;
 use crate::config::KeyMap;
@@ -97,7 +97,7 @@ fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
 }
 
 /// 1〜9 番目のブックマークへ移るキー。既定のままなら「1〜9」とまとめる。
-fn go_bookmark_keys(keys: &KeyMap) -> String {
+pub fn go_bookmark_keys(keys: &KeyMap) -> String {
     let per: Vec<Vec<String>> = (1..=9).map(|n| keys.labels(Key::GoBookmark(n))).collect();
     let default = per
         .iter()
@@ -141,94 +141,102 @@ pub fn tui(keys: &KeyMap) -> Vec<Section> {
     sections
 }
 
-/// GUI 版のヘルプ。画像の回転とヘルプのキーだけは設定ファイルに従う。
+/// GUI 版のヘルプ。設定ファイルで名前の付いた操作は [keys] のキーを出し、GUI だけの操作を足す。
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn gui(keys: &KeyMap) -> Vec<Section> {
-    let help = join(&[keys_text(keys, Key::Help).as_str(), "Esc"]);
-    let rotate = |action| keys_text(keys, action);
+    let k = |action| keys_text(keys, action);
     let cmd = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl+"
     };
     let c = |k: &str| format!("{cmd}{k}");
+    let e = |keys: String, text| Entry { keys, text };
+    // GUI では Esc は「やめる・閉じる」なので終了には使わない
+    let quit: Vec<String> = keys
+        .labels(Key::Quit)
+        .into_iter()
+        .filter(|l| l != "Esc")
+        .collect();
     vec![
         Section {
             title: "移動",
             entries: vec![
-                fixed("↑ ↓ j k", "一覧（検索結果）の選択を動かして開く"),
-                fixed("Enter → l", "フォルダに入る"),
-                fixed(
-                    "Backspace ← h",
-                    "親フォルダへ / 検索結果からファイル一覧に戻る",
+                e(
+                    join(&[&k(Key::Up), &k(Key::Down)]),
+                    "本文: 1行上 / 下へ。一覧: 選択を動かして開く",
                 ),
-                fixed("Space PageDown", "1画面下へ"),
-                fixed("Shift+Space PageUp", "1画面上へ"),
-                fixed("Home g / End G", "先頭へ / 末尾へ"),
+                e(k(Key::PageDown), "1画面下へ"),
+                e(join(&[&k(Key::PageUp), "Shift+Space"]), "1画面上へ"),
+                e(
+                    join(&[&k(Key::Top), "/", &k(Key::Bottom)]),
+                    "先頭へ / 末尾へ",
+                ),
+                e(k(Key::Enter), "フォルダに入る / ファイルを開いて本文へ"),
+                e(
+                    k(Key::Back),
+                    "本文から一覧へ / 検索結果からファイル一覧へ / 親フォルダへ",
+                ),
+                e(
+                    k(Key::SwitchFocus),
+                    "一覧 / 本文を切り替える（クリックでも。キーの効く側に枠）",
+                ),
+                e(k(Key::ToggleLayout), "左の一覧を隠す / 出す"),
             ],
         },
         Section {
             title: "検索",
             entries: vec![
-                Entry {
-                    keys: join(&[&c("F"), "/"]),
-                    text: "文書の中を検索（Enter で次、Shift+Enter で前）",
-                },
-                fixed("n F3", "次の一致"),
-                fixed("N Shift+F3", "前の一致"),
-                Entry {
-                    keys: join(&[&c("Shift+F"), "F"]),
-                    text: "フォルダ以下の全ファイルを検索",
-                },
+                e(
+                    join(&[&k(Key::SearchStart), &c("F")]),
+                    "文書の中を検索（Enter で次、Shift+Enter で前）",
+                ),
+                e(join(&[&k(Key::SearchNext), "F3"]), "次の一致"),
+                e(join(&[&k(Key::SearchPrev), "Shift+F3"]), "前の一致"),
+                e(
+                    join(&[&k(Key::Grep), &c("Shift+F")]),
+                    "フォルダ以下の全ファイルを検索",
+                ),
                 fixed("Esc", "検索をやめる / 検索結果を閉じる"),
             ],
         },
         Section {
             title: "表示",
             entries: vec![
-                fixed("] [", "次 / 前のページ（シート、スライド、章）"),
+                e(
+                    join(&[&k(Key::NextPage), &k(Key::PrevPage)]),
+                    "次 / 前のページ（シート、スライド、章）",
+                ),
                 fixed("W", "長い行を折り返す / 折り返さない"),
-                Entry {
-                    keys: join(&[
-                        keys_text(keys, Key::ScrollRight).as_str(),
-                        keys_text(keys, Key::ScrollLeft).as_str(),
-                    ]),
-                    text: "右へ / 左へスクロール（幅の広い表。Shift+ホイールでも）",
-                },
+                e(
+                    join(&[&k(Key::ScrollRight), &k(Key::ScrollLeft)]),
+                    "右へ / 左へスクロール（幅の広い表。Shift+ホイールでも）",
+                ),
                 fixed(
                     "P",
                     "PDF のページ表示・HTML の見た目の表示 / 文字だけの表示",
                 ),
                 fixed("+ - 0", "PDF の拡大 / 縮小 / 幅に合わせる"),
-                Entry {
-                    keys: join(&[&c("+"), &c("-")]),
-                    text: "文字を大きく / 小さく",
-                },
-                Entry {
-                    keys: rotate(Key::RotateRight),
-                    text: "画像を時計回りに 90° 回す（画像のある文書）",
-                },
-                Entry {
-                    keys: rotate(Key::RotateLeft),
-                    text: "画像を反時計回りに 90° 回す（画像のある文書）",
-                },
+                e(join(&[&c("+"), &c("-")]), "文字を大きく / 小さく"),
+                e(
+                    k(Key::RotateRight),
+                    "画像を時計回りに 90° 回す（画像のある文書）",
+                ),
+                e(
+                    k(Key::RotateLeft),
+                    "画像を反時計回りに 90° 回す（画像のある文書）",
+                ),
             ],
         },
         Section {
             title: "ブックマーク",
             entries: [
-                Entry {
-                    keys: keys_text(keys, Key::Bookmarks),
-                    text: "フォルダのブックマークの一覧（左の「ブックマーク」タブ）",
-                },
-                Entry {
-                    keys: keys_text(keys, Key::AddBookmark),
-                    text: "いまのフォルダをブックマークに加える",
-                },
-                Entry {
-                    keys: go_bookmark_keys(keys),
-                    text: "1〜9 番目のブックマークへ移る",
-                },
+                e(
+                    k(Key::Bookmarks),
+                    "フォルダのブックマークの一覧（左の「ブックマーク」タブ）",
+                ),
+                e(k(Key::AddBookmark), "いまのフォルダをブックマークに加える"),
+                e(go_bookmark_keys(keys), "1〜9 番目のブックマークへ移る"),
             ]
             .into_iter()
             .chain(bookmark_list_entries(&join(&[&c("↑"), &c("↓")])))
@@ -237,18 +245,12 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
         Section {
             title: "その他",
             entries: vec![
-                Entry {
-                    keys: join(&["R", &c("R"), "F5"]),
-                    text: "読み直す（画像のある文書では Ctrl+R か F5）",
-                },
-                Entry {
-                    keys: help,
-                    text: "このヘルプを開く / 閉じる",
-                },
-                Entry {
-                    keys: join(&["Q", &c("Q")]),
-                    text: "終了",
-                },
+                e(
+                    join(&[&c("R"), "F5"]),
+                    "読み直す（画像のない文書では r でも）",
+                ),
+                e(join(&[&k(Key::Help), "Esc"]), "このヘルプを開く / 閉じる"),
+                e(join(&[&quit.join(" "), &c("Q")]), "終了"),
             ],
         },
     ]
@@ -357,12 +359,41 @@ mod tests {
     }
 
     #[test]
-    fn gui_help_follows_rotate_and_help_keys() {
-        let (config, _) = parse("[keys]\nrotate_right = \"t\"\nhelp = \"F2\"\n");
+    fn gui_help_follows_the_configured_keys() {
+        let text = lines(&gui(&KeyMap::default())).join("\n");
+        assert!(text.contains("k Up j Down"), "{text}");
+        assert!(text.contains("  Tab "), "{text}");
+        assert!(text.contains("> L < H"), "{text}");
+        // GUI では Esc で終了しない
+        assert!(
+            text.contains("  q Ctrl+Q") || text.contains("  q ⌘Q"),
+            "{text}"
+        );
+
+        let (config, _) = parse(
+            "[keys]\nrotate_right = \"t\"\nhelp = \"F2\"\ndown = \"C-n\"\npage_up = [\"b\", \"PageUp\"]\n",
+        );
         let text = lines(&gui(&config.keys)).join("\n");
         assert!(text.contains("  t "), "{text}");
         assert!(text.contains("F2 Esc"), "{text}");
-        assert!(text.contains("> L < H"), "{text}");
+        assert!(text.contains("k Up C-n"), "{text}");
+        assert!(text.contains("b PgUp Shift+Space"), "{text}");
+    }
+
+    #[test]
+    fn gui_help_lists_every_action_the_gui_uses() {
+        let text = lines(&gui(&KeyMap::default())).join("\n");
+        for (name, action) in ACTIONS {
+            // 端末の画像の表示方式は GUI にない。終了は Esc を除いて出す
+            if matches!(action, Key::CycleImageProtocol | Key::Quit) {
+                continue;
+            }
+            let keys = match action {
+                Key::GoBookmark(_) => "1〜9".to_owned(),
+                a => keys_text(&KeyMap::default(), *a),
+            };
+            assert!(text.contains(&keys), "{name}: {keys}");
+        }
     }
 
     #[test]
