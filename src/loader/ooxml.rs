@@ -1,6 +1,6 @@
-//! Word（.docx）と PowerPoint（.pptx）のローダー。
+//! Word (.docx) and PowerPoint (.pptx) loader.
 //!
-//! どちらも ZIP の中の XML なので、XML を簡単なイベント列にしてから読む。
+//! Both are XML inside a ZIP, so the XML is turned into a simple event list before reading.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -14,16 +14,16 @@ use crate::document::{Block, Document, IMAGE_PLACEHOLDER, Page};
 use super::LoadError;
 
 // ---------------------------------------------------------------------------
-// 共通部分
+// Shared parts
 
-/// XML を読みやすくしたイベント。要素名は名前空間を外した名前。
+/// XML events made easier to read. Element names have the namespace removed.
 pub(super) enum Node<'a> {
     Start(&'a str, &'a Attrs),
     End(&'a str),
     Text(&'a str),
 }
 
-/// 属性。キーは名前空間付きのまま（例: `w:val`, `r:id`）。
+/// Attributes. Keys keep their namespace (e.g. `w:val`, `r:id`).
 pub(super) type Attrs = HashMap<String, String>;
 
 pub(super) fn local(name: &str) -> &str {
@@ -46,7 +46,7 @@ fn attrs_of(e: &BytesStart) -> Attrs {
         .collect()
 }
 
-/// XML を先頭から読み、ノードごとに `f` を呼ぶ。空要素は開始と終了の両方を呼ぶ。
+/// Read XML from the start and call `f` for each node. Empty elements get both start and end calls.
 pub(super) fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> {
     let mut reader = quick_xml::Reader::from_str(xml);
     loop {
@@ -80,7 +80,7 @@ pub(super) fn walk(xml: &str, mut f: impl FnMut(Node)) -> Result<(), LoadError> 
                         "gt" => ">".into(),
                         "quot" => "\"".into(),
                         "apos" => "'".into(),
-                        // XHTML（EPUB）でよく使われるもの
+                        // Ones often used in XHTML (EPUB)
                         "nbsp" => "\u{a0}".into(),
                         "ensp" | "emsp" | "thinsp" => " ".into(),
                         "mdash" => "—".into(),
@@ -117,7 +117,7 @@ impl<R: Read + Seek> Package<R> {
         Ok(Package { zip })
     }
 
-    /// ZIP の中のファイルを文字列で読む。なければ None。
+    /// Read a file in the ZIP as a string. None if missing.
     pub(super) fn read(&mut self, name: &str) -> Result<Option<String>, LoadError> {
         let mut file = match self.zip.by_name(name) {
             Ok(f) => f,
@@ -131,7 +131,7 @@ impl<R: Read + Seek> Package<R> {
             .map_err(|e| LoadError::Broken(format!("{name}: {e}")))
     }
 
-    /// ZIP の中のファイルをバイト列で読む。なければ None。
+    /// Read a file in the ZIP as bytes. None if missing.
     pub(super) fn read_bytes(&mut self, name: &str) -> Result<Option<Vec<u8>>, LoadError> {
         let mut file = match self.zip.by_name(name) {
             Ok(f) => f,
@@ -141,7 +141,7 @@ impl<R: Read + Seek> Package<R> {
         super::limits::read_to_end_limited(&mut file, super::limits::MAX_ZIP_PART, name).map(Some)
     }
 
-    /// `.rels` ファイルから Id → 参照先パス（パッケージ内の絶対パス）を作る。
+    /// Build Id -> target path (absolute path within the package) from a `.rels` file.
     fn relationships(
         &mut self,
         part: &str,
@@ -168,7 +168,7 @@ impl<R: Read + Seek> Package<R> {
     }
 }
 
-/// 関係IDの並びから画像データを読む。読めないものは空にして、表示側で「[画像]」にする。
+/// Read image data for a list of relationship IDs. Unreadable ones are left empty and shown as "[image]".
 fn read_images<R: Read + Seek>(
     pkg: &mut Package<R>,
     rels: &HashMap<String, (String, String)>,
@@ -185,7 +185,7 @@ fn read_images<R: Read + Seek>(
     Ok(images)
 }
 
-/// 相対パスをパッケージ内のパスにする（`../` も解決する）。
+/// Turn a relative path into a path in the package (resolving `../` too).
 pub(super) fn resolve(base_dir: &str, target: &str) -> String {
     if let Some(abs) = target.strip_prefix('/') {
         return abs.to_owned();
@@ -203,7 +203,7 @@ pub(super) fn resolve(base_dir: &str, target: &str) -> String {
     parts.join("/")
 }
 
-/// 表を作るための状態。入れ子の表は外側のセルに文字として入れる。
+/// State for building a table. Nested tables go into the outer cell as text.
 #[derive(Default)]
 struct TableBuilder {
     depth: usize,
@@ -217,7 +217,7 @@ impl TableBuilder {
         self.depth > 0
     }
 
-    /// 表の開始・終了などを処理する。表が閉じたら行を返す。
+    /// Handle table start, end and so on. Returns the rows when the table closes.
     fn node(&mut self, name: &str, start: bool) -> Option<Vec<Vec<String>>> {
         match (name, start) {
             ("tbl", true) => self.depth += 1,
@@ -266,9 +266,9 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
 
     let mut out = DocxOut::default();
     let mut table = TableBuilder::default();
-    // 画像の関係ID（Document::images と同じ並び）
+    // Image relationship IDs (in the same order as Document::images)
     let mut image_ids: Vec<String> = Vec::new();
-    // 段落の入れ子（テキストボックスなど）の深さ
+    // Nesting depth of paragraphs (text boxes and so on)
     let mut p_depth = 0;
     let mut para = Para::default();
     let mut in_text = false;
@@ -289,7 +289,7 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             "t" => in_text = true,
             "tab" if p_depth > 0 => para.text.push('\t'),
             "br" | "cr" if p_depth > 0 => para.text.push('\n'),
-            // DrawingML の画像（blip）と、古い VML の画像（imagedata）
+            // DrawingML images (blip) and legacy VML images (imagedata)
             "blip" | "imagedata" => {
                 if let Some(id) = a.get("r:embed").or_else(|| a.get("r:id")) {
                     para.images.push(id.clone());
@@ -311,7 +311,7 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
                     let mut p = std::mem::take(&mut para);
                     let images = std::mem::take(&mut p.images);
                     if table.active() {
-                        // 表の中の画像は文字で示す
+                        // Images inside tables are shown as text
                         let marks = IMAGE_PLACEHOLDER.repeat(images.len());
                         table.push_paragraph(format!("{}{marks}", p.text));
                     } else {
@@ -355,11 +355,11 @@ struct Para {
     style: Option<String>,
     list_level: Option<usize>,
     text: String,
-    /// 段落の中の画像の関係ID
+    /// Relationship IDs of images in the paragraph
     images: Vec<String>,
 }
 
-/// 段落をブロックにまとめる。続く普通の段落は1つのブロックにして、間に空行を入れない。
+/// Group paragraphs into blocks. Consecutive plain paragraphs make one block, without blank lines between them.
 #[derive(Default)]
 struct DocxOut {
     blocks: Vec<Block>,
@@ -368,7 +368,7 @@ struct DocxOut {
 
 impl DocxOut {
     fn flush(&mut self) {
-        // 末尾の空行は捨てる
+        // Drop trailing blank lines
         while self.lines.last().is_some_and(|l| l.trim().is_empty()) {
             self.lines.pop();
         }
@@ -394,7 +394,7 @@ impl DocxOut {
                 .push(Block::Heading(level, text.replace('\n', " ")));
             return;
         }
-        // 先頭の空段落は出さない
+        // Leading empty paragraphs are not emitted
         if text.trim().is_empty() && self.lines.is_empty() {
             return;
         }
@@ -406,7 +406,7 @@ impl DocxOut {
     }
 }
 
-/// スタイル名から見出しの深さを決める。
+/// Decide heading depth from the style name.
 fn heading_level(style_name: &str) -> Option<u8> {
     let name = style_name.to_lowercase();
     if name == "title" {
@@ -416,7 +416,7 @@ fn heading_level(style_name: &str) -> Option<u8> {
     Some(n.clamp(1, 6))
 }
 
-/// 「List Bullet 2」のような箇条書きスタイルから深さを決める（0始まり）。
+/// Decide depth from a list style such as "List Bullet 2" (from 0).
 fn list_level_from_style(style_name: &str) -> Option<usize> {
     let name = style_name.to_lowercase();
     if !(name.starts_with("list bullet") || name.starts_with("list number")) {
@@ -430,7 +430,7 @@ fn list_level_from_style(style_name: &str) -> Option<usize> {
     Some(n.saturating_sub(1))
 }
 
-/// styles.xml からスタイルID → スタイル名（小文字）の表を作る。
+/// Build a table of style ID -> style name (lower case) from styles.xml.
 fn style_names(xml: &str) -> Result<HashMap<String, String>, LoadError> {
     let mut map = HashMap::new();
     let mut current: Option<String> = None;
@@ -460,7 +460,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
         .ok_or_else(|| LoadError::Broken("ppt/presentation.xml がありません".into()))?;
     let rels = pkg.relationships("ppt/presentation.xml")?;
 
-    // スライドの順番は sldIdLst の並び順
+    // Slide order is the order of sldIdLst
     let mut slide_ids = Vec::new();
     walk(&presentation, |node| {
         if let Node::Start("sldId", a) = node
@@ -482,7 +482,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
         let mut slide = parse_slide(&xml, false)?;
         let slide_rels = pkg.relationships(part)?;
 
-        // スライドの画像を文書全体の並びに移す
+        // Move the slide's images into the document-wide list
         let offset = images.len();
         images.extend(read_images(&mut pkg, &slide_rels, &slide.image_ids)?);
         for block in &mut slide.blocks {
@@ -491,7 +491,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
             }
         }
 
-        // 発表者ノート
+        // Speaker notes
         let notes_part = slide_rels
             .values()
             .find(|(_, kind)| kind.ends_with("/notesSlide"))
@@ -540,18 +540,18 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
 struct Slide {
     title: Option<String>,
     blocks: Vec<Block>,
-    /// 画像の関係ID。`Block::Image(i)` の i はこの並びの添字
+    /// Image relationship IDs. The i of `Block::Image(i)` indexes this list
     image_ids: Vec<String>,
 }
 
-/// スライド（またはノート）の XML から文字と表を取り出す。
+/// Extract text and tables from slide (or notes) XML.
 ///
-/// `notes` が true なら、ノートの本文欄だけを箇条書きにせず取り出す
-/// （ノートにはスライド番号などの欄もあるため）。
+/// If `notes` is true, extract only the notes body, not as bullets
+/// (notes also have fields such as the slide number).
 fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
     let mut slide = Slide::default();
     let mut table = TableBuilder::default();
-    // 図形ごとの状態
+    // State per shape
     let mut placeholder: Option<String> = None;
     let mut is_placeholder = false;
     let mut shape_lines: Vec<String> = Vec::new();
@@ -598,7 +598,7 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
                 if table.active() {
                     table.push_paragraph(text);
                 } else if !text.trim().is_empty() {
-                    // 本文の欄は箇条書きとして出す
+                    // Body placeholders are emitted as bullets
                     let body = !notes
                         && is_placeholder
                         && !matches!(placeholder.as_deref(), Some("title" | "ctrTitle"));
@@ -640,7 +640,7 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> std::path::PathBuf {
-        // tests/fixtures/make_office.py で作ったファイル
+        // Files made with tests/fixtures/make_office.py
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(name)

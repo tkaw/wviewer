@@ -1,20 +1,20 @@
-//! 見えない文字・向きを変える文字を、目に見える代わりの記号にする。
+//! Turn invisible and direction-changing characters into visible substitute symbols.
 //!
-//! ファイル名や中身の文字で、端末を操ったり（エスケープシーケンス）、別のものに見せかけたり
-//! （右から左への上書きで `fdp.exe` を `exe.pdf` に見せる、見えない文字で隠した指示）できないようにする。
-//! 規則は wfiler（`wfiler-core/src/sanitize.rs`）と同じ。絵文字の結合や、アラビア文字・インドの文字の
-//! ZWJ / ZWNJ、漢字の異体字セレクタなど、ふつうの文章で使われる場所では消さない。
+//! So that file names and contents cannot control the terminal (escape sequences) or disguise themselves
+//! (right-to-left override making `fdp.exe` look like `exe.pdf`, instructions hidden with invisible characters).
+//! Rules are the same as wfiler (`wfiler-core/src/sanitize.rs`). Characters are kept where ordinary text uses them,
+//! such as emoji joining, ZWJ / ZWNJ in Arabic and Indic scripts, and variation selectors after kanji.
 
-/// 代わりの記号にする文字を含むか（含まなければ、そのまま表示してよい）。
+/// Whether it contains characters to replace with symbols (if not, it may be shown as is).
 pub fn needs(s: &str) -> bool {
-    // 表示できる ASCII だけなら速く済ませる（大きな表で何百万回も呼ばれる）
+    // Finish quickly for printable ASCII only (called millions of times for large tables)
     if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return false;
     }
     s.chars().any(is_hidden)
 }
 
-/// 見せかけに使える文字を含むか（ファイル一覧で `!` を付ける）。
+/// Whether it contains characters usable for disguise (marked with `!` in the file list).
 pub fn is_suspicious(s: &str) -> bool {
     needs(s)
         && escapes(&s.chars().collect::<Vec<_>>())
@@ -22,7 +22,7 @@ pub fn is_suspicious(s: &str) -> bool {
             .any(Option::is_some)
 }
 
-/// 文字ごとの代わりの記号（そのままでよい文字は None）。
+/// Substitute symbol per character (None for characters that may stay).
 pub fn escapes(chars: &[char]) -> Vec<Option<String>> {
     let tags_ok = allowed_tags(chars);
     (0..chars.len())
@@ -37,7 +37,7 @@ pub fn escapes(chars: &[char]) -> Vec<Option<String>> {
         .collect()
 }
 
-/// 見えない、または表示を乱す文字。
+/// Invisible characters, or characters that disturb the display.
 fn is_hidden(c: char) -> bool {
     matches!(c,
         '\u{0}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
@@ -54,7 +54,7 @@ fn is_hidden(c: char) -> bool {
     )
 }
 
-/// 制御文字は Unicode の制御記号（␛ など）、ほかは `<U+202E>` の形。
+/// Control characters become Unicode control pictures (␛ and so on), others the `<U+202E>` form.
 fn stand_in(c: char) -> String {
     match c {
         '\u{0}'..='\u{1F}' => char::from_u32(0x2400 + c as u32).unwrap_or('?').to_string(),
@@ -63,19 +63,19 @@ fn stand_in(c: char) -> String {
     }
 }
 
-/// ふつうの文章で、その場所なら意味のある使い方か。
+/// Whether it is a meaningful use in ordinary text at that position.
 fn allowed_in_context(chars: &[char], i: usize) -> bool {
     let c = chars[i];
     let prev = i.checked_sub(1).map(|p| chars[p]);
     let next = chars.get(i + 1).copied();
     match c {
-        // 形の変わる文字（アラビア文字・インドの文字など）の間の ZWNJ / ZWJ
+        // ZWNJ / ZWJ between shaping characters (Arabic, Indic scripts and so on)
         '\u{200C}' | '\u{200D}'
             if prev.is_some_and(is_joining_script) && next.is_some_and(is_joining_script) =>
         {
             true
         }
-        // 絵文字をつなぐ ZWJ: 👨‍👩‍👧, ❤️‍🔥, 🏳️‍🌈
+        // ZWJ joining emoji: 👨‍👩‍👧, ❤️‍🔥, 🏳️‍🌈
         '\u{200D}' => {
             let before = match prev {
                 Some('\u{FE0F}') => i.checked_sub(2).map(|p| chars[p]),
@@ -83,15 +83,15 @@ fn allowed_in_context(chars: &[char], i: usize) -> bool {
             };
             before.is_some_and(is_emoji_like) && next.is_some_and(is_emoji_like)
         }
-        // 記号の後の、文字か絵文字かを選ぶセレクタ
+        // Selector choosing text or emoji presentation after a symbol
         '\u{FE0E}' | '\u{FE0F}' => prev.is_some_and(|p| is_emoji_like(p) || is_keycap_base(p)),
-        // 漢字の後の異体字セレクタ（葛󠄀）
+        // Variation selector after a kanji (葛󠄀)
         '\u{FE00}'..='\u{FE0D}' | '\u{E0100}'..='\u{E01EF}' => prev.is_some_and(is_ideograph),
         _ => false,
     }
 }
 
-/// 地域の旗（🏴 + タグ + 終わりのタグ。イングランドの旗など）のタグ文字。ほかのタグ文字は隠れた文字。
+/// Tag characters in subdivision flags (🏴 + tags + cancel tag, such as the flag of England). Other tag characters are hidden text.
 fn allowed_tags(chars: &[char]) -> Vec<bool> {
     let mut ok = vec![false; chars.len()];
     let mut i = 0;
@@ -156,12 +156,12 @@ mod tests {
 
     #[test]
     fn disguises_are_made_visible() {
-        // 右から左への上書きで exe.pdf に見せかけた名前
+        // Name disguised as exe.pdf with a right-to-left override
         assert!(is_suspicious("invoice\u{202E}fdp.exe"));
         assert_eq!(shown("a\u{202E}b"), "a<U+202E>b");
         assert_eq!(shown("x\u{1b}[31m"), "x␛[31m");
         assert_eq!(shown("見えない\u{200B}文字"), "見えない<U+200B>文字");
-        // タグ文字で隠した文
+        // Text hidden with tag characters
         assert!(is_suspicious("hi\u{E0069}\u{E0067}"));
     }
 

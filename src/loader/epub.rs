@@ -1,8 +1,8 @@
-//! EPUB（電子書籍）のローダー。DRM のかかっていないものだけを読む。
+//! EPUB (e-book) loader. Reads only books without DRM.
 //!
-//! EPUB は ZIP の中の XHTML の集まり。`META-INF/container.xml` が指すパッケージ文書（OPF）に
-//! 章の並び（spine）が、目次文書（EPUB 3 の nav、EPUB 2 の NCX）に目次がある。
-//! 文字で表示する時は各章を 1 ページにし、GUI では章の XHTML をそのまま WebView で表示する。
+//! An EPUB is a set of XHTML files in a ZIP. The package document (OPF) that `META-INF/container.xml` points to
+//! holds the chapter order (spine), and the navigation document (EPUB 3 nav, EPUB 2 NCX) holds the contents.
+//! In text display each chapter is one page; the GUI shows chapter XHTML as it is in a WebView.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -14,39 +14,39 @@ use crate::document::{Block, Document, IMAGE_PLACEHOLDER, Page};
 use super::LoadError;
 use super::ooxml::{Node, Package, local, resolve, walk};
 
-/// 文字の表示に入れる画像の数と大きさの上限（大きな本で重くならないように）。
+/// Limits on the number and size of images included in text display (so large books stay light).
 const MAX_IMAGES: usize = 200;
 const MAX_IMAGE_BYTES: usize = 64 << 20;
 
-/// フォントの難読化だけなら読める（本文は暗号化されていない）。
+/// Font obfuscation alone is readable (the text is not encrypted).
 const FONT_OBFUSCATION: [&str; 2] = [
     "http://www.idpf.org/2008/embedding",
     "http://ns.adobe.com/pdf/enc#RC",
 ];
 
-/// 本の構成。
+/// Structure of a book.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Book {
     pub title: Option<String>,
-    /// 章（ZIP の中のパス）。読む順
+    /// Chapters (paths in the ZIP), in reading order
     pub chapters: Vec<String>,
     pub toc: Vec<TocEntry>,
 }
 
-/// 目次の 1 項目。
+/// One entry of the contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TocEntry {
     pub title: String,
-    /// 章の番号（`Book::chapters` の添字）
+    /// Chapter number (index into `Book::chapters`)
     pub chapter: usize,
-    /// 章の中の場所（`#` の後ろ）
+    /// Place within the chapter (after `#`)
     pub fragment: Option<String>,
-    /// 入れ子の深さ（0 から）
+    /// Nesting depth (from 0)
     pub depth: usize,
 }
 
 impl Book {
-    /// 章 `i` の題（目次にあればその題、なければファイル名）。
+    /// Title of chapter `i` (from the contents if there, otherwise the file name).
     pub fn chapter_title(&self, i: usize) -> String {
         self.toc
             .iter()
@@ -60,7 +60,7 @@ impl Book {
     }
 }
 
-/// EPUB を文字の表示用に読む。各章が 1 ページ。
+/// Read an EPUB for text display. Each chapter is one page.
 pub fn load(path: &Path) -> Result<Document, LoadError> {
     let mut pkg = Package::new(BufReader::new(File::open(path)?))?;
     let book = read_book(&mut pkg)?;
@@ -102,10 +102,10 @@ pub fn load(path: &Path) -> Result<Document, LoadError> {
     Ok(doc)
 }
 
-/// EPUB を `dest` に展開し、本の構成を返す（GUI で章を WebView に表示するため）。
+/// Unpack an EPUB into `dest` and return the book structure (so the GUI can show chapters in a WebView).
 ///
-/// `dest` は空の、自分だけが使うフォルダ（`crate::tempdir`）にする。中のファイルは新しく作るだけで、
-/// 前からあるファイルやリンクの先には書かない。`..` や絶対パスの名前は飛ばし、展開する量にも上限がある。
+/// `dest` must be an empty folder used only by us (`crate::tempdir`). Files inside are only ever newly created;
+/// existing files and link targets are never written. Names with `..` or absolute paths are skipped, and the amount unpacked is limited.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
     use super::limits::{MAX_ZIP_TOTAL, check_zip, too_large};
@@ -120,7 +120,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
         let entry = zip
             .by_index(i)
             .map_err(|e| LoadError::Broken(e.to_string()))?;
-        // 外に書き出す名前（`..` や絶対パス）は飛ばす
+        // Skip names that would write outside (`..` or absolute paths)
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };
@@ -132,7 +132,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
         if let Some(dir) = out.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // 同じ名前が 2 度出てきても（あるいは何かが先に置かれていても）上書きしない
+        // Do not overwrite if the same name comes twice (or something was put there first)
         let Ok(mut f) = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -140,7 +140,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
         else {
             continue;
         };
-        // 中に書かれた大きさが嘘でも、合計の上限で止める
+        // Stop at the total limit even if the sizes written inside are lies
         let copied = std::io::copy(&mut entry.take(left + 1), &mut f)?;
         if copied > left {
             return Err(too_large("展開した大きさ", MAX_ZIP_TOTAL));
@@ -150,7 +150,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
     Ok(book)
 }
 
-/// 章のファイルの、展開した先でのパス。
+/// Path of a chapter file where it was unpacked.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn chapter_path(dest: &Path, chapter: &str) -> PathBuf {
     let mut p = dest.to_path_buf();
@@ -160,7 +160,7 @@ pub fn chapter_path(dest: &Path, chapter: &str) -> PathBuf {
     p
 }
 
-/// パッケージ文書と目次を読む。
+/// Read the package document and the contents.
 fn read_book<R: Read + Seek>(pkg: &mut Package<R>) -> Result<Book, LoadError> {
     check_drm(pkg)?;
     let container = pkg
@@ -183,7 +183,7 @@ fn read_book<R: Read + Seek>(pkg: &mut Package<R>) -> Result<Book, LoadError> {
 
     let mut title = None;
     let mut in_title = false;
-    // id → (パス, メディアタイプ, properties)
+    // id -> (path, media type, properties)
     let mut manifest: HashMap<String, (String, String, String)> = HashMap::new();
     let mut spine = Vec::new();
     let mut ncx_id = None;
@@ -254,7 +254,7 @@ fn read_book<R: Read + Seek>(pkg: &mut Package<R>) -> Result<Book, LoadError> {
     })
 }
 
-/// 本文が暗号化されている（DRM）なら、読めないと知らせる。
+/// Report that the book cannot be read if its text is encrypted (DRM).
 fn check_drm<R: Read + Seek>(pkg: &mut Package<R>) -> Result<(), LoadError> {
     if pkg.read("META-INF/rights.xml")?.is_some() {
         return Err(drm_error());
@@ -281,10 +281,10 @@ fn drm_error() -> LoadError {
     LoadError::Broken("DRM で保護された EPUB は表示できません".into())
 }
 
-/// EPUB 3 の目次（`<nav epub:type="toc">` の中の入れ子の `<ol>`）。
+/// EPUB 3 contents (nested `<ol>` inside `<nav epub:type="toc">`).
 fn nav_toc(xml: &str, base: &str, index: &HashMap<&str, usize>) -> Vec<TocEntry> {
     let mut toc = Vec::new();
-    // toc の nav の中にいる間の深さ（nav の入れ子を数える）
+    // Depth while inside the toc nav (counting nested navs)
     let mut nav_depth = 0usize;
     let mut in_toc = false;
     let mut ol = 0usize;
@@ -330,7 +330,7 @@ fn nav_toc(xml: &str, base: &str, index: &HashMap<&str, usize>) -> Vec<TocEntry>
     toc
 }
 
-/// EPUB 2 の目次（NCX の入れ子の navPoint）。
+/// EPUB 2 contents (nested navPoint in the NCX).
 fn ncx_toc(xml: &str, base: &str, index: &HashMap<&str, usize>) -> Vec<TocEntry> {
     let mut toc = Vec::new();
     let mut depth = 0usize;
@@ -384,20 +384,20 @@ fn push_entry(
     });
 }
 
-/// 章の中身。
+/// Contents of a chapter.
 enum Item {
     Block(Block),
-    /// 画像（章からの相対パス）
+    /// Images (paths relative to the chapter)
     Image(String),
 }
 
-/// XHTML の本文を段落・見出しなどにする。ルビの読み（rt）は外す。
+/// Turn XHTML body into paragraphs, headings and so on. Ruby readings (rt) are dropped.
 fn xhtml_blocks(xml: &str) -> Vec<Item> {
     struct State {
         out: Vec<Item>,
         text: String,
         heading: Option<u8>,
-        /// 読まない要素（head・script・style・rt）の中にいる深さ
+        /// Depth inside elements that are not read (head, script, style, rt)
         skip: usize,
         pre: usize,
         list: usize,
@@ -428,7 +428,7 @@ fn xhtml_blocks(xml: &str) -> Vec<Item> {
         pre: 0,
         list: 0,
     };
-    // 壊れた XHTML でも、読めたところまでは出す
+    // Even broken XHTML shows what could be read
     let _ = walk(xml, |n| match n {
         Node::Start(name, a) => match name {
             "head" | "script" | "style" | "rt" | "rp" | "title" => s.skip += 1,
@@ -518,7 +518,7 @@ fn is_block(name: &str) -> bool {
     )
 }
 
-/// ZIP の中のパスの、ディレクトリの部分。
+/// Directory part of a path in the ZIP.
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
@@ -527,7 +527,7 @@ fn strip_fragment(href: &str) -> &str {
     href.split_once('#').map_or(href, |(f, _)| f)
 }
 
-/// URL の %XX を戻す。
+/// Decode %XX in a URL.
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -553,7 +553,7 @@ pub(crate) mod tests {
     use super::*;
     use std::io::{Cursor, Write};
 
-    /// テスト用の小さな EPUB 3 を作る。
+    /// Build a small EPUB 3 for tests.
     pub(crate) fn sample_epub(encrypted: bool) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let opt = zip::write::SimpleFileOptions::default();

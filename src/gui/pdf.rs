@@ -1,24 +1,24 @@
-//! PDF をページの画像として描く（PDF リーダーのような表示）。
+//! Draw PDFs as page images (a display like a PDF reader).
 //!
-//! 描画には pdfium を使う。pdfium は実行時に読み込み、見つからなければ文字だけの表示のままにする。
-//! pdfium の呼び出しはすべて専用のスレッドで行い、描けたページから画面に渡す。
+//! Drawing uses pdfium. pdfium is loaded at run time; if it is not found, the text-only display stays.
+//! All pdfium calls happen on a dedicated thread, and pages are handed to the screen as they are drawn.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use pdfium_render::prelude::*;
 
-/// 描くページの最大幅（ピクセル）。
+/// Maximum width of a drawn page (pixels).
 const MAX_RENDER_WIDTH: u32 = 4000;
 
-/// 一致した箇所。ページ番号と、ページの左上を (0, 0)、右下を (1, 1) とした矩形。
+/// A match: page number and rectangle, with the page's top left at (0, 0) and bottom right at (1, 1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit {
     pub page: usize,
     pub rect: [f32; 4],
 }
 
-/// 描いたページ。
+/// A drawn page.
 pub struct PageImage {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
@@ -31,21 +31,21 @@ enum Request {
         doc: u64,
         page: usize,
         width: u32,
-        /// 先読みなら false（後回しにする）
+        /// false for read-ahead (put off until later)
         urgent: bool,
     },
     Search {
         doc: u64,
         query: String,
-        /// このページを先に探して、先に知らせる
+        /// Search this page first and report it first
         first_page: Option<usize>,
     },
 }
 
 pub enum Response {
-    /// pdfium を読み込めたか（読めなければ理由）
+    /// Whether pdfium could be loaded (the reason if not)
     Ready(Result<(), String>),
-    /// ページの大きさ（ポイント）
+    /// Page sizes (points)
     Opened(u64, Result<Vec<[f32; 2]>, String>),
     Page {
         doc: u64,
@@ -57,7 +57,7 @@ pub enum Response {
         doc: u64,
         query: String,
         hits: Vec<Hit>,
-        /// false なら一部のページだけの結果（続きが後で届く）
+        /// false if the results are for some pages only (the rest come later)
         complete: bool,
     },
 }
@@ -69,7 +69,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// 描画スレッドを起こす。`wake` は知らせを送った後に呼ぶ。
+    /// Start the drawing thread. `wake` is called after a message is sent.
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
         let (requests, req_rx) = mpsc::channel();
         let (resp_tx, responses) = mpsc::channel();
@@ -101,14 +101,14 @@ impl Renderer {
         }
     }
 
-    /// PDF を開く。戻り値はこの文書の番号で、以後の依頼と知らせに付く。
+    /// Open a PDF. Returns the number of this document, attached to later requests and messages.
     pub fn open(&mut self, path: PathBuf) -> u64 {
         self.next_doc += 1;
         let _ = self.requests.send(Request::Open(self.next_doc, path));
         self.next_doc
     }
 
-    /// 開いた文書を閉じる。
+    /// Close an open document.
     pub fn close(&self, doc: u64) {
         let _ = self.requests.send(Request::Close(doc));
     }
@@ -135,12 +135,12 @@ impl Renderer {
     }
 }
 
-/// pdfium を探して読み込む。
+/// Find and load pdfium.
 ///
-/// 1. 環境変数 `WVIEWER_PDFIUM`（ライブラリのファイルか、それを置いたディレクトリ）
-/// 2. wviewer の実行ファイルと同じディレクトリ（と、その下の lib）
-/// 3. 設定ファイルと同じディレクトリ
-/// 4. システムのライブラリ
+/// 1. The `WVIEWER_PDFIUM` environment variable (the library file, or the directory holding it)
+/// 2. The directory of the wviewer executable (and lib under it)
+/// 3. The directory of the config file
+/// 4. The system libraries
 fn bind() -> Result<Pdfium, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(v) = std::env::var_os("WVIEWER_PDFIUM") {
@@ -173,23 +173,23 @@ fn bind() -> Result<Pdfium, String> {
         .map_err(|_| "pdfium が見つかりません".to_owned())
 }
 
-/// 全ページを検索する時に、一度に探すページ数。
+/// Pages searched at a time when searching all pages.
 const SEARCH_CHUNK: usize = 16;
 
-/// 開いたままにしておく文書の数。
+/// Number of documents kept open.
 const OPEN_DOCS: usize = 8;
 
-/// 後回しにした仕事（全ページの検索と先読み）。
+/// Work put off until later (searching all pages and reading ahead).
 enum Deferred {
-    /// 文書、検索語、次に探すページ、ここまでの一致
+    /// Document, search term, next page to search, matches so far
     Search(u64, String, usize, Vec<Hit>),
     Render(u64, usize, u32),
 }
 
 fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -> bool) {
-    // 開いた文書（最後に使ったものが末尾）
+    // Open documents (the last used at the end)
     let mut docs: Vec<(u64, PdfDocument)> = Vec::new();
-    // 後回しにした仕事。新しい依頼がない時に1つずつ行う
+    // Work put off. Done one at a time when there are no new requests
     let mut deferred: std::collections::VecDeque<Deferred> = Default::default();
     loop {
         let mut batch = Vec::new();
@@ -202,7 +202,7 @@ fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -
         while let Ok(r) = requests.try_recv() {
             batch.push(r);
         }
-        // 開く依頼が続けて来たら（結果を次々に移った時）、最後のものだけ開く
+        // When open requests come one after another (moving through results quickly), open only the last
         let last_open = batch.iter().rposition(|r| matches!(r, Request::Open(..)));
         let mut urgent: Vec<(u64, usize, u32)> = Vec::new();
         let mut searches: Vec<(u64, String, Option<usize>)> = Vec::new();
@@ -248,7 +248,7 @@ fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -
                     width,
                     urgent: u,
                 } => {
-                    // 同じページは最後の依頼だけ
+                    // Only the last request for the same page
                     urgent.retain(|&(d, p, _)| (d, p) != (doc, page));
                     deferred.retain(
                         |j| !matches!(j, Deferred::Render(d, p, _) if (*d, *p) == (doc, page)),
@@ -276,7 +276,7 @@ fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -
             docs.push(entry);
             Some(docs.len() - 1)
         };
-        // 見えているページを描き、飛び先のページだけ先に探す。全ページの検索は後回し
+        // Draw the visible pages and search only the jump target page first. Searching all pages is put off
         for (doc, page, width) in urgent {
             let image = find(&mut docs, doc).and_then(|i| render_page(&docs[i].1, page, width));
             if !send(Response::Page {
@@ -303,15 +303,15 @@ fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -
                     return;
                 }
             }
-            // 全体の検索は先読みより先に
+            // The whole search before read-ahead
             deferred.push_front(Deferred::Search(doc, query, 0, Vec::new()));
         }
-        // 新しい依頼が来ていなければ、後回しにした仕事を1つだけ行う
+        // If no new request has arrived, do just one piece of the work put off
         let Some(job) = deferred.pop_front() else {
             continue;
         };
         let ok = match job {
-            // 全ページの検索は少しずつ行い、合間に新しい依頼（見えるページの描画）を受け付ける
+            // Search all pages a little at a time, taking new requests (drawing visible pages) in between
             Deferred::Search(doc, query, from, mut hits) => match find(&mut docs, doc) {
                 Some(i) => {
                     let count = docs[i].1.pages().len() as usize;
@@ -385,7 +385,7 @@ fn search_pages(doc: &PdfDocument, query: &str, range: std::ops::Range<usize>) -
             continue;
         };
         for segments in search.iter(PdfSearchDirection::SearchForward) {
-            // 1つの一致が複数行にまたがれば、行ごとの矩形になる。まとめて1つの矩形にする
+            // A match spanning several lines comes as one rectangle per line; merge them into one
             let mut rect: Option<[f32; 4]> = None;
             for seg in segments.iter() {
                 let b = seg.bounds();

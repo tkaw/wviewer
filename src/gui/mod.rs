@@ -1,7 +1,7 @@
-//! GUI 版（`wviewer --gui`）。
+//! GUI (`wviewer --gui`).
 //!
-//! 読み込みと検索は TUI と同じものを使い、表示だけを egui で行う。
-//! 大きなファイルでも軽く動くよう、文書は1行ずつの項目に分けて、見えている項目だけを描く。
+//! Loading and search are the same as in the TUI; only display is done with egui.
+//! To stay light on large files, the document is split into one item per line and only visible items are drawn.
 
 mod bookmarks_view;
 mod epub_view;
@@ -30,12 +30,12 @@ use crate::syntax::{self, Highlighter};
 use view::{Kind, View};
 use worker::{Update, Worker};
 
-/// 折り返しを行う本文の行数の上限。これより多いと行の高さを測るのに時間がかかるので折り返さない。
+/// Maximum number of body lines to wrap. Beyond this, measuring line heights takes too long, so nothing wraps.
 const MAX_WRAP_LINES: usize = 20_000;
-/// 読み終えた文書を取っておく数。
+/// Number of fully read documents to keep.
 const CACHE_SIZE: usize = 12;
 
-/// 環境変数 WVIEWER_TRACE があれば、時間の測定用に出来事を標準エラーに書く。
+/// If the WVIEWER_TRACE environment variable is set, write events to standard error for timing.
 pub(crate) fn trace(what: impl FnOnce() -> String) {
     use std::sync::OnceLock;
     static START: OnceLock<Option<std::time::Instant>> = OnceLock::new();
@@ -46,7 +46,7 @@ pub(crate) fn trace(what: impl FnOnce() -> String) {
     }
 }
 
-/// ウィンドウのアイコン（開いた本）。元の絵は assets/icon.svg
+/// Window icon (an open book). The source picture is assets/icon.svg
 fn app_icon() -> Arc<egui::IconData> {
     let rgba = image::load_from_memory_with_format(
         include_bytes!("../../assets/icon-256.png"),
@@ -61,10 +61,10 @@ fn app_icon() -> Arc<egui::IconData> {
     })
 }
 
-/// GUI を起動する。`start` はディレクトリかファイル。
+/// Start the GUI. `start` is a directory or a file.
 pub fn run(start: PathBuf) -> Result<(), String> {
-    // Linux の Wayland では HTML の WebView を埋め込めないので、XWayland（X11）で起動する。
-    // X11 につなげなければ Wayland のまま起動し直す（HTML は文字で表示する）
+    // On Linux Wayland the HTML WebView cannot be embedded, so start under XWayland (X11).
+    // If X11 cannot be reached, start again on Wayland (HTML is shown as text)
     if html::prefer_x11() {
         match run_with(start.clone(), true) {
             Err(e) => trace(|| format!("X11 で起動できないので Wayland で起動します: {e}")),
@@ -80,12 +80,12 @@ fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_title("wviewer")
             .with_icon(app_icon())
-            // Linux のデスクトップがアイコンを探す名前（Wayland の app_id、X11 の WM_CLASS）。
-            // assets/wviewer.desktop と合わせる。Wayland ではウィンドウからアイコンを渡せないので、これが要る
+            // Name the Linux desktop uses to find the icon (Wayland app_id, X11 WM_CLASS).
+            // Matches assets/wviewer.desktop. Needed because on Wayland a window cannot hand over an icon
             .with_app_id("wviewer")
             .with_inner_size([1200.0, 800.0])
             .with_drag_and_drop(true),
-        // 日本語の字形を優先するため、システムフォントは下で locale を指定して読む
+        // System fonts are loaded below with a locale, to prefer Japanese glyph shapes
         system_font_fallback: false,
         ..Default::default()
     };
@@ -115,12 +115,12 @@ struct Entry {
     is_dir: bool,
 }
 
-/// キー入力を受ける側（端末版の Focus と同じ考え方）。
+/// What receives key input (same idea as Focus in the terminal version).
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 enum Pane {
-    /// 左の一覧（ファイル、検索結果、ブックマーク）
+    /// The list on the left (files, search results, bookmarks)
     List,
-    /// 右の本文
+    /// The body on the right
     Body,
 }
 
@@ -131,15 +131,15 @@ enum LeftTab {
     Bookmarks,
 }
 
-/// 項目の縦位置。幅や文書が変わった時だけ計り直す。
+/// Vertical positions of the items. Measured again only when the width or the document changes.
 #[derive(Default)]
 struct Layout {
-    /// 幅（折り返す時）・折り返し・文書・高さ（画像がある時）・文字の大きさ
+    /// Width (when wrapping), wrapping, document, height (when there are images), text size
     key: Option<(u32, bool, u64, u32, u32, u8)>,
     tops: Vec<f32>,
     total: f32,
     content_width: f32,
-    /// いちばん広い表の幅。折り返す時もこの幅までは横へスクロールできる
+    /// Width of the widest table. Even when wrapping, horizontal scrolling reaches this width
     table_width: f32,
 }
 
@@ -153,16 +153,16 @@ struct Gui {
     path: Option<PathBuf>,
     format: Option<Format>,
     view: Arc<View>,
-    /// ソースコードの色付け（テキストで、言語が分かる時だけ）
+    /// Source code coloring (text only, and only when the language is known)
     syntax: Option<Highlighter>,
-    /// 文書が差し替わるたびに増やす（項目の位置や画像を作り直す目印）
+    /// Increased whenever the document is replaced (marks item positions and images for rebuilding)
     generation: u64,
-    /// 読み込み中なら Some（ページ単位なら進み具合つき）
+    /// Some while loading (with progress for paged formats)
     loading: Option<Option<(usize, usize)>>,
     error: Option<String>,
     cache: Vec<(PathBuf, Format, Arc<View>)>,
     textures: HashMap<usize, TextureHandle>,
-    /// 表示中の文書の画像を、時計回りに 90° を何回回して見せるか（別のファイルを開くと 0 に戻す）
+    /// How many 90° clockwise turns to show the images of the current document with (reset to 0 when another file opens)
     image_rotation: u8,
     layout: Layout,
     wrap: bool,
@@ -178,75 +178,75 @@ struct Gui {
     grep_query: String,
     focus_grep: bool,
     tab: LeftTab,
-    /// 横断検索の結果から開いた時に移る行（TUI の表示での行番号）
+    /// Line to go to when opened from cross-file search results (line number in the TUI display)
     jump_line: Option<usize>,
 
-    /// 次の描画で見せる項目
+    /// Item to show on the next draw
     scroll_to_item: Option<usize>,
-    /// 次の描画で移る縦位置
+    /// Vertical position to move to on the next draw
     scroll_to_y: Option<f32>,
-    /// 次の描画で移る横位置
+    /// Horizontal position to move to on the next draw
     scroll_to_x: Option<f32>,
-    /// いま見えている範囲の上端と高さ、左端と幅
+    /// Top and height, left and width of the currently visible area
     view_top: f32,
     view_left: f32,
     view_width: f32,
     view_height: f32,
     message: String,
-    /// ブラウザで開いてよいか確かめている Web のリンク
+    /// Web link whose opening in the browser is being confirmed
     confirm_url: Option<String>,
-    /// キー操作のヘルプを開いているか
+    /// Whether the key help is open
     show_help: bool,
-    /// ↑↓ などのキーが一覧と本文のどちらに効くか
+    /// Whether keys such as ↑↓ act on the list or the body
     pane: Pane,
-    /// 左の一覧を出しているか（[keys] の toggle_layout で切り替える）
+    /// Whether the list on the left is shown (toggled with toggle_layout in [keys])
     show_left: bool,
-    /// 本文を1行動かす高さ（最後に描いた文書の行の高さ）
+    /// Height of one body line step (line height of the last drawn document)
     line_height: f32,
-    /// egui が入力欄の移動に使う前に取っておいた Tab のキー
+    /// Tab key taken before egui uses it to move between input fields
     held_tabs: Vec<Key>,
 
-    /// PDF をページの画像で描くスレッド
+    /// Thread that draws PDF pages as images
     renderer: pdf::Renderer,
-    /// pdfium を読み込めたか（まだ分からなければ None）
+    /// Whether pdfium could be loaded (None if not known yet)
     pdfium: Option<Result<(), String>>,
     pdf: Option<pdf_view::PdfState>,
-    /// PDF をページの画像で見せるか（false なら文字だけ）
+    /// Whether to show PDFs as page images (false: text only)
     page_mode: bool,
-    /// PDF の拡大率（None なら幅に合わせる）
+    /// PDF zoom (None: fit to width)
     pdf_zoom: Option<f32>,
-    /// 幅に合わせた時の拡大率
+    /// Zoom when fitted to width
     pdf_fit_zoom: f32,
     pdf_scroll_to_hit: bool,
-    /// 取っておいた PDF（最後に見たものが末尾）
+    /// Kept PDFs (the last viewed at the end)
     pdf_cache: Vec<pdf_view::PdfState>,
-    /// 横断検索の結果から開いた時に移るページと、そのページの何番目の一致か
+    /// Page to go to when opened from cross-file search results, and which match on that page
     pdf_jump: Option<(usize, usize)>,
-    /// いまの幅で描く時のページの幅（ピクセル、先読みに使う）
+    /// Page width (pixels) when drawn at the current width, used for reading ahead
     pdf_render_width: u32,
-    /// 横断検索の結果を選んだ時刻（先読みの待ち合わせ）
+    /// When a cross-file search result was selected (for timing the read-ahead)
     hit_selected_at: Option<std::time::Instant>,
 
-    /// HTML を見た目通りに表示する WebView
+    /// WebView that shows HTML as it looks
     html: html::HtmlView,
-    /// ファイルごとに最後に読んだ位置
+    /// Last read position of each file
     positions: Positions,
-    /// 開いたファイルで、まだ戻っていない前の位置
+    /// Earlier position in the opened file not yet returned to
     resume: Option<Position>,
-    /// 見た目で表示している EPUB
+    /// EPUB being shown rendered
     epub: Option<epub_view::EpubState>,
-    /// EPUB を展開した一時フォルダ（終わる時に消す）
+    /// Temporary folder the EPUB was unpacked to (removed on exit)
     epub_dirs: Vec<PathBuf>,
-    /// 横断検索の結果から開いた EPUB で移る章
+    /// Chapter to go to in an EPUB opened from cross-file search results
     epub_jump: Option<(usize, Option<String>)>,
-    /// EPUB を開いた時に戻る、章の中のスクロール位置
+    /// Scroll position within the chapter to return to when the EPUB opens
     epub_resume_y: Option<f32>,
-    /// この描画で WebView を置く場所（HTML を見た目で表示していなければ None）
+    /// Where the WebView goes in this draw (None if HTML is not being shown rendered)
     html_rect: Option<Rect>,
-    /// フォルダのブックマーク
+    /// Folder bookmarks
     bookmarks: crate::bookmarks::Bookmarks,
     bm_tab: bookmarks_view::BookmarkTab,
-    /// 入力中のブックマークの名前
+    /// Bookmark name being typed
     bm_name: Option<bookmarks_view::NameEdit>,
 }
 
@@ -324,7 +324,7 @@ impl Gui {
         gui
     }
 
-    /// ディレクトリなら中を一覧し、ファイルならそのディレクトリを一覧して開く。
+    /// For a directory, list its contents; for a file, list its directory and open it.
     fn open_path(&mut self, start: &Path) {
         if start.is_dir() {
             self.change_dir(start.to_path_buf());
@@ -348,11 +348,11 @@ impl Gui {
         }
     }
 
-    /// HTML の中のリンクの行き先を開く。手元のファイルは wviewer で、Web は OS のブラウザで開く。
+    /// Open the destination of a link in HTML. Local files open in wviewer, the web in the OS browser.
     fn follow_link(&mut self, url: &str) {
         match html::parse_link(url) {
             Some(html::Link::File { path, fragment }) => {
-                // EPUB の中の別の章へ
+                // To another chapter in the EPUB
                 if self.epub_follow(&path, fragment.clone()) {
                     return;
                 }
@@ -368,7 +368,7 @@ impl Gui {
                 self.tab = LeftTab::Files;
                 self.open_path(&path);
             }
-            // 外へのリンクは、行き先を見せて確かめてから開く（既定は「開かない」）
+            // Links out are opened only after showing the destination and asking (the default is "do not open")
             Some(html::Link::External(url)) => self.confirm_url = Some(url),
             None => self.message = format!("このリンクは開けません: {url}"),
         }
@@ -378,7 +378,7 @@ impl Gui {
         let dir = dir.canonicalize().unwrap_or(dir);
         match list_dir(&dir) {
             Ok(entries) => {
-                // 親に戻った時は、出てきたディレクトリを選んでおく
+                // When going back to the parent, select the directory we came out of
                 let came_from = self.dir.clone();
                 self.dir = dir;
                 self.entries = entries;
@@ -427,7 +427,7 @@ impl Gui {
         }
         self.path = Some(path.clone());
         self.error = None;
-        // 横断検索の結果から開いた時は、その一致へ移る（前の位置には戻らない）
+        // When opened from cross-file search results, go to that match (not back to the earlier position)
         self.resume = if self.jump_line.is_none() {
             self.positions.get(&path)
         } else {
@@ -449,7 +449,7 @@ impl Gui {
         self.loading = Some(None);
         self.format = None;
         self.set_view_empty();
-        // PDF なら、文字を読み終えるのを待たずにページを開いて描く
+        // For a PDF, open and draw the pages without waiting for the text to be read
         if matches!(self.pdfium, Some(Ok(())))
             && crate::loader::detect(&path).ok() == Some(Format::Pdf)
         {
@@ -476,14 +476,14 @@ impl Gui {
         self.rematch();
     }
 
-    /// 表示する文書を差し替える。`fresh` なら先頭（または飛び先）から見せる。
+    /// Replace the document shown. If `fresh`, show it from the top (or the jump target).
     fn set_view(&mut self, format: Format, view: Arc<View>, fresh: bool) {
         self.format = Some(format);
         self.view = view;
         self.start_syntax();
         self.generation += 1;
         self.textures.clear();
-        // ページ表示の PDF は、文字を読み終えても位置を変えない
+        // A PDF in page view does not move when its text finishes loading
         if fresh && !self.pdf_active() {
             self.scroll_to_y = Some(0.0);
         }
@@ -492,8 +492,8 @@ impl Gui {
         self.apply_jump();
     }
 
-    /// テキストで言語が分かれば、色を付け始める（設定で切れる）。項目がすべて本文の行の時だけ
-    /// （項目の番号が行の番号になる）。
+    /// Start coloring text whose language is known (can be turned off in the config). Only when every item is a body line
+    /// (so item numbers are line numbers).
     fn start_syntax(&mut self) {
         self.syntax = None;
         if !crate::config::get().syntax_highlight || self.format != Some(Format::Text) {
@@ -512,12 +512,12 @@ impl Gui {
         }
     }
 
-    /// 文字の表示で、前に読んでいた行が読めたら、そこへ移る。
+    /// In text display, go to the earlier reading line once it has been read.
     fn apply_resume_text(&mut self) {
         let Some(r) = self.resume else {
             return;
         };
-        // ページ表示（PDF）や EPUB の章で覚えた位置なら、そのページの先頭
+        // For a position remembered in page view (PDF) or an EPUB chapter, the top of that page
         let item = if r.line > 0 {
             let reached = self.view.items.last().is_some_and(|i| i.line >= r.line);
             if !reached && self.loading.is_some() {
@@ -544,12 +544,12 @@ impl Gui {
         self.resume = None;
     }
 
-    /// いま開いているファイルの、読んでいる位置を覚える。
+    /// Remember the reading position in the file open now.
     fn remember_position(&mut self) {
         let Some(path) = self.path.clone() else {
             return;
         };
-        // まだ前の位置に戻っていない（すぐ別のファイルに移った）なら、前の位置のまま
+        // If not yet back at the earlier position (moved on to another file at once), keep the earlier one
         if self.resume.is_some() || self.error.is_some() {
             return;
         }
@@ -561,7 +561,7 @@ impl Gui {
             let Some(target) = e.chapter_path() else {
                 return;
             };
-            // 文字の表示（TUI も）では、その章の先頭の行
+            // In text display (and the TUI), the first line of that chapter
             let line = self
                 .view
                 .page_items
@@ -619,7 +619,7 @@ impl Gui {
             Position {
                 line,
                 page,
-                // 章が変われば、章の中のスクロール位置は使えない
+                // When the chapter changes, the scroll position within the chapter no longer applies
                 html_y: old
                     .html_y
                     .filter(|_| page.map(|p| p.0) == old.page.map(|p| p.0)),
@@ -629,7 +629,7 @@ impl Gui {
         self.positions.save();
     }
 
-    /// 横断検索の結果から開いた時、その行へ移る。
+    /// When opened from cross-file search results, go to that line.
     fn apply_jump(&mut self) {
         let Some(line) = self.jump_line else {
             return;
@@ -679,7 +679,7 @@ impl Gui {
         }
     }
 
-    // ---- ページ内検索 ----
+    // ---- In-page search ----
 
     fn rematch(&mut self) {
         let changed = self.searched != self.search;
@@ -723,7 +723,7 @@ impl Gui {
         self.message.clear();
     }
 
-    // ---- 横断検索 ----
+    // ---- Cross-file search ----
 
     fn start_grep(&mut self) {
         let q = self.grep_query.trim().to_owned();
@@ -734,7 +734,7 @@ impl Gui {
         self.tab = LeftTab::Grep;
         self.show_left = true;
         self.pane = Pane::List;
-        // 開いた先で一致箇所が目立つよう、ページ内検索にも同じ語を入れる
+        // Put the same term in the in-page search too, so the match stands out where it opens
         self.search = q;
         self.rematch();
     }
@@ -747,14 +747,14 @@ impl Gui {
         let path = self.grep.files[hit.file].clone();
         trace(|| format!("open_hit {i} {} line {}", path.display(), hit.line));
         self.jump_line = Some(hit.line);
-        // 同じページにある一致のうち何番目か（PDF のページ表示で、その一致へ移るため）
+        // Which match on the same page it is (to go to it in PDF page view)
         let rank = self.grep.hits[..i]
             .iter()
             .filter(|h| h.file == hit.file && h.page == hit.page)
             .count();
         self.pdf_jump = Some((hit.page, rank));
         if epub_view::is_epub(&path) {
-            // その章を開き、章の中で何番目の一致かを探す
+            // Open that chapter and find which match within the chapter it is
             self.epub_jump = Some((hit.page, None));
             self.html.find_after_load(&self.grep.query, rank);
         } else if html::is_html(&path) {
@@ -772,7 +772,7 @@ impl Gui {
         self.open_file(path);
     }
 
-    // ---- 位置 ----
+    // ---- Position ----
 
     fn top_item(&self) -> usize {
         let tops = &self.layout.tops;
@@ -798,14 +798,14 @@ impl Gui {
         let target = if forward {
             (cur + 1).min(pages.len() - 1)
         } else {
-            // ページの途中にいれば、そのページの先頭へ
+            // If partway down a page, to the top of that page
             let at_start = pages[cur] == self.top_item();
             if at_start { cur.saturating_sub(1) } else { cur }
         };
         self.scroll_to_item = Some(pages[target]);
     }
 
-    // ---- キー操作 ----
+    // ---- Key handling ----
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
@@ -829,7 +829,7 @@ impl Gui {
         });
         pressed.append(&mut self.held_tabs);
         for key in pressed {
-            // 入力欄に関係なく効くもの
+            // Keys that work regardless of input fields
             match key {
                 Key::F if ctrl && shift => {
                     self.focus_grep = true;
@@ -853,7 +853,7 @@ impl Gui {
                 }
                 _ => {}
             }
-            // ヘルプのキーは設定ファイル（[keys] の help）に従う。入力欄では文字のキーは打つ字になる
+            // The help key follows the config file (help in [keys]). In input fields, character keys type characters
             if (!typing || key.symbol_or_name().chars().count() > 1)
                 && config_action(key, ctrl, alt, shift) == Some(crate::app::Key::Help)
             {
@@ -866,15 +866,15 @@ impl Gui {
             if typing {
                 continue;
             }
-            // ほかの操作も端末版と同じく設定ファイル（[keys]）に従う。
-            // Esc は GUI では「やめる・閉じる」に使うので、quit に入っていても終了しない
+            // Other actions also follow the config file ([keys]), as in the terminal version.
+            // Esc is used for "cancel / close" in the GUI, so it does not quit even if it is in quit
             if key != Key::Escape
                 && let Some(action) = config_action(key, ctrl, alt, shift)
                 && self.run_action(ctx, action)
             {
                 continue;
             }
-            // GUI だけの操作（決まっていて変えられない）
+            // GUI-only actions (fixed, cannot be changed)
             let page = self.page_height();
             match key {
                 Key::Space if shift => self.scroll_body(-page),
@@ -883,7 +883,7 @@ impl Gui {
                 Key::Plus | Key::Equals if self.pdf_active() => self.pdf_zoom_step(true),
                 Key::Minus if self.pdf_active() => self.pdf_zoom_step(false),
                 Key::Num0 if self.pdf_active() => self.pdf_zoom = None,
-                // 画像のない文書では r / R も読み直し（Ctrl+R はいつでも）
+                // In documents without images, r / R also reload (Ctrl+R always does)
                 Key::R => self.reload(),
                 Key::Escape => {
                     if self.tab == LeftTab::Grep {
@@ -898,7 +898,7 @@ impl Gui {
         }
     }
 
-    /// 設定ファイルで名前の付いた操作を行う。GUI では意味のない時は false（ほかのキーとして扱う）。
+    /// Perform an action named in the config file. false when it means nothing in the GUI (treated as another key).
     fn run_action(&mut self, ctx: &egui::Context, action: crate::app::Key) -> bool {
         use crate::app::Key as A;
         let page = self.page_height();
@@ -942,7 +942,7 @@ impl Gui {
             A::PrevPage => self.jump_page(false),
             A::ScrollRight => self.scroll_to_x = Some(self.view_left + self.hscroll_step()),
             A::ScrollLeft => self.scroll_to_x = Some(self.view_left - self.hscroll_step()),
-            // 画像のない文書では回さない（r は読み直しになる）
+            // Do not rotate in documents without images (r reloads instead)
             A::RotateRight | A::RotateLeft if self.has_images() => {
                 let turn = if action == A::RotateRight {
                     crate::images::Turn::Right
@@ -952,7 +952,7 @@ impl Gui {
                 self.image_rotation = crate::images::turned(self.image_rotation, turn);
             }
             A::RotateRight | A::RotateLeft => return false,
-            // 端末の画像の表示方式は GUI にはない
+            // The GUI has no terminal image protocol
             A::CycleImageProtocol => return false,
             A::Bookmarks => self.open_bookmarks(),
             A::AddBookmark => self.add_bookmark(),
@@ -961,12 +961,12 @@ impl Gui {
         true
     }
 
-    /// 1画面ぶんの高さ（少し重ねて送る）。
+    /// Height of one screen (moved with a little overlap).
     fn page_height(&self) -> f32 {
         (self.view_height * 0.9).max(40.0)
     }
 
-    /// 本文を縦に `dy` だけ動かす。±無限大なら先頭 / 末尾へ。
+    /// Move the body vertically by `dy`. ± infinity goes to the top / end.
     fn scroll_body(&mut self, dy: f32) {
         if self.html_active() {
             let how = if dy == f32::NEG_INFINITY {
@@ -994,7 +994,7 @@ impl Gui {
         });
     }
 
-    /// 一覧で Enter: フォルダなら入り、ファイルなら開いて本文へ移る（端末版と同じ）。
+    /// Enter in the list: enter a folder, or open a file and move to the body (as in the terminal version).
     fn enter(&mut self) {
         match self.tab {
             LeftTab::Files => {
@@ -1014,7 +1014,7 @@ impl Gui {
         }
     }
 
-    /// 戻る: 本文からは一覧へ、検索結果やブックマークからはファイル一覧へ、ファイル一覧からは親フォルダへ。
+    /// Back: from the body to the list, from search results or bookmarks to the file list, from the file list to the parent folder.
     fn back(&mut self) {
         if self.pane == Pane::Body && self.show_left {
             self.pane = Pane::List;
@@ -1059,7 +1059,7 @@ impl Gui {
         }
     }
 
-    // ---- 描画 ----
+    // ---- Drawing ----
 
     fn top_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -1117,7 +1117,7 @@ impl Gui {
                     self.reload();
                 }
                 ui.separator();
-                // 横断検索
+                // Cross-file search
                 if ui.button("横断検索").clicked() {
                     self.start_grep();
                 }
@@ -1134,7 +1134,7 @@ impl Gui {
                     self.start_grep();
                 }
                 ui.separator();
-                // ページ内検索
+                // In-page search
                 if ui.small_button("▼").on_hover_text("次 (F3 / n)").clicked() {
                     self.step_match(true);
                 }
@@ -1166,7 +1166,7 @@ impl Gui {
                 if std::mem::take(&mut self.focus_search) {
                     search_box.request_focus();
                 }
-                // 小さな文書は打つたびに探し直す
+                // Small documents are searched again on every keystroke
                 if search_box.changed() && self.view.items.len() < 200_000 {
                     self.rematch();
                 }
@@ -1198,7 +1198,7 @@ impl Gui {
             } else if self.html_active() {
                 ui.label("HTML");
             } else if let Some(name) = self.syntax.as_ref().and_then(Highlighter::name) {
-                // 色付けしている時は、テキストの代わりに言語の名前を出す
+                // When coloring, show the language name in place of "text"
                 ui.label(name);
             } else if let Some(f) = self.format {
                 ui.label(f.label());
@@ -1250,7 +1250,7 @@ impl Gui {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                // 端末版のステータス行と同じ案内（設定ファイルのキー）
+                // Same hints as the terminal status line (keys from the config file)
                 ui.weak(format!("{} W:折り返し", crate::config::get().keys.help()));
             });
         });
@@ -1310,7 +1310,7 @@ impl Gui {
             .auto_shrink(false)
             .show(ui, |ui| {
                 for (i, e) in self.entries.iter().enumerate() {
-                    // 見えない文字や向きを変える文字は目に見える記号にし、赤い ! を付ける
+                    // Invisible and direction-changing characters become visible symbols, marked with a red !
                     let name = crate::width::sanitize(&e.name, 1);
                     let mark = if crate::sanitize::is_suspicious(&e.name) {
                         "! "
@@ -1423,9 +1423,9 @@ impl Gui {
             return;
         }
         if self.html_active() {
-            // 前の位置へは WebView の側で戻る
+            // The WebView goes back to the earlier position itself
             self.resume = None;
-            // WebView はこの場所に重ねて置く（描画の終わりで）
+            // The WebView is laid over this place (at the end of drawing)
             let rect = ui.available_rect_before_wrap();
             ui.allocate_rect(rect, Sense::hover());
             self.html_rect = Some(rect);
@@ -1450,7 +1450,7 @@ impl Gui {
         if let Some(item) = self.scroll_to_item.take()
             && let Some(&top) = self.layout.tops.get(item)
         {
-            // 少し上に余裕を持たせる
+            // Leave a little room above
             area = area.vertical_scroll_offset((top - height * 0.25).max(0.0));
         } else if let Some(y) = self.scroll_to_y.take() {
             let max = (self.layout.total - height).max(0.0);
@@ -1464,13 +1464,13 @@ impl Gui {
             h.clear_waiting();
         }
         let out = area.show_viewport(ui, |ui, viewport| {
-            // 折り返す時も、画面より広い表は横へスクロールして見る
+            // Even when wrapping, tables wider than the screen are viewed by scrolling sideways
             let content_w = if wrap {
                 self.layout.table_width.max(width)
             } else {
                 self.layout.content_width.max(width)
             };
-            // 折り返す文は画面の幅で折り返す
+            // Wrapped text wraps at the screen width
             let text_w = if wrap { width } else { content_w };
             ui.set_min_size(vec2(content_w, self.layout.total));
             let origin = ui.min_rect().min;
@@ -1495,7 +1495,7 @@ impl Gui {
             }
             self.layout.tops = tops;
         });
-        // 裏で読み終えていない所を色なしで描いたら、少し後で描き直す
+        // If parts not yet read in the background were drawn uncolored, draw again a little later
         if self.syntax.as_ref().is_some_and(Highlighter::waiting) {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
@@ -1505,7 +1505,7 @@ impl Gui {
         self.view_width = out.inner_rect.width();
     }
 
-    /// いまのファイルが HTML で、見た目で表示できるか。
+    /// Whether the current file is HTML that can be shown rendered.
     fn html_available(&self) -> bool {
         self.html.failed.is_none()
             && self
@@ -1514,12 +1514,12 @@ impl Gui {
                 .is_some_and(|p| html::is_html(p) || epub_view::is_epub(p))
     }
 
-    /// HTML を見た目で表示しているか。
+    /// Whether HTML is being shown rendered.
     fn html_active(&self) -> bool {
         self.page_mode && self.html_available()
     }
 
-    /// 横スクロール1回で動かす幅（見えている幅の3分の1）。
+    /// Width moved by one horizontal scroll (a third of the visible width).
     fn hscroll_step(&self) -> f32 {
         (self.view_width / 3.0).max(40.0)
     }
@@ -1528,7 +1528,7 @@ impl Gui {
         self.wrap && self.text_lines() <= MAX_WRAP_LINES
     }
 
-    /// 各項目の高さを計り、縦位置を決める。
+    /// Measure the height of each item and fix its vertical position.
     fn compute_layout(&mut self, ui: &Ui, style: &Styles, width: f32, height: f32) {
         let wrap = self.wrap_active();
         let key = (
@@ -1597,7 +1597,7 @@ impl Gui {
                 }
             };
         }
-        // 最後の項目の下端
+        // Bottom of the last item
         tops.push(y);
         self.layout = Layout {
             key: Some(key),
@@ -1720,7 +1720,7 @@ impl Gui {
                     rect.height() - 8.0,
                 );
                 let r = Rect::from_min_size(rect.min + vec2(0.0, 4.0), size);
-                // 画素は作り直さず、貼り付ける時のテクスチャ座標を回す
+                // Pixels are not rebuilt; the texture coordinates are rotated when pasting
                 let mut mesh = egui::Mesh::with_texture(tex.id());
                 let corners = [
                     r.left_top(),
@@ -1791,14 +1791,14 @@ impl Gui {
                 if !text.is_empty() {
                     let galley =
                         painter.layout_no_wrap((*text).to_owned(), style.body.clone(), text_color);
-                    // 数値は右寄せ
+                    // Numbers aligned right
                     let numeric = !header && looks_numeric(text) && galley.size().x <= clip.width();
                     let x = if numeric {
                         clip.right() - galley.size().x
                     } else {
                         clip.left()
                     };
-                    // 折り返す行の中では上にそろえる
+                    // Align to the top within a wrapped row
                     let y = if t.lines_of(row) > 1 {
                         rect.top() + (style.cell_height() - galley.size().y) / 2.0
                     } else {
@@ -1809,7 +1809,7 @@ impl Gui {
                         .galley(pos2(x, y), galley, text_color);
                 }
             } else {
-                // 列幅を超えるセルは折り返して上から並べる
+                // Cells wider than the column wrap and are laid out from the top
                 let mut y = rect.top() + (style.cell_height() - style.row) / 2.0;
                 for text in lines {
                     let galley =
@@ -1828,7 +1828,7 @@ impl Gui {
         if row == 0 {
             painter.hline(row_rect.x_range(), rect.top(), stroke);
         }
-        // セルの文字を選んで写せるよう、行全体をクリックで写せるようにする
+        // Make the whole row copyable with a click, so cell text can be selected and copied
         let resp = ui.interact(
             row_rect,
             ui.scope_id().with(("row", table, row)),
@@ -1850,8 +1850,8 @@ impl eframe::App for Gui {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.html.take_keys(raw_input);
-        // egui は Tab で入力欄やボタンへ移ってしまうので、入力中やダイアログを開いている時の
-        // ほかは先に取っておき、一覧と本文の切り替え（[keys] の switch_focus）に使う
+        // egui moves to input fields and buttons on Tab, so unless typing or a dialog is open,
+        // take it first and use it to switch between the list and the body (switch_focus in [keys])
         let modal = self.show_help || self.confirm_url.is_some() || self.bm_name.is_some();
         if modal || ctx.egui_wants_keyboard_input() {
             return;
@@ -1882,7 +1882,7 @@ impl eframe::App for Gui {
         if self.grep.searching() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        // ファイルのドロップ
+        // Dropped files
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1895,7 +1895,7 @@ impl eframe::App for Gui {
             self.tab = LeftTab::Files;
             self.open_path(&p);
         }
-        // HTML の中でクリックされたリンク
+        // Link clicked in the HTML
         if let Some(url) = self.html.take_links().pop() {
             self.follow_link(&url);
         }
@@ -1934,7 +1934,7 @@ impl eframe::App for Gui {
 }
 
 impl Gui {
-    /// クリックした側にキー入力を向け、キーの効く側を細い枠で示す。
+    /// Point key input at the side clicked, and show the side keys act on with a thin frame.
     fn track_pane(&mut self, ctx: &egui::Context, list: Option<Rect>, body: Rect) {
         if !self.show_left {
             self.pane = Pane::Body;
@@ -1971,10 +1971,10 @@ impl Gui {
         );
     }
 
-    /// ページの中の Web のリンクを、ブラウザで開いてよいか確かめる。
+    /// Ask whether a web link in the page may be opened in the browser.
     ///
-    /// 行き先はページの見た目の文字ではなく本当の URL を、制御文字などを見える形にして出す。
-    /// Enter と Esc は「開かない」。開くのは「開く」を押すか Y の時だけ。
+    /// The destination shown is the real URL, not the page's visible text, with control characters and the like made visible.
+    /// Enter and Esc mean "do not open". It opens only on the "Open" button or Y.
     fn confirm_external(&mut self, ctx: &egui::Context) {
         let Some(url) = self.confirm_url.clone() else {
             return;
@@ -2029,7 +2029,7 @@ impl Gui {
         }
     }
 
-    /// キー操作のヘルプ。Esc・ヘルプのキー・外側のクリックで閉じる。
+    /// Key help. Closes on Esc, the help key, or a click outside.
     fn help_window(&mut self, ctx: &egui::Context) {
         let (ctrl, alt, shift) =
             ctx.input(|i| (i.modifiers.command, i.modifiers.alt, i.modifiers.shift));
@@ -2056,14 +2056,14 @@ impl Gui {
             egui::ScrollArea::vertical()
                 .max_height(max_h)
                 .show(ui, |ui| {
-                    // 1つの表にして、どの節もキーの列の幅をそろえる
+                    // One table, so the key column has the same width in every section
                     egui::Grid::new("key-help")
                         .num_columns(2)
                         .spacing([16.0, 2.0])
                         .show(ui, |ui| {
                             for (n, section) in sections.iter().enumerate() {
                                 if n > 0 {
-                                    // 節の間を1行あける（Grid の中では add_space が使えない）
+                                    // One blank line between sections (add_space cannot be used inside a Grid)
                                     ui.label("");
                                     ui.end_row();
                                 }
@@ -2087,7 +2087,7 @@ impl Gui {
         }
     }
 
-    /// WebView を HTML の表示場所に合わせる（HTML でなければ隠す）。
+    /// Fit the WebView to the HTML area (hide it if not HTML).
     fn place_html(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let target = if self.epub_active() {
             self.epub_target()
@@ -2095,7 +2095,7 @@ impl Gui {
             self.path.clone()
         };
         match (self.html_rect, target) {
-            // 一覧などのポップアップ（EPUB の目次）は WebView の下になって見えないので、開いている間は隠す
+            // Popups such as lists (the EPUB contents) would be hidden under the WebView, so hide it while one is open
             (Some(_), Some(_))
                 if egui::Popup::is_any_open(ctx)
                     || self.confirm_url.is_some()
@@ -2112,7 +2112,7 @@ impl Gui {
             }
             _ => self.html.hide(),
         }
-        // egui の側を押したら、キー入力を WebView から戻す
+        // When egui's side is pressed, take key input back from the WebView
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.html.focus_parent();
         }
@@ -2120,7 +2120,7 @@ impl Gui {
     }
 }
 
-/// 描画に使う大きさとフォント。
+/// Sizes and fonts used for drawing.
 struct Styles {
     body: FontId,
     row: f32,
@@ -2170,7 +2170,7 @@ impl Styles {
     }
 }
 
-/// `rect` の左上に寄せて置く（`Ui::put` は中央に寄せる）。
+/// Place at the top left of `rect` (`Ui::put` centers).
 fn put_left(ui: &mut Ui, rect: Rect, widget: impl egui::Widget) {
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -2180,8 +2180,8 @@ fn put_left(ui: &mut Ui, rect: Rect, widget: impl egui::Widget) {
     );
 }
 
-/// 1行分の文字の組み方。`mark` があれば、その語に背景色を付ける。
-/// `colors` はソースコードの色の範囲（色付けしない時は空）と、暗いテーマか。
+/// Text layout for one line. If `mark` is given, that term gets a background color.
+/// `colors` holds the source code color ranges (empty when not coloring) and whether the theme is dark.
 fn text_job(
     s: &str,
     font: &FontId,
@@ -2197,7 +2197,7 @@ fn text_job(
         job.append(s, 0.0, TextFormat::simple(font.clone(), color));
         return job;
     }
-    // 色の範囲を、検索の一致と重ねて区切る（一致の所は一致の色が勝つ）
+    // Split the color ranges where they overlap search matches (the match color wins on matches)
     for (start, end, class, marked) in syntax::segments(s.len(), colors.0, &ranges) {
         let format = if marked {
             let mut f = TextFormat::simple(font.clone(), Color32::BLACK);
@@ -2212,7 +2212,7 @@ fn text_job(
     job
 }
 
-/// GUI でのソースコードの色。暗いテーマと明るいテーマで変える。
+/// Source code colors in the GUI, different for dark and light themes.
 fn syntax_color(class: syntax::Class, dark: bool) -> Color32 {
     use syntax::Class::*;
     let (d, l) = match class {
@@ -2230,7 +2230,7 @@ fn syntax_color(class: syntax::Class, dark: bool) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// 大文字小文字を区別せずに `q` が現れる範囲（バイト位置）。
+/// Ranges (byte positions) where `q` appears, ignoring case.
 fn match_ranges(s: &str, q: &str) -> Vec<(usize, usize)> {
     if q.is_empty() {
         return Vec::new();
@@ -2239,7 +2239,7 @@ fn match_ranges(s: &str, q: &str) -> Vec<(usize, usize)> {
         (s.to_ascii_lowercase(), q.to_ascii_lowercase())
     } else {
         let lower = s.to_lowercase();
-        // 小文字にすると長さが変わる文字があれば、位置が合わないので行全体に印を付ける
+        // If there are characters whose length changes when lower-cased, positions do not line up, so mark the whole line
         if lower.len() != s.len() {
             return vec![(0, s.len())];
         }
@@ -2269,8 +2269,8 @@ fn looks_numeric(s: &str) -> bool {
             .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
 }
 
-/// 画像の表示サイズ。元の大きさより大きくせず、`max_w` × `max_h` に収める。
-/// 時計回りに 90° × `quarters` 回した時の縦横。
+/// Display size of an image: never larger than the original, fitted within `max_w` x `max_h`.
+/// Width and height after turning 90° x `quarters` clockwise.
 fn rotated_size(px: [usize; 2], quarters: u8) -> [usize; 2] {
     if quarters % 2 == 1 {
         [px[1], px[0]]
@@ -2279,7 +2279,7 @@ fn rotated_size(px: [usize; 2], quarters: u8) -> [usize; 2] {
     }
 }
 
-/// 時計回りに 90° × `quarters` 回して貼る時、画面上の左上・右上・右下・左下に来るテクスチャ座標。
+/// Texture coordinates that land at the screen's top left, top right, bottom right and bottom left when pasted turned 90° x `quarters` clockwise.
 fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
     let corners = [
         pos2(0.0, 0.0),
@@ -2287,12 +2287,12 @@ fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
         pos2(1.0, 1.0),
         pos2(0.0, 1.0),
     ];
-    // 時計回りに回すと、画面の左上には元の左下が来る
+    // Turned clockwise, the original bottom left comes to the screen's top left
     let shift = usize::from(4 - quarters % 4);
     std::array::from_fn(|i| corners[(i + shift) % 4])
 }
 
-/// 押されたキーに設定ファイル（[keys]）で割り当てた操作。
+/// Action bound to the pressed key in the config file ([keys]).
 fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::app::Key> {
     lookup_action(&crate::config::get().keys, key, ctrl, alt, shift)
 }
@@ -2313,7 +2313,7 @@ fn lookup_action(
     keys.lookup(code, mods)
 }
 
-/// egui のキーを、設定ファイルの書き方（端末版のキー）に読み替える。
+/// Translate an egui key into the config file notation (the terminal version's keys).
 fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode> {
     use ratatui::crossterm::event::KeyCode as C;
     Some(match key {
@@ -2333,7 +2333,7 @@ fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode>
         Key::Insert => C::Insert,
         Key::Delete => C::Delete,
         Key::Space => C::Char(' '),
-        // egui には < > のキーがないので、US 配列・JIS 配列で共通の Shift+, と Shift+. を読み替える
+        // egui has no < > keys, so translate Shift+, and Shift+. which are shared by US and JIS layouts
         Key::Comma if shift => C::Char('<'),
         Key::Period if shift => C::Char('>'),
         _ => {
@@ -2348,7 +2348,7 @@ fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode>
             if chars.next().is_some() {
                 return None;
             }
-            // 文字キーは Shift で大文字にする（端末版の "R" と同じ書き方で効くように）
+            // Character keys become upper case with Shift (so the terminal-style "R" works)
             C::Char(if shift {
                 c.to_ascii_uppercase()
             } else {
@@ -2421,10 +2421,10 @@ mod tests {
         assert_eq!(rotated_size([40, 20], 1), [20, 40]);
         assert_eq!(rotated_size([40, 20], 2), [40, 20]);
         assert_eq!(rotated_uvs(0)[0], pos2(0.0, 0.0));
-        // 時計回り 90°: 左上に元の左下、右上に元の左上
+        // 90° clockwise: original bottom left at top left, original top left at top right
         assert_eq!(rotated_uvs(1)[0], pos2(0.0, 1.0));
         assert_eq!(rotated_uvs(1)[1], pos2(0.0, 0.0));
-        // 反時計回り 90°: 左上に元の右上
+        // 90° counterclockwise: original top right at top left
         assert_eq!(rotated_uvs(3)[0], pos2(1.0, 0.0));
     }
 
@@ -2435,7 +2435,7 @@ mod tests {
         let at = |key, ctrl, shift| lookup_action(&keys, key, ctrl, false, shift);
         assert_eq!(at(Key::R, false, false), Some(Action::RotateRight));
         assert_eq!(at(Key::R, false, true), Some(Action::RotateLeft));
-        // Ctrl+R は再読み込みのまま
+        // Ctrl+R stays reload
         assert_eq!(at(Key::R, true, false), None);
     }
 
@@ -2459,7 +2459,7 @@ mod tests {
         assert_eq!(at(Key::Num3, false), Some(Action::GoBookmark(3)));
         assert_eq!(at(Key::W, false), None);
 
-        // 割り当てを変えると GUI でも変わる（less のように b で戻すなど）
+        // Changing a binding changes it in the GUI too (b pages back as in less, and so on)
         let (config, warnings) = crate::config::parse(
             "[keys]\npage_up = [\"b\", \"PageUp\"]\nbookmarks = \"A-b\"\ndown = \"C-n\"\n",
         );
@@ -2483,7 +2483,7 @@ mod tests {
     #[test]
     fn help_keys_follow_the_config() {
         use crate::app::Key as Action;
-        // ? は多くの配列で Shift と一緒に届く
+        // ? arrives with Shift on many layouts
         assert_eq!(
             config_action(Key::Questionmark, false, false, true),
             Some(Action::Help)

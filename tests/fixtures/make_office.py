@@ -1,4 +1,4 @@
-"""テスト用の Word / PowerPoint ファイルを作る。
+"""Build the Word / PowerPoint files used by the tests.
 
     python3 tests/fixtures/make_office.py tests/fixtures
 """
@@ -11,7 +11,7 @@ from pptx.util import Inches
 
 out = Path(sys.argv[1])
 
-# 図として埋め込む小さな画像（青い四角に白い線）
+# Small image embedded as a picture (a blue square with a white line)
 from PIL import Image, ImageDraw
 
 img = Image.new("RGB", (64, 32), (40, 90, 200))

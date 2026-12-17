@@ -1,10 +1,10 @@
-//! ディレクトリ以下のファイルを横断して検索する。
+//! Search across the files under a directory.
 //!
-//! 生のバイト列ではなく、各ローダーが取り出した表示用のテキストを検索するので、
-//! Word・Excel・PowerPoint・PDF の中身も、Shift_JIS のテキストも同じように探せる。
-//! 行番号はプレビューの行番号と同じなので、一致した所へそのまま飛べる。
+//! The display text each loader extracts is searched, not the raw bytes, so the contents of
+//! Word, Excel, PowerPoint and PDF files and Shift_JIS text can all be found the same way.
+//! Line numbers are the preview's line numbers, so a match can be jumped to directly.
 //!
-//! 検索は裏のスレッドで並列に行い、結果はファイル一覧の順に届く。
+//! The search runs in parallel on background threads, and results arrive in file-list order.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,57 +16,57 @@ use std::time::{Duration, Instant};
 use crate::document::Lines;
 use crate::loader::{self, Format};
 
-/// これより多く一致したら打ち切る。
+/// Stop after this many matches.
 pub const MAX_HITS: usize = 10_000;
-/// 調べるファイル数の上限（ルートを `/` にした時などの歯止め）。
+/// Maximum number of files to look at (a brake for cases such as a root of `/`).
 const MAX_FILES: usize = 100_000;
-/// 一覧に出す一致行の最大文字数。
+/// Maximum characters of a matching line shown in the list.
 const SNIPPET_CHARS: usize = 200;
-/// 一致箇所がこれより後ろにある行は、前を省いて見せる。
+/// Lines whose match is further in than this are shown with the start cut off.
 const SNIPPET_FAR: usize = 20;
-/// 前を省く時に、一致箇所の前に残す文字数。
+/// Characters kept before the match when the start is cut off.
 const SNIPPET_BEFORE: usize = 12;
 
-/// 1つの一致。
+/// One match.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
-    /// `Grep::files` の添字
+    /// Index into `Grep::files`
     pub file: usize,
-    /// プレビューでの行番号（0始まり）
+    /// Line number in the preview (from 0)
     pub line: usize,
-    /// 何ページ目（シート、スライド）にあるか（0始まり）
+    /// Page (sheet, slide) it is on (from 0)
     pub page: usize,
-    /// 一覧に出す、一致箇所のまわりの文字列
+    /// Text around the match, shown in the list
     pub text: String,
 }
 
-/// 検索スレッドから届く知らせ。
+/// Messages from the search threads.
 enum Event {
-    /// 調べるファイルの数
+    /// Number of files to look at
     Total(usize),
-    /// 1ファイル調べ終えた（一致がなくても届く。ファイル一覧の順に届く）
+    /// One file has been searched (sent even with no match; arrives in file-list order)
     File(PathBuf, Vec<(usize, usize, String)>),
 }
 
-/// 横断検索の状態。
+/// Cross-file search state.
 #[derive(Default)]
 pub struct Grep {
-    /// 入力中の検索語（入力していなければ None）
+    /// Search term being typed (None if not typing)
     pub input: Option<String>,
-    /// 検索中または検索済みの語
+    /// Term being searched or already searched
     pub query: String,
-    /// 検索を始めたディレクトリ
+    /// Directory the search started from
     pub root: PathBuf,
-    /// 一致のあったファイル
+    /// Files with matches
     pub files: Vec<PathBuf>,
     pub hits: Vec<Hit>,
-    /// 選んでいる一致（hits の添字）
+    /// Selected match (index into hits)
     pub selected: usize,
-    /// 左ペインに結果を出しているか
+    /// Whether results are shown in the left pane
     pub active: bool,
-    /// 検索中なら（調べ終えたファイル数, 全ファイル数）。全体の数が分かるまでは 0
+    /// While searching, (files searched, total files). The total is 0 until it is known
     pub progress: Option<(usize, usize)>,
-    /// 一致が多すぎて打ち切った
+    /// Stopped because there were too many matches
     pub truncated: bool,
     job: Option<Job>,
 }
@@ -83,7 +83,7 @@ impl Drop for Job {
 }
 
 impl Grep {
-    /// `root` 以下で `query` を探し始める。前の検索は取り消す。
+    /// Start looking for `query` under `root`. Cancels the previous search.
     pub fn start(&mut self, root: PathBuf, query: String) {
         self.job = None;
         self.files.clear();
@@ -105,7 +105,7 @@ impl Grep {
         self.hits.get(self.selected)
     }
 
-    /// 一致のあったファイルの、検索を始めたディレクトリからの相対パス。
+    /// Path of a file with matches, relative to the directory the search started from.
     pub fn display_path(&self, file: usize) -> String {
         let path = &self.files[file];
         path.strip_prefix(&self.root)
@@ -114,7 +114,7 @@ impl Grep {
             .to_string()
     }
 
-    /// 届いている結果を `timeout` まで待って取り込む。何か変わったら true。
+    /// Wait up to `timeout` for results and take them in. true if anything changed.
     pub fn poll(&mut self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut changed = false;
@@ -174,7 +174,7 @@ impl Grep {
         self.progress = None;
     }
 
-    /// 選択を動かす。端で止まる。
+    /// Move the selection. Stops at the ends.
     pub fn move_selection(&mut self, delta: isize) -> bool {
         if self.hits.is_empty() {
             return false;
@@ -187,7 +187,7 @@ impl Grep {
     }
 }
 
-/// 検索スレッドを起動する。
+/// Start the search thread.
 fn spawn(root: PathBuf, query: String) -> Job {
     let (tx, events) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -227,7 +227,7 @@ fn run(root: &Path, query: &str, cancel: &AtomicBool, tx: &Sender<Event>) {
             });
         }
         drop(done_tx);
-        // 終わった順ではなく、ファイル一覧の順に送る
+        // Send in file-list order, not in the order they finish
         let mut pending = BTreeMap::new();
         let mut emit = 0;
         for (i, hits) in done_rx {
@@ -242,9 +242,9 @@ fn run(root: &Path, query: &str, cancel: &AtomicBool, tx: &Sender<Event>) {
     });
 }
 
-/// `root` 以下のファイルを集める。各ディレクトリの中では、ファイルを名前順に並べてから
-/// サブディレクトリに入る。隠しファイルは設定で表示する時だけ。シンボリックリンクのディレクトリには入らない。
-/// 始めたディスクの外（ネットワークのドライブ、別のディスク、/proc などのカーネルのファイルシステム）には入らない。
+/// Collect the files under `root`. Within each directory, files are taken in name order before
+/// going into subdirectories. Hidden files only when the config shows them. Symlinked directories are not entered.
+/// Nothing outside the starting disk is entered (network drives, other disks, kernel file systems such as /proc).
 fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     let show_hidden = crate::config::get().show_hidden;
     let root_dev = device(root);
@@ -279,7 +279,7 @@ fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
         }
         here.sort();
         files.extend(here);
-        // 後に積んだものから取り出すので、逆順に積む
+        // Pushed in reverse, since the last pushed comes out first
         subdirs.sort();
         stack.extend(subdirs.into_iter().rev());
     }
@@ -287,7 +287,7 @@ fn collect_files(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     files
 }
 
-/// ファイルのあるディスク（Unix のデバイス番号）。分からなければ None（どこでも入る）。
+/// Disk the file is on (Unix device number). None if unknown (anything may be entered).
 fn device(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
@@ -301,7 +301,7 @@ fn device(path: &Path) -> Option<u64> {
     }
 }
 
-/// 1つのファイルを読み、一致した行の番号とページ番号、一覧に出す文字列を返す。読めないファイルは飛ばす。
+/// Read one file and return the line and page numbers of matching lines and the text for the list. Unreadable files are skipped.
 pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize, usize, String)> {
     let Ok(format) = loader::detect(path) else {
         return Vec::new();
@@ -324,7 +324,7 @@ pub fn search_file(path: &Path, query: &str, cancel: &AtomicBool) -> Vec<(usize,
         .collect()
 }
 
-/// 大文字小文字を区別せずに `query` を含む行の番号を集める。
+/// Collect the numbers of lines containing `query`, ignoring case.
 pub fn matching_lines(lines: &Lines, query: &str) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
@@ -343,8 +343,8 @@ pub fn matching_lines(lines: &Lines, query: &str) -> Vec<usize> {
         .collect()
 }
 
-/// 小文字の ASCII 検索語 `needle` が `line` に含まれるか、大文字小文字を区別せずに調べる。
-/// 行ごとに小文字の複製を作らないので、大きなファイルでも速い。
+/// Whether the lower-case ASCII term `needle` is in `line`, ignoring case.
+/// No lower-case copy is made per line, so it is fast on large files too.
 pub fn contains_ascii_ignore_case(line: &str, needle: &str) -> bool {
     let (hay, n) = (line.as_bytes(), needle.as_bytes());
     let Some((&first, rest)) = n.split_first() else {
@@ -359,10 +359,10 @@ pub fn contains_ascii_ignore_case(line: &str, needle: &str) -> bool {
     })
 }
 
-/// 小文字の検索語 `q` が `line` の何バイト目から一致するか（大文字小文字は区別しない）。
+/// Byte offset in `line` where the lower-case term `q` matches (ignoring case).
 fn find_ignore_case(line: &str, q: &str) -> Option<usize> {
     let mut lower = String::with_capacity(line.len());
-    // 小文字にした文字列の各バイトが、元の行のどの位置から来たか
+    // For each byte of the lower-cased string, where in the original line it came from
     let mut origin = Vec::with_capacity(line.len());
     for (i, c) in line.char_indices() {
         lower.extend(c.to_lowercase());
@@ -371,7 +371,7 @@ fn find_ignore_case(line: &str, q: &str) -> Option<usize> {
     lower.find(q).map(|p| origin[p])
 }
 
-/// 一覧に出す文字列。前後の空白を除き、一致箇所が後ろの方なら前を「…」で省く。
+/// Text shown in the list. Surrounding spaces removed, and the start cut to "…" if the match is far in.
 fn snippet(line: &str, q: &str) -> String {
     let line = line.trim();
     let start = find_ignore_case(line, q)
@@ -415,7 +415,7 @@ mod tests {
         assert!(s.starts_with("…あああ"), "{s}");
         assert!(s.contains("ここに一致"));
         assert_eq!(s.chars().count(), 1 + SNIPPET_CHARS);
-        // 小文字にすると長さの変わる文字があっても位置がずれない
+        // Positions stay right even with characters whose length changes when lower-cased
         assert_eq!(find_ignore_case("İİİx", "x"), Some(6));
     }
 

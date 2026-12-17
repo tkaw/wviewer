@@ -1,47 +1,47 @@
-//! 全形式共通のドキュメントモデル。
+//! Document model shared by all formats.
 //!
-//! 各形式のローダーはファイルをこのモデルに変換し、ビューアはこのモデルだけを表示する。
+//! Each format's loader turns a file into this model, and the viewer shows only this model.
 
 use std::borrow::Cow;
 
 use crate::config;
 use crate::width;
 
-/// ドキュメントを構成する要素。
+/// Parts of a document.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
-    /// 見出し（レベル1〜6）
+    /// Heading (level 1-6)
     Heading(u8, String),
-    /// 段落
+    /// Paragraph
     Paragraph(String),
-    /// 表
+    /// Table
     Table(Table),
-    /// 画像（`Document::images` の添字）
+    /// Image (index into `Document::images`)
     Image(usize),
 }
 
-/// 表。全セルの文字を1つの文字列にまとめて持つ。
+/// A table. The text of all cells is kept in one string.
 ///
-/// セルごとに `String` を持つと、大きな CSV では元のファイルの数倍のメモリを使う
-/// （40 MB・90 万行の CSV で約 200 MB）。まとめて持つと元の大きさに近くなる。
-/// 位置は 4 バイトで持つので、表の文字は合わせて 4 GiB まで（それを超える行は足さない）。
+/// A `String` per cell makes a large CSV use several times the file's size in memory
+/// (about 200 MB for a 40 MB CSV of 900,000 rows). Keeping it together stays close to the original size.
+/// Positions are 4 bytes, so a table holds at most 4 GiB of text in all (rows beyond that are not added).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Table {
     text: String,
-    /// 各セルの終わりの位置（`text` の中）。セルの始まりは前のセルの終わり
+    /// End of each cell (in `text`). A cell starts where the previous one ends
     ends: Vec<u32>,
-    /// 各行の最初のセル（`ends` の添字）
+    /// First cell of each row (index into `ends`)
     starts: Vec<u32>,
 }
 
-/// 表に入れられる文字の量とセルの数の上限（位置を `u32` で持つため）。
+/// Limits on the text and number of cells a table can hold (positions are `u32`).
 const MAX_TABLE: usize = u32::MAX as usize;
 
-/// 表が上限に達して、行を足せなかったことを示す文。
+/// Text saying the table hit its limit and rows could not be added.
 pub const TABLE_TRUNCATED: &str = "（表が大きすぎるため、ここまでで打ち切りました）";
 
 impl Table {
-    /// 行を1つ足す。表の上限（4 GiB）を超える行は足さずに false を返す。
+    /// Add one row. A row that would exceed the table limit (4 GiB) is not added, and false is returned.
     pub fn push_row<S: AsRef<str>>(&mut self, cells: impl IntoIterator<Item = S>) -> bool {
         let (text_len, cells_len) = (self.text.len(), self.ends.len());
         for cell in cells {
@@ -57,7 +57,7 @@ impl Table {
         true
     }
 
-    /// 行数。
+    /// Number of rows.
     pub fn len(&self) -> usize {
         self.starts.len()
     }
@@ -66,12 +66,12 @@ impl Table {
         self.starts.is_empty()
     }
 
-    /// いちばん多い行のセル数。
+    /// Number of cells in the longest row.
     pub fn columns(&self) -> usize {
         self.rows().map(|r| r.len()).max().unwrap_or(0)
     }
 
-    /// `i` 行目。
+    /// Row `i`.
     pub fn row(&self, i: usize) -> Row<'_> {
         let first = self.starts[i] as usize;
         let end = self
@@ -89,7 +89,7 @@ impl Table {
         (0..self.len()).map(|i| self.row(i))
     }
 
-    /// 読み終えた後の余分な確保を返す。
+    /// Give back spare allocation after reading.
     pub fn shrink_to_fit(&mut self) {
         self.text.shrink_to_fit();
         self.ends.shrink_to_fit();
@@ -107,7 +107,7 @@ impl From<Vec<Vec<String>>> for Table {
     }
 }
 
-/// 表の1行。
+/// One row of a table.
 #[derive(Clone, Copy)]
 pub struct Row<'a> {
     table: &'a Table,
@@ -116,12 +116,12 @@ pub struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    /// セル数。
+    /// Number of cells.
     pub fn len(&self) -> usize {
         self.end - self.first
     }
 
-    /// `c` 列目のセル。
+    /// Cell in column `c`.
     pub fn get(&self, c: usize) -> Option<&'a str> {
         let k = self.first + c;
         if k >= self.end {
@@ -135,7 +135,7 @@ impl<'a> Row<'a> {
         Some(&self.table.text[start..self.table.ends[k] as usize])
     }
 
-    /// セルを `sep` でつないだ文字列。
+    /// The cells joined with `sep`.
     #[cfg(feature = "gui")]
     pub fn join(&self, sep: &str) -> String {
         self.iter().collect::<Vec<_>>().join(sep)
@@ -147,54 +147,54 @@ impl<'a> Row<'a> {
     }
 }
 
-/// ページ、シート、スライドなどの区切り。
+/// Break between pages, sheets, slides and so on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
     pub title: Option<String>,
     pub blocks: Vec<Block>,
 }
 
-/// 読み込んだドキュメント。
+/// A loaded document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Document {
     pub pages: Vec<Page>,
-    /// テキスト系の形式で判定した文字コード名
+    /// Name of the text encoding detected for text formats
     pub encoding: Option<&'static str>,
-    /// 埋め込み画像のデータ（PNG や JPEG などのファイルの中身そのまま）
+    /// Embedded image data (the PNG, JPEG or other file contents as they are)
     pub images: Vec<Vec<u8>>,
 }
 
-/// 文書内の画像1つ分の表示位置。
+/// Where one image in the document is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageSlot {
-    /// 画像を描き始める行
+    /// Line where the image starts
     pub line: usize,
-    /// 画像のために空けた行数
+    /// Number of lines left free for the image
     pub rows: usize,
-    /// `Document::images` の添字
+    /// Index into `Document::images`
     pub image: usize,
 }
 
-/// 文中の画像のために空ける行数。
+/// Lines left free for an image in the text.
 pub const IMAGE_ROWS: usize = 16;
 
-/// 画像を表示できないときに出す文字。
+/// Text shown when an image cannot be shown.
 pub const IMAGE_PLACEHOLDER: &str = "[画像]";
 
-/// 表示用の行の並び。全行の文字を1つの文字列にまとめて持つ。
+/// Lines for display. The text of all lines is kept in one string.
 ///
-/// 行ごとに `String` を持つと、1行あたり 40 バイトほど（`String` の 24 バイトと確保の管理）
-/// 余分に使い、百万行を超えるファイルでは数十 MB になる。行の中身は `text` に `\n` で区切って並べ、
-/// 各行の終わりの位置だけを持つ。行の中に `\n` があってもよい（区切りは `ends` で決まる）。
+/// A `String` per line costs about 40 extra bytes a line (24 for the `String` plus allocation overhead),
+/// tens of MB for files over a million lines. Line contents are laid out in `text` separated by `\n`,
+/// and only the end of each line is kept. A line may itself contain `\n` (lines are split by `ends`).
 #[derive(Clone, Default, PartialEq)]
 pub struct Lines {
     text: String,
-    /// 各行の終わりの位置（`text` の中）。次の行は1バイト（区切りの `\n`）後から始まる
+    /// End of each line (in `text`). The next line starts one byte (the `\n` separator) later
     ends: Vec<usize>,
 }
 
 impl Lines {
-    /// 行を1つ足す。
+    /// Add one line.
     pub fn push(&mut self, line: &str) {
         if !self.ends.is_empty() {
             self.text.push('\n');
@@ -203,8 +203,8 @@ impl Lines {
         self.ends.push(self.text.len());
     }
 
-    /// LF で区切られた文字列をそのまま使う（CRLF を含まなければ `str::lines` と同じ行に分ける）。
-    /// 中身を複製しない。
+    /// Use an LF-separated string as it is (split into the same lines as `str::lines` if it has no CRLF).
+    /// The contents are not copied.
     pub fn from_text(mut text: String) -> Self {
         if text.is_empty() {
             return Lines::default();
@@ -226,7 +226,7 @@ impl Lines {
         self.ends.is_empty()
     }
 
-    /// `i` 行目。
+    /// Line `i`.
     pub fn get(&self, i: usize) -> Option<&str> {
         let end = *self.ends.get(i)?;
         let start = if i == 0 { 0 } else { self.ends[i - 1] + 1 };
@@ -242,13 +242,13 @@ impl Lines {
         self.ends.clear();
     }
 
-    /// 読み終えた後の余分な確保を返す。
+    /// Give back spare allocation after reading.
     pub fn shrink_to_fit(&mut self) {
         self.text.shrink_to_fit();
         self.ends.shrink_to_fit();
     }
 
-    /// 使っているメモリのおおよその量（バイト）。
+    /// Rough amount of memory in use (bytes).
     pub fn heap_bytes(&self) -> usize {
         self.text.capacity() + self.ends.capacity() * std::mem::size_of::<usize>()
     }
@@ -291,28 +291,28 @@ impl<S: AsRef<str>> PartialEq<Vec<S>> for Lines {
     }
 }
 
-/// 表示用に展開した結果。
+/// Result laid out for display.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rendered {
     pub lines: Lines,
-    /// 各ページが始まる行番号
+    /// Line number where each page starts
     pub page_starts: Vec<usize>,
-    /// 画像の位置
+    /// Image positions
     pub images: Vec<ImageSlot>,
 }
 
 impl Document {
-    /// 表示用のテキスト行に展開する。
+    /// Lay out as text lines for display.
     #[cfg(test)]
     pub fn to_lines(&self) -> Vec<String> {
         self.render().lines.iter().map(str::to_owned).collect()
     }
 
-    /// 表示用のテキスト行とページの開始位置に展開する。
+    /// Lay out as text lines for display, with the start of each page.
     pub fn render(&self) -> Rendered {
         let tab_width = config::get().tab_width;
         let mut lines = Lines::default();
-        // タブを展開し、端末を乱す制御文字や見えない文字を目に見える記号にする
+        // Expand tabs, and turn control characters and invisible characters that would disturb the terminal into visible symbols
         let push = |lines: &mut Lines, line: &str| {
             if crate::sanitize::needs(line) {
                 lines.push(&width::sanitize(line, tab_width));
@@ -336,7 +336,7 @@ impl Document {
                 push(&mut lines, &format!("{bar} {title} {bar}"));
             }
             for (j, block) in page.blocks.iter().enumerate() {
-                // ブロックの間は1行空ける
+                // One blank line between blocks
                 if j > 0 {
                     lines.push("");
                 }
@@ -375,8 +375,8 @@ impl Document {
         }
     }
 
-    /// `render` と同じだが、文書を手放す。テキストファイルのように段落1つだけの文書は、
-    /// 中身を複製せずにそのまま表示用の行にする（大きなファイルでメモリを倍使わない）。
+    /// Like `render`, but consumes the document. A document with a single paragraph, such as a text file,
+    /// becomes the display lines as it is, without copying (so a large file does not use twice the memory).
     pub fn into_rendered(mut self) -> Rendered {
         if let [page] = self.pages.as_mut_slice()
             && let [Block::Paragraph(text)] = page.blocks.as_mut_slice()
@@ -393,17 +393,17 @@ impl Document {
     }
 }
 
-/// 表示する時に書き換える行があるか。
+/// Whether any line needs rewriting for display.
 fn needs_sanitize(text: &str) -> bool {
     let tab_width = config::get().tab_width;
     text.lines()
         .any(|l| crate::sanitize::needs(l) && width::sanitize(l, tab_width) != l)
 }
 
-/// 表の1列の最大表示幅。これより長いセルは列の中で折り返す。
+/// Maximum display width of a table column. Longer cells wrap within the column.
 const MAX_COLUMN_WIDTH: usize = 40;
 
-/// 表の各列の幅（表示幅）。
+/// Width of each table column (display width).
 fn column_widths(table: &Table) -> Vec<usize> {
     let mut widths = vec![0; table.columns()];
     for row in table.rows() {
@@ -414,7 +414,7 @@ fn column_widths(table: &Table) -> Vec<usize> {
     widths
 }
 
-/// 表の1行が折り返して何行になるか。
+/// How many lines one table row takes once wrapped.
 fn row_height(row: Row<'_>, widths: &[usize]) -> usize {
     row.iter()
         .zip(widths)
@@ -431,13 +431,13 @@ fn row_height(row: Row<'_>, widths: &[usize]) -> usize {
         .max(1)
 }
 
-/// 表の行 `i` の下に区切り線を引くか。見出しの下と、折り返した行の上下に引く。
+/// Whether to draw a separator below table row `i`: below the header, and above and below wrapped rows.
 fn rule_below(i: usize, heights: (usize, usize), rows: usize) -> bool {
     i + 1 < rows && (i == 0 || heights.0 > 1 || heights.1 > 1)
 }
 
-/// TUI で表の各行が何行目から始まるか（表の先頭からの行数）を `f(行, 開始行)` で返し、
-/// 表全体の行数を返す。GUI の行番号を TUI にそろえるのに使う。
+/// Call `f(row, start line)` with the line (from the top of the table) where each table row starts in the TUI,
+/// and return the table's total line count. Used to match GUI line numbers to the TUI.
 #[cfg(feature = "gui")]
 pub fn table_line_starts(table: &Table, mut f: impl FnMut(usize, usize)) -> usize {
     if table.columns() == 0 {
@@ -458,11 +458,11 @@ pub fn table_line_starts(table: &Table, mut f: impl FnMut(usize, usize)) -> usiz
     line
 }
 
-/// 列幅をそろえた表の行を作る。1行目は見出しとして下に区切り線を引く。
-/// 列幅を超えるセルは列の中で折り返し、折り返した行の上下にも区切り線を引く。
+/// Build table rows with aligned columns. The first row is the header, with a separator below it.
+/// Cells wider than the column wrap within it, with separators above and below the wrapped row.
 ///
-/// 全セルの幅を取っておくと大きな表でメモリを多く使うので、列幅を決める時と行を作る時に
-/// 数え直す。
+/// Keeping the width of every cell would use a lot of memory for large tables, so widths are counted again
+/// when deciding column widths and when building rows.
 fn render_table(table: &Table, out: &mut dyn FnMut(&str)) {
     if table.columns() == 0 {
         return;
@@ -511,7 +511,7 @@ fn render_table(table: &Table, out: &mut dyn FnMut(&str)) {
     }
 }
 
-/// セル内の改行やタブを空白にする。
+/// Turn line breaks and tabs inside a cell into spaces.
 fn flatten(s: &str) -> Cow<'_, str> {
     let trimmed = s.trim();
     if !crate::sanitize::needs(trimmed) {
@@ -658,7 +658,7 @@ mod tests {
         let lines = table_lines(&t);
         let rule = |l: &str| !l.contains(|c: char| c.is_alphanumeric());
         let rules: Vec<bool> = lines.iter().map(|l| rule(l)).collect();
-        // h / 線 / a / 線 / c×2 / 線 / d / f
+        // h / line / a / line / c x2 / line / d / f
         assert_eq!(
             rules,
             [false, true, false, true, false, false, true, false, false]

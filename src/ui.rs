@@ -1,4 +1,4 @@
-//! 画面の描画。
+//! Screen drawing.
 
 use ratatui::{
     Frame,
@@ -18,9 +18,9 @@ use crate::loader::Format;
 use crate::syntax;
 use crate::width;
 
-/// プレビュー領域の内側の高さを返す（スクロール計算用）。
+/// Return the inner height of the preview area (for scroll calculation).
 pub fn preview_height(area: Rect) -> usize {
-    // 下端のステータス行と枠線の上下を引く
+    // Subtract the status line at the bottom and the top and bottom borders
     area.height.saturating_sub(3) as usize
 }
 
@@ -82,7 +82,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 }
 
-/// キー操作のヘルプを画面の中央に重ねて描く。
+/// Draw the key help over the middle of the screen.
 fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
     let cfg = config::get();
     let lines = help::lines(&help::tui(&cfg.keys));
@@ -130,7 +130,7 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
     frame.render_widget(Clear, rect);
-    // 左隣の全角文字は枠の桁まで覆ってしまうので消す
+    // A full-width character to the left would cover the border column, so clear it
     if rect.x > area.x {
         let buf = frame.buffer_mut();
         for y in rect.y..rect.y + rect.height {
@@ -160,8 +160,8 @@ fn pane_block(title: String, focused: bool) -> Block<'static> {
         .title(width::sanitize(&title, 1))
 }
 
-/// 検索語に一致する部分を強調した行を作る（大文字小文字は区別しない）。
-/// `syntax` はソースコードの色の範囲（色付けしない時は空）。
+/// Build a line with parts matching the search term highlighted (ignoring case).
+/// `syntax` holds the source code color ranges (empty when not coloring).
 fn highlight<'a>(line: &'a str, query: &str, syntax: &[syntax::Span]) -> Line<'a> {
     let marks = match_ranges(line, query);
     if marks.is_empty() && syntax.is_empty() {
@@ -183,11 +183,11 @@ fn highlight<'a>(line: &'a str, query: &str, syntax: &[syntax::Span]) -> Line<'a
     Line::from(spans)
 }
 
-/// 大文字小文字を区別せずに `query` が現れる範囲（バイト位置）。
+/// Ranges (byte positions) where `query` appears, ignoring case.
 fn match_ranges(line: &str, query: &str) -> Vec<(usize, usize)> {
     let lower = line.to_lowercase();
     let q = query.to_lowercase();
-    // 小文字化でバイト長が変わる行は位置がずれるので強調しない
+    // Lines whose byte length changes when lower-cased would have shifted positions, so they are not highlighted
     if q.is_empty() || lower.len() != line.len() {
         return Vec::new();
     }
@@ -217,7 +217,7 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
             } else {
                 Span::raw(width::sanitize(&e.name, 1))
             };
-            // 見えない文字や向きを変える文字で見せかけた名前には、赤い ! を付ける
+            // Names disguised with invisible or direction-changing characters get a red !
             if crate::sanitize::is_suspicious(&e.name) {
                 ListItem::new(Line::from(vec![
                     Span::styled("! ", Style::default().fg(Color::Red)),
@@ -238,9 +238,9 @@ fn draw_files(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-/// 横断検索の結果一覧。ファイル名の見出しの下に、一致した行を並べる。
+/// Cross-file search results. Matching lines are listed under a file name heading.
 ///
-/// 一致は1万件まであり得るので、行を作るのは画面に見えている分だけにする。
+/// There can be up to 10,000 matches, so only the lines visible on screen are built.
 fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     let colors = &config::get().colors;
     let g = &app.grep;
@@ -250,7 +250,7 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     );
     let height = block.inner(area).height as usize;
 
-    // 選んでいる一致が何行目か（見出しの行も数える）
+    // Row of the selected match (heading rows counted too)
     let mut selected_row = None;
     let mut rows: usize = 0;
     let mut last_file = None;
@@ -265,7 +265,7 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
         }
         rows += 1;
     }
-    // 選んだ行が画面の下端に来るように見せる（List に任せた時と同じ位置）
+    // Show the selected row at the bottom of the screen (the same position as letting List do it)
     let top = selected_row.map_or(0, |r: usize| (r + 1).saturating_sub(height.max(1)));
 
     let mut items = Vec::new();
@@ -314,8 +314,8 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-/// ブックマークの一覧。先頭の 9 件には数字キーの番号を付ける。
-/// 見つからないフォルダ（消した、つないでいないドライブ）は暗くして「（見つかりません）」と出す。
+/// Bookmark list. The first nine are numbered with their digit keys.
+/// Folders that cannot be found (removed, drive not connected) are dimmed and marked "(not found)".
 fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
     let colors = &config::get().colors;
     let Some(list) = &app.bookmark_list else {
@@ -330,7 +330,7 @@ fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
     let height = block.inner(area).height as usize;
     let matches = app.bookmark_matches();
     let selected = list.selected.min(matches.len().saturating_sub(1));
-    // 見えている分だけ作る（フォルダがあるかを確かめるのも見えている分だけ）
+    // Build only what is visible (and check whether folders exist only for those)
     let top = (selected + 1).saturating_sub(height.max(1));
     let items: Vec<ListItem> = matches
         .iter()
@@ -402,10 +402,10 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = inner.height as usize;
     let top = app.preview_scroll;
 
-    // 画像は文字の上に重なって出る端末があるので、ヘルプを重ねている間は描かない
+    // Some terminals draw images over text, so do not draw them while the help is laid over
     let images = app.help.is_none();
 
-    // 画像ファイルはプレビュー全体に1枚だけ描く
+    // An image file is drawn once over the whole preview
     if app.format == Some(Format::Image) && app.images.enabled() {
         frame.render_widget(block, area);
         if !images {
@@ -421,7 +421,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
-    // 見えている画像ごとに描画データを用意し、描けるものはその行の文字を消す
+    // Prepare drawing data for each visible image, and clear the text of the lines where it can be drawn
     let mut drawn = Vec::new();
     for slot in app.image_slots.clone() {
         if !images {
@@ -436,7 +436,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             drawn.push(slot);
         }
     }
-    // ソースコードの色は見えている行の分だけ決める（裏で読み終えていない所は色なし）
+    // Source code colors are decided only for visible lines (parts not yet read in the background stay uncolored)
     if let Some(h) = &mut app.syntax {
         h.clear_waiting();
     }
@@ -456,7 +456,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
                     .as_mut()
                     .and_then(|h| h.line(i, &get))
                     .unwrap_or_default();
-                // 横スクロールは全角文字の途中でも桁がずれないよう自前で切る
+                // Horizontal scrolling is cut by our own code so columns do not shift even in the middle of a full-width character
                 width::skip_columns(highlight(l, &app.search.query, colors), app.preview_hscroll)
             }
         })
@@ -466,7 +466,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     for slot in drawn {
         let size = Size::new(inner.width, slot.rows as u16);
         if let Some(p) = app.images.protocol(slot.image, size) {
-            // 上にはみ出す画像は負の位置から描き、見えている部分だけが出る
+            // Images sticking out above are drawn from a negative position, so only the visible part shows
             let y = (slot.line as i64 - top as i64).clamp(i16::MIN as i64, i16::MAX as i64) as i16;
             frame.render_widget(SlicedImage::new(p, SignedPosition::from((0, y))), inner);
         }
@@ -491,7 +491,7 @@ mod tests {
             while x < w {
                 let sym = buf[(x, y)].symbol();
                 line.push_str(sym);
-                // 全角文字の後ろの継続セルは読み飛ばす
+                // Skip the continuation cell after a full-width character
                 x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
             }
             out.push(line.trim_end().to_owned());
@@ -536,10 +536,10 @@ mod tests {
 
         let screen = render(&mut app, 30, 6);
         println!("{screen}");
-        // タブは表示幅で8桁目にそろう
+        // Tabs align to column 8 in display width
         assert!(screen.contains("│品名    単価|"));
 
-        // 全角文字の途中から表示しても、後ろの文字の桁はずれない
+        // Even when shown from the middle of a full-width character, the columns of later characters do not shift
         app.preview_hscroll = 3;
         let screen = render(&mut app, 30, 6);
         println!("{screen}");
@@ -547,7 +547,7 @@ mod tests {
         assert!(lines[1].starts_with("│ 語の文章|"), "{}", lines[1]);
         assert!(lines[2].starts_with("│     単価|"), "{}", lines[2]);
         assert!(lines[3].starts_with("│defghijkl|"), "{}", lines[3]);
-        // どの行も「|」が同じ桁に来る
+        // "|" is in the same column on every line
         let col = |l: &str| width::width(&l[..l.find('|').unwrap()]);
         assert_eq!(col(lines[1]), col(lines[2]));
 
@@ -579,7 +579,7 @@ mod tests {
         assert!(screen.contains("│b.md"));
         assert!(screen.contains("全体「りんご」1/3件（2ファイル）"));
 
-        // 1画面表示でも結果一覧を出せる
+        // The result list can be shown in the single-pane layout too
         app.on_key(Key::ToggleLayout, 8);
         let screen = render(&mut app, 70, 10);
         println!("{screen}");
@@ -610,7 +610,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.poll_loading();
         }
-        // b.txt の 5 行目（見出し2つを挟んで 306 行目）を選ぶ
+        // Select line 5 of b.txt (row 306, with two headings in between)
         app.on_key(Key::Down, 8);
         for _ in 0..303 {
             app.on_key(Key::Down, 8);
@@ -619,7 +619,7 @@ mod tests {
         let screen = render(&mut app, 70, 10);
         println!("{screen}");
         let lines: Vec<&str> = screen.lines().collect();
-        // 選んだ行が一覧の下端に来て、その上に見出しと前の行が見える
+        // The selected row is at the bottom of the list, with the heading and earlier rows visible above it
         assert!(lines[7].starts_with("│    5: hit 4"), "{}", lines[7]);
         assert!(lines[2].starts_with("│b.txt"), "{}", lines[2]);
         assert!(lines[1].starts_with("│  300: hit 299"), "{}", lines[1]);
@@ -662,7 +662,7 @@ mod tests {
         assert!(app.syntax.is_some());
         let fg_at = |app: &mut App, row: u16, text: &str| {
             let mut term = Terminal::new(TestBackend::new(30, 6)).unwrap();
-            // 裏の読み取りが追いつくまでは色なしで描く
+            // Drawn uncolored until the background parse catches up
             for _ in 0..400 {
                 term.draw(|f| draw(f, &mut *app)).unwrap();
                 if !app.busy() {
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(fg_at(&mut app, 1, "#").0, fg(syntax::Class::Comment));
         assert_eq!(fg_at(&mut app, 2, "def").0, fg(syntax::Class::Keyword));
         assert_eq!(fg_at(&mut app, 3, "文").0, fg(syntax::Class::String));
-        // 検索で一致した所は、検索の色が勝つ
+        // Where a search matches, the search color wins
         app.search.query = "文字".into();
         assert_eq!(fg_at(&mut app, 3, "文"), (colors.match_fg, colors.match_bg));
 
@@ -694,7 +694,7 @@ mod tests {
             app.status_text()
         );
 
-        // ただの文章には色を付けない
+        // Plain prose is not colored
         let mut app = App::new(&dir.join("a.txt")).unwrap();
         fg_at(&mut app, 1, "#");
         assert!(app.status_text().starts_with("テキスト"));
@@ -735,7 +735,7 @@ mod tests {
     fn draws_images_with_halfblocks() {
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
 
-        // 画像ファイル: プレビュー全体に描き、「[画像]」の文字は出さない
+        // Image file: drawn over the whole preview, without the "[image]" text
         let mut app = App::new(&fixtures.join("sample.png")).unwrap();
         app.images
             .set_picker(ratatui_image::picker::Picker::halfblocks());
@@ -748,7 +748,7 @@ mod tests {
             "画像（画像: 文字ブロック、i で切替、r で回転）"
         );
 
-        // Word の中の画像: 画像の位置までスクロールすると描かれる
+        // Image in Word: drawn once scrolled to its position
         let mut app = App::new(&fixtures.join("sample.docx")).unwrap();
         app.images
             .set_picker(ratatui_image::picker::Picker::halfblocks());
@@ -759,13 +759,13 @@ mod tests {
         assert!(screen.contains('▀') || screen.contains('▄'));
         assert!(!screen.contains("[画像]"));
 
-        // ヘルプを重ねている間は画像を描かない
+        // Images are not drawn while the help is laid over
         app.on_key(Key::Help, 12);
         let screen = render(&mut app, 40, 14);
         assert!(!screen.contains('▀') && !screen.contains('▄'), "{screen}");
         app.on_help_key(Key::Help, 12);
 
-        // 画像の途中までスクロールしても落ちない
+        // No crash when scrolled partway through an image
         app.preview_scroll = line + 3;
         render(&mut app, 40, 14);
     }
@@ -783,7 +783,7 @@ mod tests {
         assert!(screen.contains("このヘルプを開く / 閉じる"));
         assert!(screen.contains("? か Esc で閉じる"));
 
-        // 狭い画面ではスクロールでき、行き過ぎない
+        // On a small screen it can scroll, and does not go past the end
         let screen = render(&mut app, 80, 12);
         println!("{screen}");
         assert!(screen.contains("移動"));
@@ -799,7 +799,7 @@ mod tests {
         app.on_help_key(Key::Top, 10);
         assert_eq!(app.help, Some(0));
 
-        // ヘルプの間はほかの操作をしない。q はヘルプを閉じるだけ
+        // No other actions while the help is open. q only closes the help
         app.on_help_key(Key::ToggleLayout, 10);
         assert!(app.help.is_some());
         app.on_help_key(Key::Quit, 10);

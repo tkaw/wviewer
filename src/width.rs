@@ -1,15 +1,15 @@
-//! 表示幅（端末の桁数）の扱い。
+//! Display width (terminal columns).
 //!
-//! 日本語などの全角文字は2桁、結合文字は0桁を占める。ratatui と同じく
-//! 書記素クラスタ（grapheme）単位で unicode-width の幅を数え、画面上の位置がずれないようにする。
+//! Full-width characters such as Japanese take two columns, combining characters zero. As ratatui does,
+//! unicode-width widths are counted per grapheme cluster so that screen positions do not shift.
 
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// 文字列の表示幅。
+/// Display width of a string.
 pub fn width(s: &str) -> usize {
-    // 表示できる ASCII だけなら1文字1桁（大きな表で何百万回も呼ばれるので速くしておく）
+    // Printable ASCII only is one column per character (kept fast: called millions of times for large tables)
     if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return s.len();
     }
@@ -20,9 +20,9 @@ fn grapheme_width(g: &str) -> usize {
     g.width()
 }
 
-/// 表示用に1行を整える。タブは表示幅で数えたタブ位置まで空白で埋め、
-/// 制御文字・見えない文字・向きを変える文字（端末を乱したり、見せかけに使えたりするもの）は
-/// 目に見える代わりの記号（␛、`<U+202E>` など）にする（`crate::sanitize`）。
+/// Tidy one line for display. Tabs are filled with spaces up to the tab stop counted in display width, and
+/// control characters, invisible characters and direction-changing characters (which disturb the terminal or can be used to disguise)
+/// become visible substitute symbols (␛, `<U+202E>` and so on) (`crate::sanitize`).
 pub fn sanitize(line: &str, tab_width: usize) -> String {
     if !crate::sanitize::needs(line) {
         return line.to_owned();
@@ -31,7 +31,7 @@ pub fn sanitize(line: &str, tab_width: usize) -> String {
     let chars: Vec<char> = line.chars().collect();
     let escapes = crate::sanitize::escapes(&chars);
     let mut out = String::with_capacity(line.len() + 8);
-    // 前のタブまでの桁数と、その後に足した部分の始まり（長い行でも数え直さない）
+    // Columns up to the previous tab, and where the part added after it starts (so long lines are not counted again)
     let (mut col, mut seg) = (0, 0);
     for (c, e) in chars.iter().zip(escapes) {
         if *c == '\t' {
@@ -49,7 +49,7 @@ pub fn sanitize(line: &str, tab_width: usize) -> String {
     out
 }
 
-/// 表の 1 つのセルを 1 行にする。改行やタブは空白にし、ほかは `sanitize` と同じ。
+/// Turn one table cell into one line. Line breaks and tabs become spaces; the rest as in `sanitize`.
 pub fn flatten(s: &str) -> String {
     let t = s.trim();
     if !crate::sanitize::needs(t) {
@@ -68,7 +68,7 @@ pub fn flatten(s: &str) -> String {
     sanitize(t.trim(), 1)
 }
 
-/// 表示幅が `max` を超えるなら末尾を `ellipsis` にして切り詰める。
+/// If the display width exceeds `max`, cut it and end with `ellipsis`.
 #[cfg(test)]
 pub fn truncate(s: &str, max: usize, ellipsis: &str) -> String {
     if width(s) <= max {
@@ -77,7 +77,7 @@ pub fn truncate(s: &str, max: usize, ellipsis: &str) -> String {
     cut(s, max, ellipsis)
 }
 
-/// `s` を表示幅 `max` に収まるよう切り、末尾を `ellipsis` にする。
+/// Cut `s` to fit display width `max`, ending with `ellipsis`.
 fn cut(s: &str, max: usize, ellipsis: &str) -> String {
     let room = max.saturating_sub(width(ellipsis));
     let mut out = String::new();
@@ -94,13 +94,13 @@ fn cut(s: &str, max: usize, ellipsis: &str) -> String {
     out
 }
 
-/// 表示幅 `width` に合わせて切り詰め、足りない分を空白で埋める。
+/// Cut to display width `width` and pad what is missing with spaces.
 #[cfg(test)]
 pub fn pad(s: &str, w: usize, ellipsis: &str) -> String {
     pad_measured(s, width(s), w, ellipsis)
 }
 
-/// 表示幅 `s_width` が分かっている `s` を `pad` する。
+/// `pad` an `s` whose display width `s_width` is known.
 pub fn pad_measured(s: &str, s_width: usize, w: usize, ellipsis: &str) -> String {
     let (mut out, used) = if s_width <= w {
         let mut out = String::with_capacity(s.len() + w - s_width);
@@ -115,24 +115,24 @@ pub fn pad_measured(s: &str, s_width: usize, w: usize, ellipsis: &str) -> String
     out
 }
 
-/// `s` を表示幅 `w` 以下の行に折り返す（表のセル用）。
+/// Wrap `s` into lines no wider than display width `w` (for table cells).
 ///
-/// 空白があればそこで折り、空白のない長い語や日本語は文字の境目で折る。
-/// 行頭・行末の空白は落とす。
+/// Break at spaces where there are any; long words without spaces and Japanese break between characters.
+/// Spaces at the start and end of lines are dropped.
 pub fn wrap(s: &str, w: usize) -> Vec<&str> {
     let w = w.max(1);
     if width(s) <= w {
         return vec![s];
     }
     let mut lines = Vec::new();
-    // 今の行の始まり、幅、最後の空白（の始まりと、その後ろの語の始まり）
+    // Start and width of the current line, last space (its start, and the start of the word after it)
     let (mut start, mut used) = (0, 0);
     let mut space: Option<(usize, usize)> = None;
     for (i, g) in s.grapheme_indices(true) {
         let gw = grapheme_width(g);
         if g.trim().is_empty() {
             if used == 0 {
-                // 行頭の空白は飛ばす
+                // Skip spaces at the start of a line
                 start = i + g.len();
             } else {
                 space = Some((i, i + g.len()));
@@ -153,7 +153,7 @@ pub fn wrap(s: &str, w: usize) -> Vec<&str> {
                     used = 0;
                 }
             }
-            // 前の行から持ち越した語が長すぎる時は、文字の境目で折る
+            // When a word carried over from the previous line is too long, break between characters
             if used + gw > w && used > 0 {
                 lines.push(s[start..i].trim_end());
                 start = i;
@@ -172,9 +172,9 @@ pub fn wrap(s: &str, w: usize) -> Vec<&str> {
     lines
 }
 
-/// 行の先頭 `skip` 桁を取り除く（横スクロール用）。
+/// Remove the first `skip` columns of a line (for horizontal scrolling).
 ///
-/// 全角文字の途中で切れる時は、その文字を空白に置き換えて桁位置を保つ。
+/// When the cut falls in the middle of a full-width character, that character becomes a space to keep columns in place.
 pub fn skip_columns(line: Line<'_>, skip: usize) -> Line<'_> {
     if skip == 0 {
         return line;
@@ -188,7 +188,7 @@ pub fn skip_columns(line: Line<'_>, skip: usize) -> Line<'_> {
             if col >= skip {
                 text.push_str(g);
             } else if col + w > skip {
-                // 全角文字がスクロール位置をまたぐ: 見える半分を空白に
+                // A full-width character straddles the scroll position: its visible half becomes a space
                 text.extend(std::iter::repeat_n(' ', col + w - skip));
             }
             col += w;
@@ -208,11 +208,11 @@ mod tests {
     fn counts_wide_and_combining_characters() {
         assert_eq!(width("abc"), 3);
         assert_eq!(width("日本語"), 6);
-        assert_eq!(width("ｱｲｳ"), 3); // 半角カナ
-        assert_eq!(width("が"), 2); // か + 濁点（結合文字）
+        assert_eq!(width("ｱｲｳ"), 3); // half-width katakana
+        assert_eq!(width("が"), 2); // ka + dakuten (combining character)
         assert_eq!(width("Ｗｉｄｅ"), 8);
         assert_eq!(width(""), 0);
-        assert_eq!(width("a\u{301}"), 1); // 結合文字つきの ASCII
+        assert_eq!(width("a\u{301}"), 1); // ASCII with a combining character
     }
 
     #[test]
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(wrap("ab cdefghijk", 4), vec!["ab", "cdef", "ghij", "k"]);
         assert_eq!(wrap("日本語 text here", 7), vec!["日本語", "text", "here"]);
         assert_eq!(wrap("a    b", 2), vec!["a", "b"]);
-        // 幅より広い文字も1行に1つは置く
+        // A character wider than the width still gets one per line
         assert_eq!(wrap("あい", 1), vec!["あ", "い"]);
         for (s, w) in [
             ("長い説明文 with some English words と日本語", 9),
@@ -270,7 +270,7 @@ mod tests {
                 .collect::<String>()
         };
         assert_eq!(text(skip_columns(Line::raw("日本語abc"), 2)), "本語abc");
-        // 「本」の右半分から始まる
+        // Starts from the right half of "本"
         assert_eq!(text(skip_columns(Line::raw("日本語abc"), 3)), " 語abc");
         assert_eq!(text(skip_columns(Line::raw("日本語abc"), 7)), "bc");
         assert_eq!(text(skip_columns(Line::raw("短い"), 10)), "");

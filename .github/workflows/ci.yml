@@ -6,10 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    # 毎週。コードが変わらなくても、新しく公開された脆弱性に気づくため（cargo deny だけ動く）
+    # Weekly, to notice newly published vulnerabilities even when the code has not changed (only cargo deny runs)
     - cron: "17 3 * * 1"
 
-# ワークフローに渡すトークンは読み取りだけ
+# The token given to the workflow is read-only
 permissions:
   contents: read
 
@@ -21,7 +21,7 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      # 外部の Action はコミットの SHA で固定する（タグはコメント）。Dependabot が更新する
+      # Third-party Actions are pinned to a commit SHA (the tag is in the comment). Dependabot updates them
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -30,12 +30,12 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
           rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Linux の HTML 表示は WebKitGTK を実行時に読み込むので、開発用パッケージなしでビルドできること
+      # HTML display on Linux loads WebKitGTK at run time, so the build must work without dev packages
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      # GUI を外した構成もビルドが通ること
+      # The build without the GUI must also pass
       - run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
-      # HTML 表示（WebKitGTK）を外した GUI 版も通ること
+      # The GUI build without HTML display (WebKitGTK) must also pass
       - run: cargo clippy --all-targets --locked --no-default-features --features gui -- -D warnings
 
   test:
@@ -57,7 +57,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked
 
-  # 既知の脆弱性・保守終了のクレート（RustSec）、ライセンス、依存の出どころを調べる。規則は deny.toml
+  # Check for known vulnerabilities and unmaintained crates (RustSec), licenses and dependency sources. Rules are in deny.toml
   deny:
     name: cargo deny
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
-// assets/icon.svg を assets/icon-<size>.png に書き出す（Playwright の Chromium を使う）。
-// 使い方: node scripts/render-icon.js   （リポジトリの一番上で実行）
+// Renders assets/icon.svg to assets/icon-<size>.png (uses Playwright's Chromium).
+// Usage: node scripts/render-icon.js   (run at the top of the repository)
 const { chromium } = require('playwright');
 const fs = require('fs');
 

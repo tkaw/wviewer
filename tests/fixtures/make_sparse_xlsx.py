@@ -1,4 +1,4 @@
-# 空の行・列をはさんだシート（左上が C3）。src/loader/table.rs のテストで使う
+# Sheet with empty rows and columns in between (top left is C3). Used by the tests in src/loader/table.rs
 import sys, openpyxl
 wb = openpyxl.Workbook()
 ws = wb.active; ws.title = "まばら"

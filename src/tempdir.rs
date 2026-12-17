@@ -1,13 +1,13 @@
-//! 自分だけが使う一時フォルダ。
+//! Temporary folder used only by us.
 //!
-//! 一時フォルダ（/tmp など）はほかの利用者も書けるので、決まった名前のフォルダを使うと、
-//! 先に同じ名前のフォルダやリンクを置かれて、別の場所に書かされたり中身をすり替えられたりする。
-//! 名前は毎回ランダムにし、すでにあれば作り直す。Unix では自分だけが読み書きできる（0700）。
+//! Temporary folders (/tmp and so on) are writable by other users, so with a fixed folder name someone could
+//! put a folder or link of that name there first, making us write elsewhere or swapping the contents.
+//! The name is random every time, and made again if it exists. On Unix it is readable and writable by the owner only (0700).
 
 use std::io;
 use std::path::PathBuf;
 
-/// `prefix-<ランダム>` という名前の、新しい空のフォルダを一時フォルダの中に作る。
+/// Create a new empty folder named `prefix-<random>` in the temporary folder.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn create(prefix: &str) -> io::Result<PathBuf> {
     let base = std::env::temp_dir();
@@ -22,7 +22,7 @@ pub fn create(prefix: &str) -> io::Result<PathBuf> {
         };
         #[cfg(not(unix))]
         let b = std::fs::DirBuilder::new();
-        // create_dir_all ではなく create にして、すでにあるもの（リンクを含む）は使わない
+        // create rather than create_dir_all, so nothing already there (links included) is used
         match b.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
@@ -32,7 +32,7 @@ pub fn create(prefix: &str) -> io::Result<PathBuf> {
     Err(last.unwrap_or_else(|| io::Error::other("一時フォルダを作れません")))
 }
 
-/// 推測されにくい数（標準ライブラリのハッシュの種は起動ごとにランダム）。
+/// A hard-to-guess number (the standard library's hash seed is random per run).
 fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();

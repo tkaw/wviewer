@@ -1,8 +1,8 @@
-//! 読み終えたプレビューを取っておき、同じファイルに戻った時に読み直さずに出す。
+//! Keep fully read previews and show them without reloading when going back to the same file.
 //!
-//! 横断検索の結果を上下に動かすと、ファイルをまたぐたびに PDF や Excel を
-//! 最初から展開し直すことになる。最近見たいくつかのファイルは、表示用に展開した
-//! 状態のまま覚えておく。ファイルが書き換えられていたら使わない。
+//! Moving up and down the cross-file search results would otherwise unpack PDFs and Excel files
+//! from scratch every time the selection crosses files. A few recently viewed files are remembered
+//! as laid out for display. They are not used if the file has been changed.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -11,12 +11,12 @@ use std::time::SystemTime;
 use crate::document::{ImageSlot, Lines};
 use crate::loader::Format;
 
-/// 覚えておくファイルの数。
+/// Number of files remembered.
 const MAX_ENTRIES: usize = 16;
-/// 覚えておく量の目安（バイト）。大きな文書1つでこれを超えるなら覚えない。
+/// Rough amount to remember (bytes). A single large document over this is not remembered.
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
-/// 表示用に展開したプレビュー1つ分。
+/// One preview laid out for display.
 pub struct Preview {
     pub lines: Lines,
     pub page_starts: Vec<usize>,
@@ -24,7 +24,7 @@ pub struct Preview {
     pub images: Vec<Vec<u8>>,
     pub format: Format,
     pub encoding: Option<&'static str>,
-    /// `matches` を求めた時の検索語と、一致した行
+    /// Search term used to compute `matches`, and the matching lines
     pub query: String,
     pub matches: Vec<usize>,
 }
@@ -44,7 +44,7 @@ struct Entry {
     preview: Preview,
 }
 
-/// ファイルが変わっていないかを見るための、更新時刻と大きさ。
+/// Modification time and size, to see whether the file has changed.
 type Stamp = (Option<SystemTime>, u64);
 
 fn stamp(path: &Path) -> Option<Stamp> {
@@ -54,13 +54,13 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 #[derive(Default)]
 pub struct PreviewCache {
-    /// 新しいものが後ろ
+    /// Newest last
     entries: VecDeque<Entry>,
     bytes: usize,
 }
 
 impl PreviewCache {
-    /// `path` のプレビューを覚える。古いものから捨てて量を抑える。
+    /// Remember the preview of `path`. The oldest are dropped to keep the amount down.
     pub fn put(&mut self, path: PathBuf, preview: Preview) {
         self.remove(&path);
         let Some(stamp) = stamp(&path) else {
@@ -85,7 +85,7 @@ impl PreviewCache {
         });
     }
 
-    /// `path` のプレビューを取り出す。ファイルが変わっていれば None。
+    /// Take out the preview of `path`. None if the file has changed.
     pub fn take(&mut self, path: &Path) -> Option<Preview> {
         let entry = self.remove(path)?;
         (stamp(path) == Some(entry.stamp)).then_some(entry.preview)
@@ -126,7 +126,7 @@ mod tests {
         let mut cache = PreviewCache::default();
         cache.put(path.clone(), preview("one"));
         assert_eq!(cache.take(&path).unwrap().lines, vec!["one"]);
-        // 取り出したら残らない（表示中のものは App が持つ）
+        // Once taken it is no longer kept (App holds the one being shown)
         assert!(cache.take(&path).is_none());
 
         cache.put(path.clone(), preview("one"));

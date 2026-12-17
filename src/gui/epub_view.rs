@@ -1,6 +1,6 @@
-//! GUI での EPUB の表示。EPUB を一時フォルダに展開し、章の XHTML を WebView で見せる。
+//! EPUB in the GUI. The EPUB is unpacked to a temporary folder and chapter XHTML is shown in a WebView.
 //!
-//! 章の上に「前の章・目次・次の章」の帯を置く。章の中のリンクで別の章へ移れる。
+//! A bar with "previous chapter / contents / next chapter" sits above the chapter. Links in a chapter can lead to other chapters.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -10,16 +10,16 @@ use eframe::egui::{self, Ui};
 use super::Gui;
 use crate::loader::{self, Book};
 
-/// 開いている EPUB。
+/// The open EPUB.
 pub(super) struct EpubState {
-    /// EPUB のファイル
+    /// The EPUB file
     pub file: PathBuf,
-    /// 展開した先
+    /// Where it was unpacked
     pub dir: PathBuf,
     book: Arc<OnceLock<Result<Book, String>>>,
-    /// 表示している章
+    /// Chapter being shown
     pub chapter: usize,
-    /// 本を展開し終えたら移る章と、その中の場所
+    /// Chapter, and place within it, to go to once the book is unpacked
     want: Option<(usize, Option<String>)>,
 }
 
@@ -35,14 +35,14 @@ impl EpubState {
             .map(String::as_str)
     }
 
-    /// 表示している章のファイル。
+    /// File of the chapter being shown.
     pub fn chapter_path(&self) -> Option<PathBuf> {
         let book = self.book()?;
         let name = book.chapters.get(self.chapter)?;
         Some(loader::chapter_path(&self.dir, name))
     }
 
-    /// 展開した中のファイル `path` が何番目の章か。
+    /// Which chapter the unpacked file `path` is.
     fn chapter_of(&self, path: &Path) -> Option<usize> {
         let book = self.book()?;
         book.chapters
@@ -51,7 +51,7 @@ impl EpubState {
     }
 }
 
-/// EPUB のファイルか（拡張子で見る）。
+/// Whether a file is an EPUB (by extension).
 pub(super) fn is_epub(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -59,12 +59,12 @@ pub(super) fn is_epub(path: &Path) -> bool {
 }
 
 impl Gui {
-    /// いまのファイルが EPUB で、章を見た目で表示しているか。
+    /// Whether the current file is an EPUB shown as rendered chapters.
     pub(super) fn epub_active(&self) -> bool {
         self.html_active() && self.path.as_deref().is_some_and(is_epub)
     }
 
-    /// EPUB を開く（展開は裏のスレッドで）。開いていれば何もしない。
+    /// Open an EPUB (unpacking happens on a background thread). Does nothing if it is already open.
     fn epub_open(&mut self, ctx: &egui::Context) {
         let Some(path) = self.path.clone() else {
             return;
@@ -73,7 +73,7 @@ impl Gui {
             return;
         }
         let book = Arc::new(OnceLock::new());
-        // 展開先は開くたびに作る、自分だけの新しいフォルダ（ほかの利用者に先回りされないように）
+        // Unpack into a new folder of our own, made on every open (so other users cannot get there first)
         let dir = match crate::tempdir::create("wviewer-epub") {
             Ok(dir) => dir,
             Err(e) => {
@@ -96,7 +96,7 @@ impl Gui {
         if !dir.as_os_str().is_empty() && !self.epub_dirs.contains(&dir) {
             self.epub_dirs.push(dir.clone());
         }
-        // 前に読んでいた章とスクロール位置へ
+        // Go to the chapter and scroll position read earlier
         let resume = self.resume.take();
         let chapter = resume.and_then(|r| r.page).map_or(0, |(c, _)| c);
         let want = (chapter, None);
@@ -110,7 +110,7 @@ impl Gui {
         self.epub_resume_y = resume.and_then(|r| r.html_y);
     }
 
-    /// 本を展開し終えていれば、移る先の章を決める。
+    /// Once the book is unpacked, decide which chapter to go to.
     fn epub_settle(&mut self) {
         let Some(e) = &mut self.epub else {
             return;
@@ -131,7 +131,7 @@ impl Gui {
         }
     }
 
-    /// 章 `chapter` の `fragment` の場所へ移る。
+    /// Go to the `fragment` place in chapter `chapter`.
     pub(super) fn epub_goto(&mut self, chapter: usize, fragment: Option<String>) {
         if let Some(e) = &mut self.epub {
             e.want = Some((chapter, fragment));
@@ -140,7 +140,7 @@ impl Gui {
         self.epub_settle();
     }
 
-    /// 前後の章へ。
+    /// To the previous or next chapter.
     pub(super) fn epub_step(&mut self, forward: bool) {
         let Some(e) = &self.epub else {
             return;
@@ -158,7 +158,7 @@ impl Gui {
         }
     }
 
-    /// 展開した本の中へのリンクなら、その章へ移って true。
+    /// If it is a link into the unpacked book, go to that chapter and return true.
     pub(super) fn epub_follow(&mut self, path: &Path, fragment: Option<String>) -> bool {
         let Some(e) = &self.epub else {
             return false;
@@ -173,7 +173,7 @@ impl Gui {
         true
     }
 
-    /// 表示している章のファイル（WebView に出すもの）。まだなければ None。
+    /// File of the chapter being shown (what goes into the WebView). None if not ready yet.
     pub(super) fn epub_target(&self) -> Option<PathBuf> {
         self.epub
             .as_ref()
@@ -181,11 +181,11 @@ impl Gui {
             .and_then(EpubState::chapter_path)
     }
 
-    /// EPUB の章を見せる場所を作る（章の帯と、WebView を重ねる場所）。
+    /// Build the area that shows an EPUB chapter (the chapter bar, and the place the WebView is laid over).
     pub(super) fn epub_preview(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.epub_open(&ctx);
-        // 前の位置へは、章を開く時に WebView の側で戻る
+        // The WebView goes back to the earlier position when it opens the chapter
         self.resume = None;
         if let Some((c, f)) = self.epub_jump.take() {
             self.epub_goto(c, f);
@@ -264,7 +264,7 @@ impl Gui {
         self.html_rect = Some(rect);
     }
 
-    /// 終わる時に、展開したフォルダを消す。
+    /// Remove the unpacked folder on exit.
     pub(super) fn epub_cleanup(&mut self) {
         for dir in self.epub_dirs.drain(..) {
             let _ = std::fs::remove_dir_all(dir);

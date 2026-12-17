@@ -1,4 +1,11 @@
+# wviewer configuration file
 # wviewer の設定ファイル
+#
+# Location: Linux and macOS: ~/.config/wviewer/config.toml (under $XDG_CONFIG_HOME if set),
+#           Windows: %APPDATA%\wviewer\config.toml.
+#           The WVIEWER_CONFIG environment variable can name the file directly.
+# `wviewer --print-config` prints the contents of this file.
+# Items you leave out keep their defaults. You can keep only the lines you want to change.
 #
 # 置き場所: Linux・macOS は ~/.config/wviewer/config.toml（$XDG_CONFIG_HOME があればその下）、
 #           Windows は %APPDATA%\wviewer\config.toml。
@@ -7,40 +14,58 @@
 # 書かなかった項目は既定値のままです。変えたい行だけを残してもかまいません。
 
 [display]
+# Screen at startup: "dual" (two panes) or "single" (preview only)
 # 起動時の画面: "dual"（2画面）または "single"（プレビューのみ）
 layout = "dual"
+# Width of the file list in the two-pane layout (%)
 # 2画面の時のファイル一覧の幅（%）
 file_pane_percent = 30
+# Show files whose names start with . in the list
 # . で始まるファイルを一覧に出す
 show_hidden = false
+# Tab stop width in columns
 # タブをそろえる桁数
 tab_width = 8
+# Set to true on terminals that draw ambiguous-width characters such as "○", "※" and "─"
+# as double width (iTerm2, Windows Terminal and others set up for East Asian text):
+# lines and frames are then drawn with ASCII so they do not shift
 # 「○」「※」「─」など幅が曖昧な文字を全角で表示する端末（日本語向けの設定をした
 # iTerm2・Windows Terminal など）では true にすると、罫線や枠を ASCII で描いてずれを防ぎます
 ambiguous_wide = false
+# How images are shown: "auto" (ask the terminal), "kitty", "sixel", "iterm2", "blocks", "off"
+# The WVIEWER_IMAGE environment variable, if set, takes precedence
 # 画像の表示方式: "auto"（端末に問い合わせる）、"kitty"、"sixel"、"iterm2"、"blocks"、"off"
 # 環境変数 WVIEWER_IMAGE があればそちらが優先されます
 image = "auto"
+# Remember where you last were in each file (scroll position, PDF page and so on) and reopen it there
+# Positions are kept in ~/.local/state/wviewer/positions.tsv (Windows: %LOCALAPPDATA%\wviewer\positions.tsv)
 # ファイルごとに最後に読んだ位置（スクロール位置、PDF のページなど）を覚え、次に開いた時にそこから表示する
 # 覚えた位置は ~/.local/state/wviewer/positions.tsv（Windows は %LOCALAPPDATA%\wviewer\positions.tsv）
 remember_position = true
+# Color source code and config files (.rs .py .js .c .go .toml .json .yaml .sh and more).
+# Files over 2 MiB, and files with a line over 10,000 bytes, are not colored
 # ソースコードや設定ファイル（.rs .py .js .c .go .toml .json .yaml .sh など）に色を付ける。
 # 2 MiB を超えるファイルと、1行が 10,000 バイトを超えるファイルには付けません
 syntax_highlight = true
 
 [colors]
+# Colors can be names such as "red", "light blue" and "dark gray", "#rrggbb", or a number from 0 to 255
 # 色は "red"、"light blue"、"dark gray" などの名前、"#rrggbb"、0〜255 の番号で書けます
 border = "dark gray"
 border_focused = "cyan"
 directory = "blue"
+# Colors of the selected line. "reverse" means reverse video
 # 選択行の色。"reverse" は反転表示
 selection_fg = "reverse"
 selection_bg = "reverse"
 status_fg = "black"
 status_bg = "gray"
+# Text that matches a search
 # 検索で一致した部分
 match_fg = "black"
 match_bg = "yellow"
+# Source code colors: comments, strings, numbers and constants, keywords, types,
+# function names and keys, tags and headings, added and deleted lines of a diff
 # ソースコードの色: コメント、文字列、数や定数、予約語、型、関数名やキー、タグや見出し、差分の追加行と削除行
 syntax_comment = "dark gray"
 syntax_string = "green"
@@ -53,6 +78,11 @@ syntax_inserted = "green"
 syntax_deleted = "red"
 
 [keys]
+# An action can have several keys. An action you list here replaces its default keys.
+# Key names: "q", "G", "Space", "Enter", "Esc", "Tab", "S-Tab", "Backspace",
+#            "Up", "Down", "Left", "Right", "PageUp", "PageDown", "Home", "End", "F1",
+#            "C-f" (Ctrl+F), "A-x" (Alt+X)
+# Ctrl+C always quits.
 # 1つの操作に複数のキーを割り当てられます。書いた操作は既定のキーを置き換えます。
 # 書き方: "q"、"G"、"Space"、"Enter"、"Esc"、"Tab"、"S-Tab"、"Backspace"、
 #         "Up"、"Down"、"Left"、"Right"、"PageUp"、"PageDown"、"Home"、"End"、"F1"、
@@ -61,7 +91,9 @@ syntax_deleted = "red"
 quit = ["q", "Esc"]
 up = ["k", "Up"]
 down = ["j", "Down"]
-page_up = ["PageUp"]          # wfiler と同じく b はブックマーク。less のように b で戻したければ ["b", "PageUp"]
+# As in wfiler, b opens the bookmarks. To page back with b as in less, use ["b", "PageUp"]
+# wfiler と同じく b はブックマーク。less のように b で戻したければ ["b", "PageUp"]
+page_up = ["PageUp"]
 page_down = ["Space", "PageDown"]
 top = ["g", "Home"]
 bottom = ["G", "End"]
@@ -72,18 +104,18 @@ toggle_layout = ["v"]
 search = ["/"]
 search_next = ["n"]
 search_prev = ["N"]
-grep = ["F"]                 # ディレクトリ以下の全ファイルを検索
+grep = ["F"]                 # Search every file under the folder / ディレクトリ以下の全ファイルを検索
 next_page = ["]"]
 prev_page = ["["]
 scroll_left = ["<", "H"]
 scroll_right = [">", "L"]
 image_protocol = ["i"]
-rotate_right = ["r"]         # 画像を時計回りに 90° 回す（GUI 版でも効きます）
-rotate_left = ["R"]          # 画像を反時計回りに 90° 回す
-help = ["?", "F1"]           # キー操作の一覧を出す（GUI 版でも効きます）
-bookmarks = ["b"]            # フォルダのブックマークの一覧（GUI 版でも効きます）
-add_bookmark = ["B"]         # いまのフォルダをブックマークに加える
-bookmark_1 = ["1"]           # 1〜9 番目のブックマークへ移る
+rotate_right = ["r"]         # Rotate an image 90° clockwise (GUI too) / 画像を時計回りに 90° 回す（GUI 版でも効きます）
+rotate_left = ["R"]          # Rotate an image 90° counterclockwise / 画像を反時計回りに 90° 回す
+help = ["?", "F1"]           # Show the list of keys (GUI too) / キー操作の一覧を出す（GUI 版でも効きます）
+bookmarks = ["b"]            # List of folder bookmarks (GUI too) / フォルダのブックマークの一覧（GUI 版でも効きます）
+add_bookmark = ["B"]         # Bookmark the current folder / いまのフォルダをブックマークに加える
+bookmark_1 = ["1"]           # Go to bookmark 1 to 9 / 1〜9 番目のブックマークへ移る
 bookmark_2 = ["2"]
 bookmark_3 = ["3"]
 bookmark_4 = ["4"]

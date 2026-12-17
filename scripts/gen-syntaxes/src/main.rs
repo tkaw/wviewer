@@ -1,7 +1,7 @@
-//! wviewer の `assets/syntaxes.packdump` を作り直す。
+//! Rebuilds wviewer's `assets/syntaxes.packdump`.
 //!
-//! syntect 5.3.0 の testdata/Packages（sublimehq/Packages の
-//! fa6b8629c95041bf262d4c1dab95c456a0530122）を取ってきて、その場所を渡す:
+//! Fetch testdata/Packages of syntect 5.3.0 (sublimehq/Packages at
+//! fa6b8629c95041bf262d4c1dab95c456a0530122) and pass its location:
 //!
 //! ```sh
 //! git clone --depth 1 --branch v5.3.0 https://github.com/trishume/syntect
@@ -9,13 +9,13 @@
 //! cargo run --release --manifest-path scripts/gen-syntaxes/Cargo.toml -- syntect/testdata/Packages
 //! ```
 //!
-//! この道具では flate2 が miniz_oxide で圧縮するので、いま入っているファイル（wviewer の依存と同じ zlib-rs で
-//! 圧縮した）とバイト列は少し違う。読み出した言語の一覧と定義は同じ。
+//! This tool's flate2 compresses with miniz_oxide, so the bytes differ slightly from the checked-in file
+//! (compressed with zlib-rs, as wviewer's dependencies do). The list of languages and the definitions read back are the same.
 //!
-//! 言語を足す時は `SOURCES` に足し、wviewer の `src/syntax.rs` のテストも足す。
-//! 他の定義を埋め込む言語（PHP が HTML を、HTML が JS・CSS を埋め込むなど）は、
-//! 埋め込まれる側も入れておく（ない所は色が付かないだけ）。
-//! TOML は sublimehq/Packages にないので、`assets/syntaxes/TOML.sublime-syntax` を自前で持つ。
+//! To add a language, add it to `SOURCES` and add a test in wviewer's `src/syntax.rs`.
+//! For languages that embed other definitions (PHP embeds HTML, HTML embeds JS and CSS, and so on),
+//! include the embedded ones too (where one is missing, that part is simply not colored).
+//! TOML is not in sublimehq/Packages, so we keep our own `assets/syntaxes/TOML.sublime-syntax`.
 
 use std::path::Path;
 

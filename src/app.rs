@@ -1,4 +1,4 @@
-//! アプリの状態とキー操作。
+//! Application state and key handling.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,30 +13,30 @@ use crate::positions::{Position, Positions};
 use crate::preview_cache::{Preview, PreviewCache};
 use crate::syntax::Highlighter;
 
-/// ファイルを選んだ後、読み込みが終わるのを待つ時間。これより速く読めるファイルは
-/// 「読み込み中」を挟まずに表示する。テストでは読み終わるまで待つ。
+/// How long to wait for loading to finish after a file is selected. Files that load faster
+/// than this are shown without a "loading" step in between. Tests wait until loading ends.
 #[cfg(not(test))]
 const LOAD_WAIT: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const LOAD_WAIT: Duration = Duration::from_secs(30);
 
-/// ファイルを続けて切り替えている間は、これだけ止まるまで読み込みを始めない。
-/// 結果の一覧を押しっぱなしで動かした時に、通り過ぎるファイルを1つずつ読まないため。
+/// While files are being switched one after another, do not start loading until the selection has rested this long,
+/// so that holding a key down through the result list does not load every file passed on the way.
 #[cfg(not(test))]
 const SETTLE: Duration = Duration::from_millis(150);
 #[cfg(test)]
 const SETTLE: Duration = Duration::ZERO;
 
-/// どちらのペインを操作しているか。
+/// Which pane is being operated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Files,
     Preview,
-    /// 横断検索の結果一覧
+    /// List of cross-file search results
     Results,
 }
 
-/// ファイル一覧の1項目。
+/// One entry in the file list.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub name: String,
@@ -49,82 +49,82 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub selected: usize,
     pub focus: Focus,
-    /// true なら2画面、false ならプレビューのみ
+    /// true for two panes, false for preview only
     pub dual: bool,
     pub preview_lines: Lines,
-    /// 各ページ（シート、スライド）が始まる行番号
+    /// Line number where each page (sheet, slide) starts
     pub page_starts: Vec<usize>,
     pub preview_scroll: usize,
-    /// 横スクロール量（表示幅の桁数）
+    /// Horizontal scroll amount (in display columns)
     pub preview_hscroll: usize,
     pub format: Option<Format>,
     pub encoding: Option<&'static str>,
     pub search: Search,
-    /// 複数ファイルの横断検索
+    /// Search across many files
     pub grep: Grep,
-    /// プレビューに出しているファイル
+    /// File shown in the preview
     pub preview_path: Option<PathBuf>,
-    /// 読み込みが進んだら表示したい行（横断検索の一致した行）
+    /// Line to show once loading has got that far (the matching line from a cross-file search)
     jump_line: Option<usize>,
-    /// 最後に知らされたプレビューの高さ
+    /// Last known height of the preview
     height: usize,
-    /// 表示中の文書の画像
+    /// Images of the document being shown
     pub images: Images,
     pub image_slots: Vec<ImageSlot>,
-    /// ソースコードの色付け（テキストで、言語が分かる時だけ）
+    /// Source code coloring (text only, and only when the language is known)
     pub syntax: Option<Highlighter>,
-    /// 一時的なメッセージ（エラーなど）
+    /// Temporary message (errors and so on)
     pub message: String,
     pub quit: bool,
     loader: Loader,
-    /// 読み込み中なら Some。PDF などは読めたページ数と全ページ数を持つ
+    /// Some while loading. PDFs and the like carry the pages read so far and the total
     pub loading: Option<Option<(usize, usize)>>,
-    /// 表示中のプレビューを最後まで読み終えたか（読み終えたものだけ取っておく）
+    /// Whether the preview being shown has been read to the end (only fully read ones are kept)
     complete: bool,
-    /// 最近見たファイルのプレビュー
+    /// Previews of recently viewed files
     cache: PreviewCache,
-    /// まだ処理していないキー入力があるか。あれば読み込みを待たずに次のキーへ進む
+    /// Whether key input is still waiting to be handled. If so, go on to the next key without waiting for loading
     pub input_pending: bool,
-    /// 最後にプレビューするファイルを切り替えた時刻
+    /// When the previewed file was last switched
     last_switch: Option<Instant>,
-    /// 選択が止まるのを待っている読み込み（ファイルと、読み込みを始める時刻）
+    /// Loading waiting for the selection to rest (the file, and when to start loading)
     deferred: Option<(PathBuf, Instant)>,
-    /// ファイルごとに最後に読んだ位置
+    /// Last read position of each file
     positions: Positions,
-    /// 読み込みが進んだら戻る、前に読んでいた位置
+    /// Earlier reading position to return to once loading gets that far
     resume: Option<Position>,
-    /// キー操作のヘルプを開いていれば、その一番上に見えている行
+    /// Top visible line of the key help, if it is open
     pub help: Option<usize>,
-    /// フォルダのブックマーク
+    /// Folder bookmarks
     pub bookmarks: Bookmarks,
-    /// 開いているブックマークの一覧（ファイル一覧の代わりに出す）
+    /// Open list of bookmarks (shown in place of the file list)
     pub bookmark_list: Option<BookmarkList>,
-    /// 入力中のブックマークの名前
+    /// Bookmark name being typed
     pub bookmark_name: Option<BookmarkName>,
 }
 
-/// ブックマークの一覧の状態。
+/// State of the bookmark list.
 #[derive(Debug, Clone, Default)]
 pub struct BookmarkList {
-    /// 絞り込みの文字
+    /// Filter text
     pub filter: String,
-    /// 絞り込んだ中で選んでいる位置
+    /// Selected position within the filtered list
     pub selected: usize,
 }
 
-/// ブックマークの名前の入力。
+/// Typing a bookmark name.
 #[derive(Debug, Clone)]
 pub struct BookmarkName {
     pub dir: PathBuf,
     pub text: String,
-    /// true なら名前の変更、false なら追加
+    /// true to rename, false to add
     pub rename: bool,
 }
 
-/// ブックマークの一覧を開いている時のキー。
+/// Keys while the bookmark list is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BookmarkInput {
-    /// 絞り込みの文字
+    /// Filter text
     Char(char),
     Backspace,
     Up,
@@ -133,17 +133,17 @@ pub enum BookmarkInput {
     PageDown,
     Top,
     Bottom,
-    /// 選んだブックマークを1つ上へ（番号が変わる）
+    /// Move the selected bookmark up one (its number changes)
     MoveUp,
-    /// 選んだブックマークを1つ下へ
+    /// Move the selected bookmark down one
     MoveDown,
-    /// そこへ移る
+    /// Go there
     Go,
-    /// 一覧から外す（フォルダそのものは触らない）
+    /// Remove from the list (the folder itself is not touched)
     Remove,
-    /// いまのフォルダを加える
+    /// Add the current folder
     Add,
-    /// 名前を変える
+    /// Rename
     Rename,
     Close,
 }
@@ -226,7 +226,7 @@ impl App {
             })
             .filter(|e| crate::config::get().show_hidden || !e.name.starts_with('.'))
             .collect();
-        // ディレクトリを先に、それぞれ名前順
+        // Directories first, each group by name
         entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
         if let Some(parent) = self.dir.parent() {
             entries.insert(
@@ -247,7 +247,7 @@ impl App {
         self.entries.get(self.selected)
     }
 
-    /// 選択中のファイルをプレビューに読み込む。
+    /// Load the selected file into the preview.
     pub fn update_preview(&mut self) {
         match self.selected_entry().cloned() {
             Some(entry) if !entry.is_dir => self.open_preview(Some(entry.path)),
@@ -259,7 +259,7 @@ impl App {
         }
     }
 
-    /// `path` をプレビューに読み込む。None ならプレビューを空にする。
+    /// Load `path` into the preview. None clears the preview.
     fn open_preview(&mut self, path: Option<PathBuf>) {
         self.remember_position();
         self.stash_preview();
@@ -294,8 +294,8 @@ impl App {
                     self.apply_resume();
                     return;
                 }
-                // 読み込みは裏で行い、すぐ終わらなければ「読み込み中」を出して操作を受け付ける。
-                // 次々にファイルを切り替えている間は、選択が止まってから読む
+                // Loading happens in the background; if it does not finish at once, show "loading" and keep taking keys.
+                // While files are switched one after another, read once the selection rests
                 self.loading = Some(None);
                 self.preview_lines = vec!["読み込み中…"].into();
                 if self.input_pending || rapid {
@@ -306,11 +306,11 @@ impl App {
                 }
             }
         }
-        // 検索語は残し、新しいファイルの中で一致箇所を探し直す
+        // Keep the search term and look for matches again in the new file
         self.search.find_all(&self.preview_lines);
     }
 
-    /// 読み終えて表示中のプレビューを、後で使えるように取っておく。
+    /// Keep the fully read preview being shown for later use.
     fn stash_preview(&mut self) {
         if !std::mem::take(&mut self.complete) {
             return;
@@ -331,7 +331,7 @@ impl App {
         self.cache.put(path, preview);
     }
 
-    /// 取っておいたプレビューを表示する。
+    /// Show a kept preview.
     fn restore_preview(&mut self, p: Preview) {
         self.preview_lines = p.lines;
         self.page_starts = p.page_starts;
@@ -349,7 +349,7 @@ impl App {
         }
     }
 
-    /// 届いている読み込み結果と横断検索の結果を取り込む。表示が変わったら true。
+    /// Take in finished loading results and cross-file search results. true if the display changed.
     pub fn poll_loading(&mut self) -> bool {
         if let Some((_, at)) = &self.deferred
             && Instant::now() >= *at
@@ -359,7 +359,7 @@ impl App {
             self.loader.request(path);
         }
         let mut changed = self.wait_loading(Duration::ZERO);
-        // 色なしで見せた所が色付けできるようになった
+        // What was shown uncolored can now be colored
         if let Some(h) = &mut self.syntax
             && h.ready()
         {
@@ -369,7 +369,7 @@ impl App {
         let had_hits = !self.grep.hits.is_empty();
         if self.grep.poll(Duration::ZERO) {
             changed = true;
-            // 最初の一致が届いたら、すぐプレビューに出す
+            // Show the first match in the preview as soon as it arrives
             if !had_hits && self.grep.active {
                 self.show_hit();
             }
@@ -377,14 +377,14 @@ impl App {
         changed
     }
 
-    /// 裏で何か進めているか（読み込み中か、横断検索中か、色付けのために読み進めているか）。
+    /// Whether anything is going on in the background (loading, cross-file search, or reading ahead for coloring).
     pub fn busy(&self) -> bool {
         self.loading.is_some()
             || self.grep.searching()
             || self.syntax.as_ref().is_some_and(Highlighter::waiting)
     }
 
-    /// 読み終えたテキストに、言語が分かれば色を付け始める（設定で切れる）。
+    /// Start coloring fully read text if its language is known (can be turned off in the config).
     fn start_syntax(&mut self) {
         self.syntax = None;
         if !crate::config::get().syntax_highlight || self.format != Some(Format::Text) {
@@ -395,7 +395,7 @@ impl App {
         }
     }
 
-    /// 読み込みが終わるまで、最大 `timeout` 待つ。途中経過も取り込む。表示が変わったら true。
+    /// Wait up to `timeout` for loading to finish, taking in progress on the way. true if the display changed.
     fn wait_loading(&mut self, timeout: Duration) -> bool {
         let deadline = std::time::Instant::now() + timeout;
         let mut changed = false;
@@ -432,7 +432,7 @@ impl App {
         changed
     }
 
-    /// 横断検索で選んだ行がもう読めていれば、そこへスクロールする。全体を読み終えたら終わり。
+    /// Scroll to the line chosen in the cross-file search once it has been read. Done when the whole file is read.
     fn apply_jump(&mut self) {
         let Some(line) = self.jump_line else {
             return;
@@ -446,7 +446,7 @@ impl App {
         }
     }
 
-    /// 前に読んでいた行が読めたら、そこへ移る。横断検索で移る時は戻らない。
+    /// Move to the earlier reading position once that line is read. Not when moving there from a cross-file search.
     fn apply_resume(&mut self) {
         let Some(r) = self.resume else {
             return;
@@ -455,7 +455,7 @@ impl App {
             self.resume = None;
             return;
         }
-        // GUI のページ表示（PDF）や EPUB の章で覚えた位置なら、そのページの先頭
+        // For a position remembered in the GUI page view (PDF) or an EPUB chapter, the top of that page
         let line = if r.line > 0 {
             Some(r.line)
         } else {
@@ -473,7 +473,7 @@ impl App {
         }
     }
 
-    /// いまのプレビューの位置を覚える（まだ前の位置に戻っていない時は、前の位置のまま）。
+    /// Remember the current preview position (if not yet back at the earlier position, keep the earlier one).
     fn remember_position(&mut self) {
         let Some(path) = self.preview_path.clone() else {
             return;
@@ -496,19 +496,19 @@ impl App {
         self.positions.save();
     }
 
-    /// 終わる時に、いまの位置を書き出す。
+    /// Write out the current position on exit.
     pub fn on_exit(&mut self) {
         self.remember_position();
         self.positions.save();
     }
 
-    /// 横断検索の結果で選んでいる一致を、プレビューに出す。
+    /// Show the match selected in the cross-file search results in the preview.
     fn show_hit(&mut self) {
         let Some(hit) = self.grep.selected_hit() else {
             return;
         };
         let (path, line) = (self.grep.files[hit.file].clone(), hit.line);
-        // プレビュー内の強調と n / N にも同じ語を使う
+        // Use the same term for highlighting in the preview and for n / N
         if self.search.query != self.grep.query {
             self.search.query = self.grep.query.clone();
             self.search.find_all(&self.preview_lines);
@@ -520,20 +520,20 @@ impl App {
         self.apply_jump();
     }
 
-    /// 横断検索の結果一覧を閉じ、ファイル一覧に戻る。
+    /// Close the cross-file search results and go back to the file list.
     fn close_results(&mut self) {
         self.grep.active = false;
         self.focus = Focus::Files;
         self.update_preview();
     }
 
-    /// ブックマークの一覧を開く。ファイルが外で書き換えられていれば読み直す。
+    /// Open the bookmark list. Reread the file if it was changed outside.
     fn open_bookmarks(&mut self) {
         self.bookmarks.reload_if_changed();
         if let Some(p) = self.bookmarks.problem() {
             self.message = p.to_owned();
         }
-        // いまのフォルダがあれば、それを選んでおく
+        // Select the current folder if it is there
         let selected = self.bookmarks.number_of(&self.dir).map_or(0, |n| n - 1);
         self.bookmark_list = Some(BookmarkList {
             filter: String::new(),
@@ -558,7 +558,7 @@ impl App {
         self.bookmark_name = Some(BookmarkName { dir, text, rename });
     }
 
-    /// ブックマークの名前の入力中に届いたキーを処理する。
+    /// Handle a key that arrived while a bookmark name is being typed.
     pub fn on_bookmark_name_input(&mut self, input: SearchInput) {
         let Some(n) = self.bookmark_name.as_mut() else {
             return;
@@ -600,7 +600,7 @@ impl App {
         }
     }
 
-    /// 絞り込んだブックマークの、一覧での位置（0 から）。
+    /// Position in the list (from 0) of a filtered bookmark.
     pub fn bookmark_matches(&self) -> Vec<usize> {
         let filter = self
             .bookmark_list
@@ -620,7 +620,7 @@ impl App {
             .collect()
     }
 
-    /// ブックマークの一覧を開いている時に届いたキーを処理する。`height` は一覧の行数。
+    /// Handle a key that arrived while the bookmark list is open. `height` is the number of rows in the list.
     pub fn on_bookmark_input(&mut self, input: BookmarkInput, height: usize) {
         if self.bookmark_list.is_none() {
             return;
@@ -679,7 +679,7 @@ impl App {
             }
             BookmarkInput::MoveUp | BookmarkInput::MoveDown => {
                 if let Some(dir) = chosen {
-                    // 絞り込み中は前後が見えないので、絞り込みを外してから動かす
+                    // Neighbors are hidden while filtering, so clear the filter before moving
                     let up = input == BookmarkInput::MoveUp;
                     match self.bookmarks.move_one(&dir, up) {
                         Ok(Some(n)) => {
@@ -696,7 +696,7 @@ impl App {
         }
     }
 
-    /// ブックマークしたフォルダへ移る。1画面表示ならファイル一覧を出す。
+    /// Go to a bookmarked folder. In the single-pane layout, show the file list.
     fn go_bookmark(&mut self, dir: PathBuf) {
         if !dir.is_dir() {
             self.message = format!("見つかりません: {}", dir.display());
@@ -710,7 +710,7 @@ impl App {
         self.change_dir(dir);
     }
 
-    /// 左ペイン（1画面表示ではプレビューの代わり）に出す一覧。
+    /// List shown in the left pane (in place of the preview in the single-pane layout).
     fn list_focus(&self) -> Focus {
         if self.grep.active {
             Focus::Results
@@ -719,7 +719,7 @@ impl App {
         }
     }
 
-    /// プレビューの枠に出す名前。
+    /// Name shown on the preview frame.
     pub fn preview_title(&self) -> String {
         match &self.preview_path {
             Some(path) if self.grep.active => path
@@ -734,7 +734,7 @@ impl App {
         }
     }
 
-    /// 読み込んだ文書を表示する。途中経過の後で呼ばれても、スクロール位置はそのまま。
+    /// Show a loaded document. Called after partial results too, the scroll position stays as it is.
     fn show(&mut self, loaded: Loaded) {
         self.syntax = None;
         self.preview_lines = loaded.rendered.lines;
@@ -745,7 +745,7 @@ impl App {
         self.encoding = loaded.encoding;
     }
 
-    /// 表示中のページ番号（1始まり）とページ数。ページが1つなら None。
+    /// Current page number (from 1) and page count. None if there is only one page.
     pub fn page_position(&self) -> Option<(usize, usize)> {
         if self.page_starts.len() < 2 {
             return None;
@@ -759,7 +759,7 @@ impl App {
         Some((current, self.page_starts.len()))
     }
 
-    /// ステータス行に出す情報。
+    /// Information for the status line.
     pub fn status_text(&self) -> String {
         if let Some(input) = &self.search.input {
             return format!("/{input}");
@@ -806,16 +806,16 @@ impl App {
             parts.push(format!("{}{image_mode}", Format::Image.label()));
         } else if let Some(format) = self.format {
             let encoding = match self.encoding {
-                // UTF-8 は当たり前なので、それ以外の時だけ出す
+                // UTF-8 is the norm, so show the encoding only when it is something else
                 Some(enc) if enc != "UTF-8" => format!(" {enc}"),
                 _ => String::new(),
             };
-            // 読み込み中の行数は途中までのものなので出さない
+            // The line count while loading is only partial, so do not show it
             let lines = match self.loading {
                 Some(_) => String::new(),
                 None => format!(" {}行", self.preview_lines.len()),
             };
-            // 色付けしている時は、テキストの代わりに言語の名前を出す
+            // When coloring, show the language name in place of "text"
             let label = self
                 .syntax
                 .as_ref()
@@ -841,7 +841,7 @@ impl App {
         parts.join(&format!(" {} ", crate::config::get().glyphs().vbar))
     }
 
-    /// 横断検索の状況。
+    /// Cross-file search status.
     fn grep_status(&self) -> String {
         let g = &self.grep;
         let mut s = match g.hits.len() {
@@ -945,7 +945,7 @@ impl App {
         }
     }
 
-    /// 検索語の入力中に届いたキーを処理する。
+    /// Handle a key that arrived while a search term is being typed.
     pub fn on_search_input(&mut self, input: SearchInput, height: usize) {
         let Some(text) = self.search.input.as_mut() else {
             return;
@@ -962,7 +962,7 @@ impl App {
                 let query = self.search.input.take().unwrap_or_default();
                 self.search.query = query;
                 self.search.find_all(&self.preview_lines);
-                // 表示位置から下で最初の一致へ
+                // Go to the first match at or below the view position
                 self.search.current = None;
                 if let Some(line) = self.search.first_from(self.preview_scroll) {
                     self.focus = Focus::Preview;
@@ -972,7 +972,7 @@ impl App {
         }
     }
 
-    /// 横断検索の検索語の入力中に届いたキーを処理する。
+    /// Handle a key that arrived while a cross-file search term is being typed.
     pub fn on_grep_input(&mut self, input: SearchInput, height: usize) {
         self.height = height;
         let Some(text) = self.grep.input.as_mut() else {
@@ -993,7 +993,7 @@ impl App {
                 } else if self.grep.query.is_empty() {
                     return;
                 }
-                // 空のまま確定したら、前回の結果をもう一度開く
+                // Confirming an empty term reopens the previous results
                 self.grep.active = true;
                 self.focus = Focus::Results;
                 self.poll_loading();
@@ -1002,8 +1002,8 @@ impl App {
         }
     }
 
-    /// ヘルプを開いている間のキー。スクロールするか閉じるかだけで、ほかの操作はしない。
-    /// 行き過ぎた位置は描く時に戻す。
+    /// Keys while the help is open. Only scroll or close; no other actions.
+    /// Positions past the end are pulled back when drawing.
     pub fn on_help_key(&mut self, key: Key, height: usize) {
         let Some(top) = self.help else { return };
         let page = height.saturating_sub(2).max(1);
@@ -1019,7 +1019,7 @@ impl App {
         };
     }
 
-    /// キー入力を処理する。`height` はプレビュー領域の行数。
+    /// Handle key input. `height` is the number of rows in the preview area.
     pub fn on_key(&mut self, key: Key, height: usize) {
         self.height = height;
         let page = height.max(1) as isize;
@@ -1084,7 +1084,7 @@ impl App {
             Key::Enter if self.focus == Focus::Results => self.focus = Focus::Preview,
             Key::Enter => {}
             Key::Back => match self.focus {
-                // 1画面表示でも、結果一覧には戻れる
+                // The result list can be reached in the single-pane layout too
                 Focus::Preview if self.dual || self.grep.active => self.focus = self.list_focus(),
                 Focus::Preview => {}
                 Focus::Results => self.close_results(),
@@ -1094,7 +1094,7 @@ impl App {
     }
 }
 
-/// 端末に依存しないキー操作。
+/// Terminal-independent key actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Quit,
@@ -1117,24 +1117,24 @@ pub enum Key {
     ScrollLeft,
     ScrollRight,
     CycleImageProtocol,
-    /// 画像を時計回りに 90° 回す
+    /// Rotate the image 90° clockwise
     RotateRight,
-    /// 画像を反時計回りに 90° 回す
+    /// Rotate the image 90° counterclockwise
     RotateLeft,
-    /// キー操作のヘルプを開く
+    /// Open the key help
     Help,
-    /// ブックマークの一覧
+    /// List of bookmarks
     Bookmarks,
-    /// いまのフォルダをブックマークに加える
+    /// Bookmark the current folder
     AddBookmark,
-    /// n 番目（1〜9）のブックマークへ移る
+    /// Go to bookmark n (1-9)
     GoBookmark(u8),
 }
 
-/// 横スクロール1回で動かす桁数。
+/// Columns moved by one horizontal scroll.
 const HSCROLL_STEP: usize = 8;
 
-/// 検索語の入力中のキー。
+/// Keys while a search term is being typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchInput {
     Char(char),
@@ -1143,21 +1143,21 @@ pub enum SearchInput {
     Cancel,
 }
 
-/// プレビュー内の検索状態。
+/// Search state within the preview.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
-    /// 入力中の検索語（入力していなければ None）
+    /// Search term being typed (None if not typing)
     pub input: Option<String>,
-    /// 確定した検索語
+    /// Confirmed search term
     pub query: String,
-    /// 一致した行番号
+    /// Matching line numbers
     pub matches: Vec<usize>,
-    /// いま選んでいる一致（matches の添字）
+    /// Currently selected match (index into matches)
     pub current: Option<usize>,
 }
 
 impl Search {
-    /// 大文字小文字を区別せずに一致する行を集める。
+    /// Collect lines that match, ignoring case.
     pub fn find_all(&mut self, lines: &Lines) {
         self.current = None;
         self.matches = crate::grep::matching_lines(lines, &self.query);
@@ -1172,7 +1172,7 @@ impl Search {
         Some(self.matches[i])
     }
 
-    /// 次（前）の一致へ進む。端まで来たら反対側に回る。
+    /// Go to the next (previous) match, wrapping around at the end.
     fn step(&mut self, forward: bool, line: usize) -> Option<usize> {
         let n = self.matches.len();
         if n == 0 {
@@ -1212,7 +1212,7 @@ mod tests {
         let (dir, mut app) = setup("bookmark");
         let dir = dir.canonicalize().unwrap();
         let sub = dir.join("sub");
-        // いまのフォルダを名前付きで加える
+        // Add the current folder with a name
         app.on_key(Key::AddBookmark, 5);
         for c in "本".chars() {
             app.on_bookmark_name_input(SearchInput::Char(c));
@@ -1220,17 +1220,17 @@ mod tests {
         app.on_bookmark_name_input(SearchInput::Commit);
         assert_eq!(app.bookmarks.nth(1).unwrap().path, dir);
         assert!(app.message.contains("1 キー"), "{}", app.message);
-        // 同じフォルダは二重に加えない
+        // The same folder is not added twice
         app.on_key(Key::AddBookmark, 5);
         assert!(app.bookmark_name.is_none());
 
-        // サブフォルダへ移って、名前なしで加える
+        // Go into a subfolder and add it without a name
         app.change_dir(sub.clone());
         app.on_key(Key::AddBookmark, 5);
         app.on_bookmark_name_input(SearchInput::Commit);
         assert_eq!(app.bookmarks.nth(2).unwrap().name, None);
 
-        // 1 キーで戻る。1画面表示でもファイル一覧を出す
+        // Key 1 goes back. The file list is shown even in the single-pane layout
         app.dual = false;
         app.on_key(Key::GoBookmark(1), 5);
         assert_eq!(app.dir, dir);
@@ -1238,7 +1238,7 @@ mod tests {
         app.on_key(Key::GoBookmark(9), 5);
         assert!(app.message.contains("ありません"));
 
-        // 一覧: 絞り込み、並べ替え、名前の変更、移動
+        // List: filter, reorder, rename, go
         app.on_key(Key::Bookmarks, 5);
         assert_eq!(
             app.bookmark_list.as_ref().unwrap().selected,
@@ -1261,7 +1261,7 @@ mod tests {
         assert!(app.bookmark_list.is_none());
         assert_eq!(app.dir, sub);
 
-        // 外す（フォルダそのものは残る）
+        // Remove (the folder itself stays)
         app.on_key(Key::Bookmarks, 5);
         app.on_bookmark_input(BookmarkInput::Remove, 5);
         assert_eq!(app.bookmarks.items().len(), 1);
@@ -1269,7 +1269,7 @@ mod tests {
         app.on_bookmark_input(BookmarkInput::Close, 5);
         assert!(app.bookmark_list.is_none());
 
-        // 見つからないフォルダへは移らない
+        // Do not go to a folder that cannot be found
         app.bookmarks.add(&dir.join("gone"), None).unwrap();
         app.on_key(Key::GoBookmark(2), 5);
         assert!(app.message.contains("見つかりません"));
@@ -1293,7 +1293,7 @@ mod tests {
         app.open_preview(Some(path.clone()));
         app.wait_loading(Duration::from_secs(5));
         assert_eq!(app.preview_scroll, 42);
-        // 先頭に戻して離れたら、次は先頭から
+        // After going back to the top and leaving, start from the top next time
         app.scroll_to(0, 10);
         app.open_preview(Some(dir.join("a.txt")));
         assert!(app.positions.get(&path).is_none());
@@ -1312,14 +1312,14 @@ mod tests {
         app.open_preview(Some(dir.join("c.txt")));
         assert_eq!(app.preview_lines, vec!["x", "y"]);
         app.search.query = "3".into();
-        // 戻る時は読み込みを頼まず、取っておいたものをすぐ出す
+        // Going back does not request loading; the kept preview is shown at once
         app.input_pending = true;
         app.open_preview(Some(a.clone()));
         assert!(app.loading.is_none());
         assert_eq!(app.preview_lines, vec!["1", "2", "3", "4", "5"]);
         assert_eq!(app.search.matches, vec![2]);
 
-        // 書き換えられたファイルは読み直す
+        // A changed file is read again
         app.input_pending = false;
         app.open_preview(Some(dir.join("c.txt")));
         std::fs::write(&a, "changed\n").unwrap();
@@ -1341,7 +1341,7 @@ mod tests {
         app.on_key(Key::Down, 10);
         assert_eq!(app.preview_lines, vec!["バイナリ は表示できません"]);
 
-        // サブディレクトリに入って戻ると、元の位置が選ばれている
+        // After entering a subdirectory and coming back, the original entry is selected
         app.on_key(Key::Top, 10);
         app.on_key(Key::Down, 10);
         app.on_key(Key::Enter, 10);
@@ -1405,14 +1405,14 @@ mod tests {
         app.on_key(Key::SearchNext, 5);
         assert_eq!(app.preview_scroll, 10);
         app.on_key(Key::SearchNext, 5);
-        // 17行目は末尾に近いので、最後の画面（20-5=15）で止まる
+        // Line 17 is near the end, so the view stops at the last screen (20-5=15)
         assert_eq!(app.preview_scroll, 15);
         app.on_key(Key::SearchNext, 5);
         assert_eq!(app.preview_scroll, 3);
         app.on_key(Key::SearchPrev, 5);
         assert_eq!(app.search.current, Some(2));
 
-        // 入力の取り消しでは確定済みの検索語が残る
+        // Cancelling input keeps the confirmed search term
         app.on_key(Key::SearchStart, 5);
         app.on_search_input(SearchInput::Char('x'), 5);
         assert_eq!(app.status_text(), "/x");
@@ -1425,7 +1425,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// 横断検索を最後まで進める。
+    /// Run the cross-file search to the end.
     fn finish_grep(app: &mut App) {
         while app.grep.searching() {
             std::thread::sleep(Duration::from_millis(5));
@@ -1462,13 +1462,13 @@ mod tests {
         assert_eq!(names, vec!["memo.txt", "docs/report.docx"]);
         assert_eq!(app.grep.hits.len(), 3);
 
-        // 最初の一致がプレビューに出ていて、その行までスクロールしている
+        // The first match is in the preview, scrolled to its line
         assert_eq!(app.preview_title(), "memo.txt");
-        assert_eq!(app.preview_scroll, 36); // 41行を高さ5で見る時の末尾
+        assert_eq!(app.preview_scroll, 36); // end when viewing 41 lines at height 5
         assert_eq!(app.search.query, "段落");
         assert_eq!(app.search.matches, vec![40]);
 
-        // 次の一致は別のファイル
+        // The next match is in another file
         app.on_key(Key::Down, 5);
         assert_eq!(
             app.preview_title().replace(std::path::MAIN_SEPARATOR, "/"),
@@ -1485,12 +1485,12 @@ mod tests {
                 .starts_with("全体「段落」2/3件（2ファイル）")
         );
 
-        // 同じファイルの次の一致へは読み直さずに動く
+        // Moving to the next match in the same file does not reload
         app.on_key(Key::Down, 5);
         assert!(visible(&app, app.grep.hits[2].line));
         assert_eq!(app.search.current, Some(1));
 
-        // Enter でプレビューへ、戻ると結果一覧、もう一度戻るとファイル一覧
+        // Enter goes to the preview, back goes to the result list, back again to the file list
         app.on_key(Key::Enter, 5);
         assert_eq!(app.focus, Focus::Preview);
         app.on_key(Key::Back, 5);
@@ -1500,7 +1500,7 @@ mod tests {
         assert!(!app.grep.active);
         assert_eq!(app.preview_title(), "..");
 
-        // 空のまま確定すると前回の結果に戻る
+        // Confirming an empty term goes back to the previous results
         app.on_key(Key::Grep, 5);
         app.on_grep_input(SearchInput::Commit, 5);
         assert_eq!(app.focus, Focus::Results);
@@ -1519,7 +1519,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         std::fs::write(dir.join("p.txt"), "").unwrap();
         let mut app = App::new(&dir.join("p.txt")).unwrap();
-        // 複数ページのローダーはまだないので、ページ情報を直接与える
+        // There is no multi-page loader yet, so give the page information directly
         app.preview_lines = (0..30).map(|i| i.to_string()).collect();
         app.page_starts = vec![0, 10, 20];
         assert_eq!(app.page_position(), Some((1, 3)));

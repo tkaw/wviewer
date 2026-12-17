@@ -1,8 +1,8 @@
-"""テスト用の PDF（日本語の CID フォント、2ページ）を作る。
+"""Build the PDF used by the tests (Japanese CID font, 2 pages).
 
     python3 tests/fixtures/make_pdf.py tests/fixtures/sample.pdf
 
-sample_lo.pdf は sample.docx を LibreOffice で PDF にしたもの:
+sample_lo.pdf is sample.docx converted to PDF with LibreOffice:
 
     soffice --headless --convert-to pdf tests/fixtures/sample.docx
 """

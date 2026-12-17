@@ -1,9 +1,9 @@
-//! Linux のデスクトップ（GNOME・KDE など）にアイコンとアプリを登録する（`wviewer --install-desktop`）。
+//! Register the icon and the app with the Linux desktop (GNOME, KDE and others) (`wviewer --install-desktop`).
 //!
-//! Wayland ではアプリからウィンドウにアイコンを渡す仕組みがなく、デスクトップは
-//! app_id（X11 では WM_CLASS）に合う `.desktop` ファイルからアイコンを探す。
-//! また GNOME（GLib）は `Exec=` のプログラムが PATH に見つからない `.desktop` を無視するので、
-//! 実行中のファイルのフルパスを書き込む。
+//! On Wayland an app has no way to give its window an icon; the desktop looks the icon up in the `.desktop` file
+//! that matches the app_id (WM_CLASS on X11).
+//! GNOME (GLib) also ignores a `.desktop` whose `Exec=` program is not found on PATH,
+//! so the full path of the running executable is written.
 
 use std::fs;
 use std::io;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
-/// `~/.local/share`（`XDG_DATA_HOME` があればそちら）
+/// `~/.local/share` (or `XDG_DATA_HOME` if set)
 fn data_home() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|d| Path::new(d).is_absolute()) {
         return Some(PathBuf::from(d));
@@ -21,8 +21,8 @@ fn data_home() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".local/share"))
 }
 
-/// `.desktop` の Exec= に書く 1 つの引数。仕様どおり二重引用符で囲み、`"` `` ` `` `$` `\` を
-/// バックスラッシュでエスケープし、文字列値としてさらに `\` を重ね、`%` は `%%` にする
+/// One argument for Exec= in a `.desktop`. As the spec says: wrap in double quotes, escape `"` `` ` `` `$` `\`
+/// with a backslash, double the `\` again as a string value, and turn `%` into `%%`
 fn exec_arg(s: &str) -> String {
     let mut quoted = String::from("\"");
     for c in s.chars() {

@@ -1,4 +1,4 @@
-//! GUI 用の読み込みスレッド。読み込みと項目への分割を裏で行い、終わったら画面を起こす。
+//! Loading thread for the GUI. Loading and splitting into items happen in the background; the screen is woken when done.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,13 +10,13 @@ use super::view::View;
 use crate::document::Document;
 use crate::loader::{self, Format, LoadError};
 
-/// 途中経過を送る間隔。
+/// Interval between partial results.
 const PARTIAL_INTERVAL: Duration = Duration::from_millis(200);
 
 pub enum Update {
-    /// 途中まで読めた（ページ単位なら、読めたページ数と全ページ数つき）
+    /// Partly read (for paged formats, with pages read and total pages)
     Partial(Format, Arc<View>, Option<(usize, usize)>),
-    /// 読み終えた、または失敗した
+    /// Finished reading, or failed
     Done(Result<(Format, Arc<View>), String>),
 }
 
@@ -27,7 +27,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// `wake` は知らせを送った後に呼ぶ（画面の描き直しを頼む）。
+    /// `wake` is called after a message is sent (asks for a redraw).
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
         let (requests, req_rx) = mpsc::channel::<(u64, PathBuf)>();
         let (upd_tx, updates) = mpsc::channel();
@@ -70,18 +70,18 @@ impl Worker {
         }
     }
 
-    /// `path` の読み込みを頼む。それまでの依頼は取り消す。
+    /// Ask for `path` to be loaded. Earlier requests are cancelled.
     pub fn request(&self, path: PathBuf) {
         let id = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.requests.send((id, path));
     }
 
-    /// 進行中の依頼を取り消す。
+    /// Cancel the request in progress.
     pub fn cancel(&self) {
         self.latest.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// 最新の依頼についての知らせを1つ受け取る（待たない）。
+    /// Receive one message about the latest request (does not wait).
     pub fn try_recv(&self) -> Option<Update> {
         while let Ok((id, update)) = self.updates.try_recv() {
             if id == self.latest.load(Ordering::SeqCst) {
