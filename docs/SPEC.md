@@ -185,6 +185,9 @@ given to another action is taken away from the action that had it.
 | `help` | `?` `F1` | Show the list of keys ([SCR-3](#scr-3-help-screen)) |
 | `quit` | `q` `Esc` | Quit |
 
+The TUI has no zoom: the size of text is the terminal's font size, which
+most terminals change with `Ctrl` + `+` / `-`.
+
 ### KEY-3 GUI keys
 
 The GUI uses the actions of [KEY-2](#key-2-tui-keys) with the keys set in
@@ -208,10 +211,10 @@ defaults.
 | `W` | Toggle wrapping |
 | `>` / `<` (`Shift+L` / `Shift+H`) | Scroll right / left (wide tables) |
 | `P` | Toggle PDF page view and rendered HTML view / text view |
-| `+` / `-` / `0` | Zoom the PDF page in / out / fit width |
+| `+` / `-` / `0` | Zoom in / out / back to the normal size: text, rendered HTML and EPUB; a PDF page fits the width on `0` ([GUI-1](#gui-1-the-window)) |
 | `r` / `R` | In documents with an image, rotate it 90° clockwise / counterclockwise |
 | `R` / `Ctrl+R` / `F5` | Reload (`Ctrl+R` or `F5` in documents with an image) |
-| `Ctrl` + `+` / `-` | Larger / smaller text |
+| `Ctrl` + `+` / `-` | Make the whole window (lists and buttons too) larger / smaller |
 | `?` / `F1` | Show the list of keys |
 | `q` / `Ctrl+Q` | Quit |
 | `Esc` | Stop searching / close search results (the GUI does not quit on `Esc`) |
@@ -419,6 +422,12 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
   20,000 lines do not wrap, for speed. Tables wider than the window are not
   squeezed: scroll them sideways with the scrollbar, `Shift` + wheel, or
   `>` / `<`.
+- `+` / `-` zoom the document in and out, `0` goes back to the normal size
+  (also the buttons at the top right; the status bar shows the size when it
+  is not 100%). This works for text, tables and rendered HTML and EPUB
+  pages, from 50% to 300%. The size stays when another file is opened, and
+  goes back to 100% when wviewer restarts. PDF pages have their own zoom
+  ([GUI-2](#gui-2-pdf-page-view)).
 - Text can be selected with the mouse and copied. A double-click on a table
   row copies it tab-separated.
 - Files and folders dropped on the window are opened.
@@ -455,7 +464,8 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
   that place. A link to the web is handled by [SAFE-2](#safe-2-links-to-the-web).
 - The document search finds and selects text in the page.
 - `Space` / `PageDown` and similar keys scroll the page. Clicking the page
-  sends key input to the page; clicking the file list brings it back.
+  sends key input to the page; clicking the file list brings it back. The
+  help key (`?` / `F1`) and `+` / `-` / `0` work even then.
 - `P` or "Show rendered" switches to the text view (the HTML source).
 - On Linux the WebView can only be embedded in an X11 window, so on a
   Wayland desktop wviewer starts under XWayland (needs XWayland and

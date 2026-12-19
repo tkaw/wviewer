@@ -31,8 +31,8 @@ The first release.
 - Folder bookmarks with the same keys and file as wfiler (`b`, `B`,
   `1`–`9`), and reopening each file where reading stopped.
 - In the GUI: PDF pages as they look (pdfium), HTML and EPUB as they look
-  (the system WebView), tables with grid lines, zoom, text selection and
-  drag and drop.
+  (the system WebView), tables with grid lines, zoom (`+` / `-` / `0` for
+  text, HTML, EPUB and PDF pages), text selection and drag and drop.
 - Large files show their first screen at once and load in the background.
 - A help screen (`?` / `F1`) with the keys in effect; every key can be
   changed in a TOML config file. Messages, help and the GUI in English or

@@ -228,6 +228,10 @@ struct Gui {
     pdf_zoom: Option<f32>,
     /// Zoom when fitted to width
     pdf_fit_zoom: f32,
+    /// Size of text and rendered HTML / EPUB pages (1.0: normal). Kept while other files are opened
+    zoom: f32,
+    /// Item to keep at the top after the text size changed
+    zoom_anchor: Option<usize>,
     pdf_scroll_to_hit: bool,
     /// Kept PDFs (the last viewed at the end)
     pdf_cache: Vec<pdf_view::PdfState>,
@@ -314,6 +318,8 @@ impl Gui {
             page_mode: true,
             pdf_zoom: None,
             pdf_fit_zoom: 1.0,
+            zoom: 1.0,
+            zoom_anchor: None,
             pdf_scroll_to_hit: false,
             pdf_cache: Vec::new(),
             pdf_jump: None,
@@ -902,9 +908,10 @@ impl Gui {
                 Key::Space if shift => self.scroll_body(-page),
                 Key::W => self.wrap = !self.wrap,
                 Key::P => self.page_mode = !self.page_mode,
-                Key::Plus | Key::Equals if self.pdf_active() => self.pdf_zoom_step(true),
-                Key::Minus if self.pdf_active() => self.pdf_zoom_step(false),
-                Key::Num0 if self.pdf_active() => self.pdf_zoom = None,
+                // Ctrl with these keys is egui's zoom of the whole window
+                Key::Plus | Key::Equals if !ctrl => self.zoom_step(true),
+                Key::Minus if !ctrl => self.zoom_step(false),
+                Key::Num0 if !ctrl => self.zoom_reset(),
                 // In documents without images, r / R also reload (Ctrl+R always does)
                 Key::R => self.reload(),
                 Key::Escape => {
@@ -981,6 +988,60 @@ impl Gui {
             A::GoBookmark(n) => self.go_bookmark_number(n),
         }
         true
+    }
+
+    /// + / -: zoom the PDF page, or make text and rendered pages larger or smaller.
+    fn zoom_step(&mut self, larger: bool) {
+        if self.pdf_active() {
+            self.pdf_zoom_step(larger);
+            return;
+        }
+        if let Some(z) = next_zoom(&TEXT_ZOOM_STEPS, self.zoom, larger) {
+            self.set_zoom(z);
+        }
+    }
+
+    /// 0: PDF pages fit the width; text and rendered pages go back to the normal size.
+    fn zoom_reset(&mut self) {
+        if self.pdf_active() {
+            self.pdf_zoom = None;
+        } else {
+            self.set_zoom(1.0);
+        }
+    }
+
+    fn set_zoom(&mut self, zoom: f32) {
+        if zoom != self.zoom {
+            if !self.html_active() && self.path.is_some() {
+                self.zoom_anchor = Some(self.top_item());
+            }
+            self.zoom = zoom;
+        }
+    }
+
+    /// Zoom buttons for text and rendered pages (right to left: larger, size, smaller).
+    fn zoom_buttons(&mut self, ui: &mut Ui) {
+        if ui
+            .small_button("＋")
+            .on_hover_text(pick("Larger (+)", "大きく (+)"))
+            .clicked()
+        {
+            self.zoom_step(true);
+        }
+        if ui
+            .selectable_label(false, format!("{:.0}%", self.zoom * 100.0))
+            .on_hover_text(pick("Back to the normal size (0)", "元の大きさに戻す (0)"))
+            .clicked()
+        {
+            self.zoom_reset();
+        }
+        if ui
+            .small_button("－")
+            .on_hover_text(pick("Smaller (-)", "小さく (-)"))
+            .clicked()
+        {
+            self.zoom_step(false);
+        }
     }
 
     /// Height of one screen (moved with a little overlap).
@@ -1129,9 +1190,14 @@ impl Gui {
                     {
                         self.pdf_zoom_step(false);
                     }
-                } else if !self.html_active() {
-                    ui.toggle_value(&mut self.wrap, pick("Wrap", "折り返し"))
-                        .on_hover_text(pick("Wrap long lines (W)", "長い行を折り返す (W)"));
+                } else {
+                    if self.path.is_some() {
+                        self.zoom_buttons(ui);
+                    }
+                    if !self.html_active() {
+                        ui.toggle_value(&mut self.wrap, pick("Wrap", "折り返し"))
+                            .on_hover_text(pick("Wrap long lines (W)", "長い行を折り返す (W)"));
+                    }
                 }
                 if self.html_available() {
                     ui.toggle_value(&mut self.page_mode, pick("Rendered", "見た目で表示"))
@@ -1275,11 +1341,16 @@ impl Gui {
                 }
                 let zoom = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
                 ui.label(format!("{:.0}%", zoom * 100.0));
-            } else if !self.epub_active() {
-                let pages = self.view.page_items.len();
-                if pages > 1 {
-                    let cur = self.view.page_of(self.top_item()) + 1;
-                    ui.label(tr!("Page {cur}/{pages}", "{cur}/{pages} ページ"));
+            } else {
+                if !self.epub_active() {
+                    let pages = self.view.page_items.len();
+                    if pages > 1 {
+                        let cur = self.view.page_of(self.top_item()) + 1;
+                        ui.label(tr!("Page {cur}/{pages}", "{cur}/{pages} ページ"));
+                    }
+                }
+                if self.zoom != 1.0 && self.path.is_some() {
+                    ui.label(format!("{:.0}%", self.zoom * 100.0));
                 }
             }
             if self.format == Some(Format::Pdf)
@@ -1514,12 +1585,18 @@ impl Gui {
             });
             return;
         }
-        let style = Styles::new(ui, self.format == Some(Format::Text));
+        let style = Styles::new(ui, self.format == Some(Format::Text), self.zoom);
         let width = (ui.available_width() - style.scrollbar).max(100.0);
         let height = ui.available_height();
         self.line_height = style.row;
         self.compute_layout(ui, &style, width, height);
         self.apply_resume_text();
+        // After the text size changed, keep the item that was at the top
+        if let Some(item) = self.zoom_anchor.take()
+            && let Some(&top) = self.layout.tops.get(item)
+        {
+            self.scroll_to_y = Some(top);
+        }
 
         let mut area = ScrollArea::both()
             .id_salt(("preview", self.path.clone()))
@@ -2201,6 +2278,7 @@ impl Gui {
                 self.html.conceal()
             }
             (Some(rect), Some(path)) => {
+                self.html.set_zoom(self.zoom);
                 self.html.show(frame, ctx, &path, rect);
                 if let Some(e) = &self.html.failed {
                     self.message = e.clone();
@@ -2225,12 +2303,13 @@ struct Styles {
 }
 
 impl Styles {
-    fn new(ui: &Ui, mono: bool) -> Self {
-        let body = if mono {
+    fn new(ui: &Ui, mono: bool, zoom: f32) -> Self {
+        let mut body = if mono {
             egui::TextStyle::Monospace.resolve(ui.style())
         } else {
             egui::TextStyle::Body.resolve(ui.style())
         };
+        body.size *= zoom;
         let (row, char_width) = ui.fonts_mut(|f| {
             (
                 f.row_height(&body),
@@ -2389,6 +2468,13 @@ fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
 }
 
 /// Action bound to the pressed key in the config file ([keys]).
+/// Keys that go to wviewer even while a rendered page has key input: the help key and zoom (+ - 0).
+#[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
+pub(crate) fn viewer_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> bool {
+    config_action(key, ctrl, alt, shift) == Some(crate::app::Key::Help)
+        || (!ctrl && !alt && matches!(key, Key::Plus | Key::Equals | Key::Minus | Key::Num0))
+}
+
 fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::app::Key> {
     lookup_action(&crate::config::get().keys, key, ctrl, alt, shift)
 }
@@ -2452,6 +2538,20 @@ fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode>
             })
         }
     })
+}
+
+/// Sizes that + / - step through for text and rendered pages.
+const TEXT_ZOOM_STEPS: [f32; 12] = [
+    0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
+
+/// The next step above or below `current` (None at the end).
+fn next_zoom(steps: &[f32], current: f32, larger: bool) -> Option<f32> {
+    if larger {
+        steps.iter().copied().find(|&z| z > current * 1.01)
+    } else {
+        steps.iter().rev().copied().find(|&z| z < current * 0.99)
+    }
 }
 
 fn picture_size(px: [usize; 2], ppp: f32, max_w: f32, max_h: f32) -> Vec2 {
@@ -2589,6 +2689,28 @@ mod tests {
             Some(Action::Help)
         );
         assert_eq!(config_action(Key::F1, true, false, false), None);
+    }
+
+    #[test]
+    fn zoom_steps_stop_at_the_ends() {
+        assert_eq!(next_zoom(&TEXT_ZOOM_STEPS, 1.0, true), Some(1.1));
+        assert_eq!(next_zoom(&TEXT_ZOOM_STEPS, 1.0, false), Some(0.9));
+        // From a size between steps (PDF fitted to the width) to the next one
+        assert_eq!(next_zoom(&TEXT_ZOOM_STEPS, 1.3, true), Some(1.5));
+        assert_eq!(next_zoom(&TEXT_ZOOM_STEPS, 3.0, true), None);
+        assert_eq!(next_zoom(&TEXT_ZOOM_STEPS, 0.5, false), None);
+    }
+
+    #[test]
+    fn help_and_zoom_keys_reach_wviewer_from_a_page() {
+        assert!(viewer_key(Key::Questionmark, false, false, true));
+        assert!(viewer_key(Key::F1, false, false, false));
+        assert!(viewer_key(Key::Plus, false, false, true));
+        assert!(viewer_key(Key::Minus, false, false, false));
+        // Ctrl+C (copy from the page) and other keys stay with the page
+        assert!(!viewer_key(Key::C, true, false, false));
+        assert!(!viewer_key(Key::J, false, false, false));
+        assert!(!viewer_key(Key::Minus, true, false, false));
     }
 
     #[test]

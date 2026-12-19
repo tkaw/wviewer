@@ -386,16 +386,7 @@ impl Gui {
     pub(super) fn pdf_zoom_step(&mut self, larger: bool) {
         // When fitted to width, start from the current visible zoom
         let current = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
-        let next = if larger {
-            ZOOM_STEPS.iter().copied().find(|&z| z > current * 1.01)
-        } else {
-            ZOOM_STEPS
-                .iter()
-                .rev()
-                .copied()
-                .find(|&z| z < current * 0.99)
-        };
-        if let Some(z) = next {
+        if let Some(z) = super::next_zoom(&ZOOM_STEPS, current, larger) {
             self.pdf_zoom = Some(z);
         }
     }
