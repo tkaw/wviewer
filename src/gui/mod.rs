@@ -1574,7 +1574,8 @@ impl Gui {
             // The WebView goes back to the earlier position itself
             self.resume = None;
             // The WebView is laid over this place (at the end of drawing)
-            let rect = ui.available_rect_before_wrap();
+            // The WebView is not cut off by egui, so keep it inside the area that is seen
+            let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
             ui.allocate_rect(rect, Sense::hover());
             self.html_rect = Some(rect);
             return;

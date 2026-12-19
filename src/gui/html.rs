@@ -423,13 +423,17 @@ mod imp {
                 load_url(webview, &url);
                 self.shown = Some(path.to_path_buf());
             }
-            if self.bounds != Some(bounds) {
-                set_bounds(webview, bounds);
-                self.bounds = Some(bounds);
-            }
-            if !self.visible {
+            // Show first, then size: on Linux, showing the GTK window gives it back the size GTK last
+            // knew, which undoes a size set while it was hidden (e.g. the window was resized while the
+            // contents list or the help was open). So set the size again every time it is shown.
+            let shown_now = !self.visible;
+            if shown_now {
                 set_visible(webview, true);
                 self.visible = true;
+            }
+            if shown_now || self.bounds != Some(bounds) {
+                set_bounds(webview, bounds);
+                self.bounds = Some(bounds);
             }
             if self.applied_zoom != Some(self.zoom) {
                 set_zoom(webview, self.zoom);
