@@ -277,7 +277,9 @@ impl Gui {
         if let Some((c, f)) = goto {
             self.epub_goto(c, f);
         }
-        let rect = ui.available_rect_before_wrap();
+        // In a narrow window the chapter bar is wider than the area and the area grows with it.
+        // egui cuts off what does not fit, but the WebView is a window of its own, so keep it inside.
+        let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         ui.allocate_rect(rect, egui::Sense::hover());
         self.html_rect = Some(rect);
     }

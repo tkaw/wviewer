@@ -109,6 +109,7 @@ lib! {
     gtk_init_check: fn(*mut c_int, *mut *mut *mut c_char) -> GBool;
     gtk_window_new: fn(c_int) -> Ptr;
     gtk_window_move: fn(Ptr, c_int, c_int);
+    gtk_window_resize: fn(Ptr, c_int, c_int);
     gtk_widget_set_window: fn(Ptr, Ptr);
     gtk_widget_set_has_window: fn(Ptr, GBool);
     gtk_widget_realize: fn(Ptr);
@@ -551,6 +552,9 @@ impl WebView {
             let scale = (self.lib.gtk_widget_get_scale_factor)(self.view).max(1);
             let (x, y, w, h) = (x / scale, y / scale, w as i32 / scale, h as i32 / scale);
             (self.lib.gtk_window_move)(self.window, x, y);
+            // Also tell GTK the size it should keep; otherwise it goes back to its own idea of the
+            // size (the first one) when the window is shown again or its contents ask for a resize
+            (self.lib.gtk_window_resize)(self.window, w.max(1), h.max(1));
             let gdk_window = (self.lib.gtk_widget_get_window)(self.window);
             if !gdk_window.is_null() {
                 (self.lib.gdk_window_resize)(gdk_window, w.max(1), h.max(1));
