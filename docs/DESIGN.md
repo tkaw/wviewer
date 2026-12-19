@@ -4,9 +4,19 @@
 
 This document explains how wviewer is put together and, above all, *why*.
 It is for anyone who changes the code: the maintainer later on, a contributor, or an AI assistant working in the repository.
-How to use each feature is in the [README](../README.md).
+What each feature does is in the [specification](SPEC.md); how it is tested is in [TESTING.md](TESTING.md).
 
 The approach follows the design (especially the safety policy) of [wfiler](https://github.com/tkaw/wfiler), a file manager by the same author.
+
+## Contents
+
+- [Goals](#goals)
+- [Structure](#structure)
+- [Main mechanisms](#main-mechanisms)
+- [Safety policy](#safety-policy): [principles](#principles),
+  [threats and measures](#threats-and-measures), [deliberate limits](#deliberate-limits)
+- [Decision record](#decision-record)
+- [Keeping this document current](#keeping-this-document-current)
 
 ## Goals
 
@@ -15,6 +25,80 @@ The approach follows the design (especially the safety policy) of [wfiler](https
 2. **Light and fast.** Even for large files, the first screen appears right away.
 3. **Keyboard-first.** The TUI and GUI share the same keys, and keys can be changed in the config file.
 4. **Works the same on Windows, Linux and macOS.**
+
+## Structure
+
+wviewer is one crate with one binary. The TUI is always built; the GUI is
+the `gui` feature, and HTML in the GUI the `html` feature (both on by
+default; the static musl release leaves them out).
+
+```
+files ──► loader/ ──► Document ──┬──► app.rs + ui.rs   (TUI, ratatui)
+          (one format each)      └──► gui/             (GUI, egui; pdfium and the WebView on top)
+```
+
+- **Loaders do not draw.** Each loader turns one format into the shared
+  `Document` (lines, pages, tables, pictures). Both front ends draw the same
+  `Document`, so search, page jumps, line numbers and resume positions mean
+  the same in both.
+- **Nothing on screen waits.** Loading, the search across files and source
+  colors run on background threads; the screen shows what is ready and asks
+  again.
+- **The keys are shared.** `[keys]` maps keys to the actions of `app::Key`;
+  the GUI follows the same map and adds a few keys of its own.
+
+## Main mechanisms
+
+### Loading ([`loader/`](../src/loader/), [`loading.rs`](../src/loading.rs), [`preview_cache.rs`](../src/preview_cache.rs))
+
+`detect.rs` picks the format from the first bytes (the extension is only a
+hint), and only for regular files. `text.rs` detects the encoding; `table.rs`
+reads CSV, TSV and spreadsheets into one string of cells with 4-byte
+offsets; `ooxml.rs` reads Word and PowerPoint, `pdf.rs` PDF (pdf_oxide,
+with a quick first page), `epub.rs` EPUB, `markdown.rs` Markdown. Every
+ZIP-based read goes through the caps in `limits.rs`. `loading.rs` runs the
+loader on a thread and hands over the head of a large file first;
+`preview_cache.rs` keeps the last 16 previews.
+
+### Document and width ([`document.rs`](../src/document.rs), [`width.rs`](../src/width.rs), [`sanitize.rs`](../src/sanitize.rs))
+
+`Document` is rendered into lines kept in one string with line ends.
+Columns, wrapping, tabs and horizontal scrolling are computed by display
+width. All text from a file passes through `sanitize` on its way to the
+screen.
+
+### TUI ([`app.rs`](../src/app.rs), [`ui.rs`](../src/ui.rs), [`images.rs`](../src/images.rs), [`syntax.rs`](../src/syntax.rs))
+
+`App` holds the state (folder, selection, preview, search, results) and
+handles keys in `on_key`; `ui.rs` draws it. `images.rs` decodes pictures
+with size caps and draws them with ratatui-image; `syntax.rs` colors the
+visible lines from parser states saved by a background thread.
+
+### Search across files ([`grep.rs`](../src/grep.rs))
+
+Walks the folder on a thread (not across disks, not through folder links),
+loads each file with the same loaders, and searches the displayed text.
+The TUI, the GUI and `--grep` share it.
+
+### Settings and saved state ([`config.rs`](../src/config.rs), [`private.rs`](../src/private.rs), [`bookmarks.rs`](../src/bookmarks.rs), [`positions.rs`](../src/positions.rs), [`lang.rs`](../src/lang.rs), [`help.rs`](../src/help.rs))
+
+`config.rs` parses the config and the key map (the defaults are the text of
+`default_config.toml`, checked by a test). `private.rs` holds the trust
+check, the 1 MiB cap and private writes used by the config, bookmarks and
+positions. `lang.rs` picks English or Japanese; `help.rs` builds the help
+screen of both front ends from the key map.
+
+### GUI ([`gui/`](../src/gui/))
+
+`mod.rs` is the egui app (lists, document, keys, the confirmation before a
+web link); `view.rs` lays out the document; `worker.rs` loads in the
+background. `pdf.rs` / `pdf_view.rs` draw PDF pages with pdfium, loaded at
+run time. `html.rs` shows HTML in the OS WebView (wry) with scripts off and
+network cut, and decides which navigation is allowed; `webkit.rs` loads
+WebKitGTK at run time on Linux; `epub_view.rs` shows EPUB chapters the same
+way from a private temporary folder ([`tempdir.rs`](../src/tempdir.rs)).
+`bookmarks_view.rs` is the bookmark tab. [`desktop.rs`](../src/desktop.rs)
+writes the Linux `.desktop` file.
 
 ## Safety policy
 
@@ -86,12 +170,16 @@ New entries go at the bottom. Old rows are not rewritten; add a row saying what 
 | 2026-12 | Keep the README, design document and security policy in both English and Japanese (English in `README.md` / `DESIGN.md`, Japanese in `*.ja.md`; SECURITY.md holds both in one file — the same layout as wfiler) | With the repository public, people who do not read Japanese use it too. Each reader can read one language. The two are kept in step |
 | 2026-12 | Folder bookmarks use wfiler's keys (`b` list, `B` add, `1`–`9` go) and its `bookmarks.toml` format, in a file of their own next to the config. Page up loses `b` (still on `PageUp`, and `b` can be bound back) | People who use both apps get the same keys and a file that can be copied between them. A separate file because wviewer rewrites it on every change, which would lose comments in `config.toml`. A file it cannot read is never overwritten, so a hand edit is not lost |
 | 2026-12 | Color source code with syntect, using only a selection of language definitions (about 30, 160 KB, built in) and the pure-Rust fancy-regex. Only the lines on screen are colored, from parser states that a background thread saves every 64 lines; files over 2 MiB or with lines over 10,000 bytes stay plain | Keep the program small and the first screen immediate. All of syntect's definitions are 370 KB, and oniguruma would need a C compiler for the static musl and ARM builds. fancy-regex reads only about 0.5 MB a second, so nothing on the screen may wait for it |
+| 2026-12 | Lay out the documents as in wfiler: the README for the overview and install, `docs/SPEC.md` for what wviewer does (sections with IDs that tests and manual checks cite), `docs/TESTING.md` for the tests and numbered manual checks, `docs/test-records/` for what was tested per release, `CHANGELOG.md` as the release text, `CONTRIBUTING.md` for the working rules. All in English and Japanese | The README had grown into the manual. With one place for each kind of fact, a change knows what to update, and the two projects are maintained the same way |
 
 ## Keeping this document current
 
 Update this document in the same pull request when you:
 
 - add, change or remove a safety measure (the "Threats and measures" table);
-- make a decision that a later change could easily undo by accident ("Decision record").
+- make a decision that a later change could easily undo by accident ("Decision record");
+- add a module or move work between the loaders, the TUI and the GUI ("Main mechanisms").
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) lists what else to update with each kind of change.
 
 The English and Japanese versions keep the same sections in the same order.

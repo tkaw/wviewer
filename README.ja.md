@@ -11,6 +11,22 @@ PDF・Word・Excel・PowerPoint・EPUB・CSV・Markdown を閲覧専用で表示
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
 > 形式は拡張子ではなくファイルの中身で判定します。
 
+## 目次
+
+- [速さと大きさ](#速さと大きさ)
+- [インストール](#インストール): [ソースから](#ソースから)、[ソースから作った時の PDF のページ表示](#ソースから作った時の-pdf-のページ表示)、
+  [Linux のデスクトップのアイコン](#linux-のデスクトップのアイコン)
+- [使い方](#使い方)と [GUI 版](#gui-版)。細かいことはすべて[仕様書](docs/SPEC.ja.md)にあります
+- [設定ファイル](#設定ファイル)
+- [構成](#構成): [速度の計測](#速度の計測)、[依存関係の点検](#依存関係の点検)、
+  [リリースの作り方](#リリースの作り方)
+- [このプロジェクトの作り方](#このプロジェクトの作り方)、[セキュリティ](#セキュリティ)、[ライセンス](#ライセンス)、
+  [変更履歴](CHANGELOG.ja.md)
+- 開発する人向け: [設計](docs/DESIGN.ja.md)（構成、安全方針、決定の記録）と
+  [テスト設計](docs/TESTING.ja.md)（テストが何を守るか、リリース前の手動確認）、
+  [テストの記録](docs/test-records/)（リリースごとに確かめたこと）、
+  [開発の手引き](CONTRIBUTING.ja.md)（準備、文書とテストの決まり、キー操作の足し方）
+
 ## 速さと大きさ
 
 wviewer は、すぐに起動し、大きなファイルでも最初の画面をすぐに出し、小さな一つのプログラムであることを目指しています。
@@ -62,6 +78,164 @@ wviewer は、すぐに起動し、大きなファイルでも最初の画面を
 - glibc 版は musl 版より大きなファイルを速く読みます（CSV 40 MB で 1.36 秒、Excel 0.57 秒、PDF 0.43 秒）。
   musl のメモリ確保が遅いためです。ただし読み込み後に持ったままのメモリは多くなります。
 
+## インストール
+
+[Releases](https://github.com/tkaw/wviewer/releases) から OS に合ったファイルを取って展開し、
+中の `wviewer`（Windows は `wviewer.exe`）をパスの通った場所に置いてください。
+
+| OS | ファイル |
+| --- | --- |
+| Linux（x86_64 / ARM64） | `wviewer-<版>-x86_64-unknown-linux-musl.tar.gz` / `aarch64-unknown-linux-musl` |
+| macOS（Intel / Apple シリコン） | `wviewer-<版>-x86_64-apple-darwin.tar.gz` / `aarch64-apple-darwin` |
+| Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
+
+Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
+GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください（HTML を見た目どおりに表示するには `libwebkit2gtk-4.1-0` が要ります。なければ HTML は文字で表示します）。glibc 2.39 以上（Ubuntu 24.04・Debian 13・Fedora 40 以降）が要ります。
+macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer libpdfium.dylib` を実行してください。
+
+### ソースから
+
+ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
+GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
+Linux でも WebKitGTK や GTK の開発用パッケージなしでビルドできます。HTML の表示に使う WebKitGTK は起動後に探して読み込み、
+入っていれば見た目どおりに、なければ文字で表示します（Ubuntu / Debian なら `sudo apt install libwebkit2gtk-4.1-0`）。
+手元で試すときは `cargo run --release -- --gui` のようにリリースビルドで動かすと、大きなファイルでも軽く動きます。
+
+### ソースから作った時の PDF のページ表示
+
+Releases の GUI 入りの版には、PDF のページを描く [pdfium](https://pdfium.googlesource.com/pdfium/)
+（`libpdfium.so` / `libpdfium.dylib` / `pdfium.dll`）を同梱しているので、`wviewer` と同じフォルダに置いたままにしてください。
+ソースからビルドした場合は、[pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases) から OS に合ったファイル
+（例: Linux は `pdfium-linux-x64.tgz`、Apple シリコンの Mac は `pdfium-mac-arm64.tgz`、Windows は `pdfium-win-x64.tgz`）を取って展開し、
+中の `lib/libpdfium.*`（Windows は `bin/pdfium.dll`）を実行ファイルの隣（`cargo run --release` なら `target/release/`）か、
+[GUI-2](docs/SPEC.ja.md#gui-2-pdf-のページ表示) に挙げたほかの場所に置いてください。なければ PDF は文字で表示します。
+
+### Linux のデスクトップのアイコン
+
+Linux のデスクトップはアプリのアイコンを `.desktop` ファイルから探すので、登録していないと GUI のウィンドウは歯車などの汎用のアイコンになります。
+`wviewer --install-desktop` を 1 度実行すると、アイコンと `.desktop` ファイルを自分のホームに置きます
+（詳しくは [GUI-5](docs/SPEC.ja.md#gui-5-linux-のアイコン)）。Windows と macOS では何もしなくてもアイコンが出ます。
+
+## 使い方
+
+```sh
+wviewer [ディレクトリ または ファイル]
+
+# ウィンドウ（GUI）で開く
+wviewer --gui [ディレクトリ または ファイル]
+
+# TUI を開かずに表示内容を標準出力に書き出す
+wviewer --dump ファイル
+
+# ディレクトリ以下のファイルの中身を横断して検索する（grep のように一致した行を出す）
+wviewer --grep 検索語 [ディレクトリ]
+
+# 既定の設定ファイルを書き出す
+wviewer --print-config > ~/.config/wviewer/config.toml
+```
+
+よく使うキー:
+
+| キー | 操作 |
+| --- | --- |
+| `j` / `k` / `↑` / `↓` | 選択の移動、またはプレビューのスクロール |
+| `Space` / `PageUp` | 1 ページ進む / 戻る |
+| `g` / `G` | 先頭 / 末尾 |
+| `Enter` / `l` | ディレクトリに入る、ファイルをプレビューで開く |
+| `Backspace` / `h` | 親ディレクトリへ、またはファイル一覧に戻る |
+| `Tab` / `v` | ペインの切り替え / 1 画面と 2 画面の切り替え |
+| `/`、`n` / `N` | プレビュー内を検索、次 / 前の一致へ |
+| `F` | 今のディレクトリ以下の全ファイルを横断して検索 |
+| `]` / `[` | 次 / 前のページ（シート、スライド、章）へ |
+| `>` / `<` | 横スクロール |
+| `i`、`r` / `R` | 画像の表示方式の切り替え、画像を回す |
+| `b` / `B` / `1`〜`9` | フォルダのブックマーク: 一覧 / いまのフォルダを加える / 1〜9 番目へ移る（[wfiler](https://github.com/tkaw/wfiler) と同じ） |
+| `?` / `F1` | すべてのキーを出す |
+| `q` / `Esc` | 終了 |
+
+キーはすべて設定ファイルで変えられ、ヘルプ画面にはいつも今効いているキーが出ます。
+
+wviewer が何をするかは **[仕様書](docs/SPEC.ja.md)** に詳しく書いています。すべての形式、TUI と GUI のすべてのキー、
+すべての設定と既定値、書き込むファイル、限界です。たとえば:
+
+- [キー](docs/SPEC.ja.md#キー): [TUI](docs/SPEC.ja.md#key-2-tui-のキー)、[GUI](docs/SPEC.ja.md#key-3-gui-のキー)、[キーの変え方](docs/SPEC.ja.md#key-1-キーの書き方と変え方)
+- [形式](docs/SPEC.ja.md#形式): [見分け方](docs/SPEC.ja.md#fmt-1-形式とその見分け方)、
+  [画像](docs/SPEC.ja.md#fmt-3-画像)、[ソースコードの色付け](docs/SPEC.ja.md#fmt-4-ソースコードの色付け)、[大きなファイル](docs/SPEC.ja.md#fmt-5-大きなファイル)
+- [フォルダのブックマーク](docs/SPEC.ja.md#nav-2-フォルダのブックマーク)、[続きから読む](docs/SPEC.ja.md#nav-3-続きから読む)
+- [文書内の検索](docs/SPEC.ja.md#find-1-文書内の検索)と[横断検索](docs/SPEC.ja.md#find-2-横断検索)
+- [日本語の表示幅](docs/SPEC.ja.md#scr-4-日本語の表示幅)、[言語](docs/SPEC.ja.md#scr-2-言語)
+- [名前と本文の安全な表示](docs/SPEC.ja.md#safe-1-名前と本文を安全に表示する)、[Web へのリンク](docs/SPEC.ja.md#safe-2-web-へのリンク)
+- [設定項目](docs/SPEC.ja.md#cfg-2-設定項目)、[書き込むファイル](docs/SPEC.ja.md#cfg-3-wviewer-が読み書きするファイル)、[限界](docs/SPEC.ja.md#lim-1-限界と決まった値)
+
+### GUI 版
+
+`wviewer --gui`（または `-g`）で、同じ読み込み・検索・キーをウィンドウで使えます。
+
+- PDF はページの見た目どおりに描き、拡大縮小できます（[GUI-2](docs/SPEC.ja.md#gui-2-pdf-のページ表示)）。
+- HTML と EPUB は OS に入っているブラウザのエンジンで見た目どおりに表示します。ただしページの中のスクリプトは動かさず、
+  Web からは何も読み込みません（[GUI-3](docs/SPEC.ja.md#gui-3-html-の表示)、[GUI-4](docs/SPEC.ja.md#gui-4-epub-の表示)）。
+  Web のリンクは本当の行き先を見せ、ブラウザを開く前に確かめます。
+- 罫線つきの表、折り返し、文字の選択とコピー、ドラッグ・アンド・ドロップ（[GUI-1](docs/SPEC.ja.md#gui-1-ウィンドウ)）。
+- Linux で HTML を表示するには WebKitGTK（`libwebkit2gtk-4.1-0`）が要り、なければ文字で表示します。Wayland の
+  デスクトップでは XWayland で動きます。
+
+## 設定ファイル
+
+設定ファイルがなくても動きます。何かを変えたい時は `~/.config/wviewer/config.toml`
+（Windows は `%APPDATA%\wviewer\config.toml`、環境変数 `WVIEWER_CONFIG` で場所を指定可）に書きます。
+`wviewer --help` で実際に読む場所を確かめられます。変えたい項目だけを書けば十分で、
+全項目と説明は `wviewer --print-config` で出せます。たとえば:
+
+```toml
+[display]
+layout = "single"        # 起動時に 1 画面で開く
+show_hidden = true       # . で始まるファイルも出す
+ambiguous_wide = true    # ○ ※ ─ を全角で描く端末向け
+language = "ja"          # 画面の言語: auto / en / ja
+
+[colors]
+border_focused = "#ff8800"
+
+[keys]
+page_up = ["b", "PageUp"]   # less のように b で戻す（ブックマークは別のキーに）
+bookmarks = "m"
+```
+
+書き間違いは起動時にステータス行で知らせます。ほかの利用者が書き換えられる設定ファイルと、1 MiB を超えるものは使わず、
+既定値で動いて理由を出します。
+すべての設定と既定値は [CFG-2](docs/SPEC.ja.md#cfg-2-設定項目)、wviewer が書き込むファイル（ブックマーク、読んだ位置）は
+[CFG-3](docs/SPEC.ja.md#cfg-3-wviewer-が読み書きするファイル) にあります。
+
+## 構成
+
+```
+src/
+  main.rs          コマンドライン（--gui、--dump、--grep、--print-config、--install-desktop）
+  loader/          形式ごとの読み込み: テキスト、CSV / TSV / Excel（table.rs）、Word と PowerPoint（ooxml.rs）、
+                   PDF、EPUB、Markdown。中身による判定（detect.rs）と細工したファイルへの上限（limits.rs）
+  document.rs      すべての形式が使う文書のモデル。width.rs: 表示幅
+  loading.rs       裏のスレッドでの読み込み。preview_cache.rs は最近のプレビューを残す
+  app.rs, ui.rs    TUI の状態とキーの扱い、描画（ratatui）
+  images.rs        端末での画像。syntax.rs: ソースコードの色付け（syntect）
+  grep.rs          横断検索（TUI、GUI、--grep）
+  config.rs        設定ファイルとキーの割り当て（default_config.toml が既定値で --print-config の中身）
+  help.rs          ヘルプ画面。lang.rs: 英語か日本語か
+  bookmarks.rs, positions.rs, private.rs   保存する状態。自分だけが読めるように書き、信頼を確かめる
+  sanitize.rs      制御文字や見えない文字の代わりの記号。tempdir.rs: 自分だけの一時フォルダ
+  desktop.rs       Linux の .desktop の登録
+  gui/             GUI（egui）: view.rs は配置、pdf*.rs は PDF のページ（pdfium）、html.rs と webkit.rs は HTML（WebView）、
+                   epub_view.rs、bookmarks_view.rs、worker.rs
+assets/            アイコンと TOML の構文定義。syntaxes.packdump は scripts/gen-syntaxes で作る
+scripts/           bench.py（速さとメモリ）、gen-syntaxes、render-icon.js
+tests/fixtures/    テスト用のファイルと、それを作ったスクリプト
+```
+
+なぜこう分けたか、各対策の背景にある安全方針、主な決定は [docs/DESIGN.ja.md](docs/DESIGN.ja.md) にあります。
+どのテストがどの安全対策を守るか、リリース前に手で何を確かめるかは [docs/TESTING.ja.md](docs/TESTING.ja.md) に、
+リリースごとに確かめたことは [docs/test-records/](docs/test-records/) にあります。
+wviewer が形式ごと・キーごと・設定ごとに何をするかは [docs/SPEC.ja.md](docs/SPEC.ja.md) にあります。
+コードと一緒に直してください。いつ何を直すかは [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) にあります。
+
 ### 速度の計測
 
 `scripts/bench.py` はテスト用のファイルを作り、実際のプログラムでそれぞれを開く時間を測ります。
@@ -85,330 +259,41 @@ Xvfb :99 & DISPLAY=:99 python3 scripts/bench.py gui target/release/wviewer /tmp/
 （PDF の読み込み本体も入れるとさらに 0.6 MiB 減りますが、500 ページの PDF の読み込みが 6% 遅くなります）。
 増やすときは、同じ日に前後の `bench.py tui`（大きな画像も）を比べてください。
 
-## インストール
-
-[Releases](https://github.com/tkaw/wviewer/releases) から OS に合ったファイルを取って展開し、
-中の `wviewer`（Windows は `wviewer.exe`）をパスの通った場所に置いてください。
-
-| OS | ファイル |
-| --- | --- |
-| Linux（x86_64 / ARM64） | `wviewer-<版>-x86_64-unknown-linux-musl.tar.gz` / `aarch64-unknown-linux-musl` |
-| macOS（Intel / Apple シリコン） | `wviewer-<版>-x86_64-apple-darwin.tar.gz` / `aarch64-apple-darwin` |
-| Windows（x64 / ARM64） | `wviewer-<版>-x86_64-pc-windows-msvc.zip` / `aarch64-pc-windows-msvc` |
-
-Linux 版（musl）は静的リンクなので、ディストリビューションを問わず動きます。ただし GUI 版は含みません。
-GUI も使う場合は `wviewer-<版>-x86_64-unknown-linux-gnu.tar.gz` を取ってください（HTML を見た目どおりに表示するには `libwebkit2gtk-4.1-0` が要ります。なければ HTML は文字で表示します）。glibc 2.39 以上（Ubuntu 24.04・Debian 13・Fedora 40 以降）が要ります。
-macOS で「開発元を確認できない」と止められた時は `xattr -d com.apple.quarantine wviewer libpdfium.dylib` を実行してください。
-
-ソースからビルドする場合は `cargo install --git https://github.com/tkaw/wviewer` です。
-GUI 版を含めずに小さく作るなら `--no-default-features` を付けてください（バイナリが約 21MB → 約 11MB）。
-Linux でも WebKitGTK や GTK の開発用パッケージなしでビルドできます。HTML の表示に使う WebKitGTK は起動後に探して読み込み、
-入っていれば見た目どおりに、なければ文字で表示します（Ubuntu / Debian なら `sudo apt install libwebkit2gtk-4.1-0`）。
-手元で試すときは `cargo run --release -- --gui` のようにリリースビルドで動かすと、大きなファイルでも軽く動きます。
-
-## 使い方
-
-```sh
-wviewer [ディレクトリ または ファイル]
-
-# ウィンドウ（GUI）で開く
-wviewer --gui [ディレクトリ または ファイル]
-
-# TUI を開かずに表示内容を標準出力に書き出す
-wviewer --dump ファイル
-
-# ディレクトリ以下のファイルの中身を横断して検索する（grep のように一致した行を出す）
-wviewer --grep 検索語 [ディレクトリ]
-
-# 既定の設定ファイルを書き出す
-wviewer --print-config > ~/.config/wviewer/config.toml
-
-# Linux のデスクトップにアイコンとアプリを登録する（下記「アイコン（Linux）」）
-wviewer --install-desktop
-```
-
-| キー | 操作 |
-| --- | --- |
-| `j` / `k` / `↑` / `↓` | 選択の移動、またはプレビューのスクロール |
-| `Space` / `PageUp` | 1ページ進む / 戻る |
-| `g` / `G` | 先頭 / 末尾 |
-| `Enter` / `l` | ディレクトリに入る、ファイルをプレビューで開く |
-| `Backspace` / `h` | 親ディレクトリへ、またはファイル一覧に戻る |
-| `Tab` | 左右のペインを切り替え |
-| `v` | 1画面 / 2画面の切り替え |
-| `/` | プレビュー内を検索（`Enter` で確定、`Esc` で取り消し） |
-| `n` / `N` | 次 / 前の一致へ |
-| `F` | 今のディレクトリ以下の全ファイルを横断して検索（下記） |
-| `]` / `[` | 次 / 前のページ（シート、スライド）へ |
-| `>` / `<`（`L` / `H`） | 横スクロール |
-| `i` | 画像の表示方式を切り替え（Kitty → Sixel → iTerm2 → 文字ブロック） |
-| `r` / `R` | 画像を時計回り / 反時計回りに 90° 回す（別のファイルを開くと元に戻る） |
-| `b` / `B` / `1`〜`9` | フォルダのブックマーク: 一覧 / いまのフォルダを加える / 1〜9 番目へ移る（下記） |
-| `?` / `F1` | キー操作の一覧を出す（`?`・`F1`・`Esc` で閉じる） |
-| `q` / `Esc` | 終了 |
-
-キーは設定ファイルで変えられます。ヘルプ画面（`?` / `F1`）には、変えた分も含めて今効いているキーが出ます。`b` は [wfiler](https://github.com/tkaw/wfiler) と同じくブックマークの一覧です。`less` のように `b` で1ページ戻したい時は `page_up = ["b", "PageUp"]` と書きます（`b` はブックマークから外れます）。
-
-### 横断検索
-
-`F` で検索語を入れて `Enter` を押すと、今のディレクトリ以下（サブディレクトリも含む）の全ファイルを裏で検索し、
-左のペインに一致した行をファイルごとに並べます。`j` / `k` で一致を選ぶと、右のプレビューがそのファイルの一致した行に移ります。
-
-- Word・Excel・PowerPoint・PDF・EPUB も、表示されるテキストの中を探します（Shift_JIS などのテキストも同様）。大文字小文字は区別しません。
-- `Enter` でプレビューに入り、`n` / `N` でそのファイルの中の一致を順に見られます。`Backspace` / `h` で結果一覧に戻ります。
-- 結果一覧で `Backspace` / `h` を押すとファイル一覧に戻ります。`F` の後に何も入れずに `Enter` を押すと、前回の結果をもう一度開きます。
-- 隠しファイル（`.` で始まるもの）は、設定の `show_hidden` が有効な時だけ探します。一致が 10,000 件を超えたら打ち切ります。
-
-### フォルダのブックマーク
-
-よく見るフォルダをブックマークしておき、すぐに戻れます。キーは [wfiler](https://github.com/tkaw/wfiler) と同じです（TUI 版・GUI 版とも）。
-`B` でいまのフォルダをブックマークします。名前（例: `本棚`）を付けても、空のままにしてパスを表示させてもかまいません。
-`b` で一覧を開きます（ファイル一覧の代わりに出ます）。先頭の 9 件には番号が付き、`1`〜`9` を押すと一覧を開かずにそのブックマークへ移ります。
-
-一覧では、文字を打つと名前やパスで絞り込み、`↑` / `↓` で選んで `Enter` で移ります。ほかのキー:
-
-| キー | 操作 |
-| --- | --- |
-| `Insert` | いまのフォルダを加える |
-| `F2` | 名前を変える |
-| `Ctrl+↑` / `Ctrl+↓`（または `Alt+↑` / `Alt+↓`） | ブックマークを上 / 下へ動かす（番号が変わる） |
-| `Delete` | ブックマークから外す（フォルダそのものは触らない） |
-| `Esc` | 閉じる |
-
-見つからないフォルダ（消した、つないでいないドライブにある）も一覧に残り、暗く「（見つかりません）」と出ます。`Delete` で外せます。
-GUI 版では左のパネルの「ブックマーク」タブが一覧で、同じ操作のボタンがあります。ダブルクリックでそのフォルダへ移ります。
-
-ブックマークは設定ファイルと同じフォルダの `bookmarks.toml` に保存します: `~/.config/wviewer/bookmarks.toml`（`$XDG_CONFIG_HOME` があればその下、
-Windows は `%APPDATA%\wviewer\bookmarks.toml`。環境変数 `WVIEWER_BOOKMARKS` で別の場所にできます）。`WVIEWER_CONFIG` で設定ファイルを別の場所にしても、ここに置きます。
-ただの TOML なので、手で直したり、バックアップしたり、別のマシンに写したりしやすい形です（wfiler と同じ書き方）:
-
-```toml
-[[bookmark]]
-name = "本棚"
-path = "~/books"        # 絶対パス、または ~（ホーム）で始まるパス
-
-[[bookmark]]
-path = 'D:\Documents'   # ' で囲むと \ をそのまま書ける
-```
-
-ファイルの中の順が一覧の順（`1`〜`9` の順）です。
-一覧を開く時と変更の前に、ファイルが変わっていれば（手で直した、ほかの wviewer が書いた）読み直すので、手で直した分を上書きしません。
-書き間違いがあればステータス行で知らせ、直すまでブックマークを保存しません。wviewer が書き直す時、ファイルの中のコメントは残りません。
-設定ファイルと同じく自分だけが読めるように書き（0600）、ほかの利用者が書き換えられる間（ブックマークを別の場所へ向けられるため）と 1 MiB を超える時は使いません。
-
-### 続きから読む
-
-ファイルごとに最後に読んでいた位置を覚えておき、次にそのファイルを開くとそこから表示します（TUI・GUI の両方）。
-文字の表示では行、GUI の PDF のページ表示ではページとその中の位置、HTML の見た目の表示ではスクロール位置を覚えます。
-先頭に戻してから離れたファイルは忘れます。横断検索の結果から開いた時は、一致した箇所を優先します。
-
-覚えた位置は `~/.local/state/wviewer/positions.tsv`（`$XDG_STATE_HOME` があればその下、Windows は `%LOCALAPPDATA%\wviewer\positions.tsv`）に、
-新しく読んだものから 1,000 件まで保存します。読んだ文書の場所の一覧なので、自分だけが読めるように保存します（Linux・macOS では 0600）。
-覚えないようにするには、設定の `remember_position = false` にします。
-
-### ソースコードの色付け
-
-ソースコードや設定ファイルは、TUI・GUI の両方で色を付けて表示します。コメント、文字列、数や定数、予約語、型、
-関数名やキー、タグや見出し、差分の追加行と削除行を色分けします。
-
-- 言語: C、C++、C#、Go、Java、JavaScript、JSON、Lua、Perl、PHP、Python、Ruby、Rust、SQL、
-  シェルスクリプト（bash、zsh など）、Windows のバッチファイル、CSS、HTML、XML、YAML、TOML、Java の properties、Makefile、差分（diff）。
-  ファイル名と拡張子で言語を選び、分からなければ 1 行目（`#!/bin/sh` や `<?xml` など）で選びます。
-  ほかのテキスト（.txt やログ）は色なしのまま、Markdown はこれまでどおり整形して表示します。
-- 色を付けるのは画面に見えている行だけです。前の方から続くコメントや文字列も正しく色分けできるよう、
-  裏のスレッドがファイルの頭から読み進めます。そこまで読み終えていない所（大きなファイルで末尾へ飛んだ直後など）は、
-  しばらく色なしで表示します（1 秒に約 0.5 MB 読みます）。
-- 2 MiB を超えるファイルと、1 行が 10,000 バイトを超える行のあるファイル（圧縮した JavaScript など）には、画面を待たせないよう色を付けません。
-- ステータス行には「テキスト」の代わりに言語の名前を出します。
-- TUI 版は端末の 16 色を使うので、端末の配色に合います。色は `[colors]` の `syntax_comment`、`syntax_string`、`syntax_constant`、
-  `syntax_keyword`、`syntax_type`、`syntax_function`、`syntax_tag`、`syntax_inserted`、`syntax_deleted` で変えられます。
-  色付けをやめるには `[display]` の `syntax_highlight = false` にします。GUI 版は暗い配色と明るい配色それぞれに合う色を使います。
-- 言語の定義は Sublime Text のもので、[syntect](https://github.com/trishume/syntect) で読みます。
-  プログラムを小さく保つため、よく使う言語だけを入れています（[速さと大きさ](#速さと大きさ)）。TOML は wviewer 独自の定義です。
-
-## 設定ファイル
-
-`~/.config/wviewer/config.toml`（Windows は `%APPDATA%\wviewer\config.toml`、環境変数 `WVIEWER_CONFIG` で場所を指定可）に書きます。
-`wviewer --help` で実際に読む場所を確認できます。ファイルがなければ既定値で動きます。
-書けるのは次の3つで、変えたい項目だけを書けば十分です。全項目と説明は `wviewer --print-config` で出せます。
-
-```toml
-[display]
-layout = "single"        # 起動時に1画面で開く
-file_pane_percent = 25   # ファイル一覧の幅（%）
-show_hidden = true       # . で始まるファイルも出す
-tab_width = 4
-ambiguous_wide = true    # 下の「日本語の表示幅」を参照
-image = "blocks"         # auto / kitty / sixel / iterm2 / blocks / off
-language = "ja"          # 画面の言語: auto / en / ja
-
-[colors]
-border_focused = "#ff8800"
-match_bg = "light magenta"
-
-[keys]
-quit = ["q", "C-q"]
-page_down = ["Space", "C-f"]
-page_up = ["b", "C-b"]   # less のように b で戻す（ブックマークは別のキーに）
-bookmarks = "m"
-```
-
-画面の文言（ステータス行、メッセージ、ヘルプ、`--help`、GUI の表示）は英語で、ロケールが日本語の時
-（`LC_ALL`・`LC_MESSAGES`・`LANG` が `ja` で始まる、Windows・macOS では OS の言語が日本語）は日本語になります。`language = "en"` か `"ja"` で固定できます。
-
-書き間違いがあると、起動時に下のステータス行で知らせます（構文の誤りの時は全項目を既定値にします）。
-
-ほかの利用者が書き換えられる設定ファイル（Linux・macOS で、ファイルかその上のフォルダが別の利用者の持ち物、
-またはグループ・ほかの人に書き込みを許しているもの）と、1 MiB を超えるものは使わず、既定値で動きます（理由はステータス行に出ます）。
-
-## 日本語の表示幅
-
-全角文字は2桁、半角カナや結合文字（濁点など）も含めて、表の列ぞろえ・長いセルの折り返し・横スクロール・タブ位置を表示幅で計算します。
-横スクロールで全角文字の途中から表示する時は、その文字を空白にして後ろの桁がずれないようにしています。
-
-「○」「※」「─」のような幅が曖昧な文字を全角で表示する設定の端末（iTerm2 の「Ambiguous characters are double-width」など）では、
-`ambiguous_wide = true` にすると罫線・枠・省略記号を ASCII で描くので画面が崩れません。
-ただし文書の本文に含まれる曖昧な幅の文字はそのまま出すため、その行だけ右端がずれることがあります。
-
-## GUI 版
-
-`wviewer --gui`（または `-g`）で起動します。ファイルの読み込みと検索は TUI 版と同じで、表示だけをウィンドウで行います。
-
-- PDF は PDF リーダーと同じように、ページをそのまま描いて表示します（下記「PDF のページ表示」）。
-- HTML はブラウザと同じように、見た目通りに表示します（下記「HTML の表示」）。
-- 表は罫線つきの表として、見出しは大きな文字で、画像は元の大きさ（ウィンドウに収まらなければ縮小）で表示します。
-- 長い行は折り返します（`W` か右上のボタンで切り替え）。本文が 2 万行を超える文書は、速さのため折り返しません。ウィンドウより広い表は折り返す時も縮めず、スクロールバー・`Shift` + ホイール・`>` / `<` で横にスクロールして見ます。
-- 本文の文字はマウスで選んでコピーできます。表の行はダブルクリックで、タブ区切りでコピーします。
-- ファイルやフォルダをウィンドウにドロップしても開けます。
-- 日本語はシステムのフォントで表示します（Windows は游ゴシック・メイリオ、macOS はヒラギノなど）。
-
-| キー | 操作 |
-| --- | --- |
-| `↑` / `↓`（`j` / `k`） | 一覧では選択を移動して開く。本文では1行ずつスクロール |
-| `Tab` | キーの効く側を一覧 / 本文で切り替える（クリックでも。効く側に枠が付く） |
-| `Enter` / `→`（`l`） | ディレクトリに入る。ファイルなら開いて本文へ |
-| `Backspace` / `←`（`h`） | 本文からは一覧へ、横断検索の結果からはファイル一覧へ、ファイル一覧からは親ディレクトリへ |
-| `v` | 左の一覧を隠す / 出す |
-| `Space` / `PageDown`、`Shift+Space` / `PageUp` | プレビューを1画面進める / 戻す |
-| `Home` / `End`（`g` / `G`） | 先頭 / 末尾 |
-| `Ctrl+F` / `/` | 文書内を検索（`Enter` で次、`Shift+Enter` で前） |
-| `n` / `N`、`F3` / `Shift+F3` | 次 / 前の一致へ |
-| `Ctrl+Shift+F` / `F` | フォルダ内を横断検索 |
-| `b` / `Shift+B` / `1`〜`9` | フォルダのブックマーク: 一覧 / いまのフォルダを加える / 1〜9 番目へ移る |
-| `]` / `[` | 次 / 前のページ（シート、スライド）へ |
-| `W` | 折り返しの切り替え |
-| `>` / `<`（`Shift+L` / `Shift+H`） | 右へ / 左へスクロール（幅の広い表） |
-| `P` | PDF のページ表示・HTML の見た目表示 / 文字表示の切り替え |
-| `+` / `-` / `0` | PDF の拡大 / 縮小 / 幅に合わせる |
-| `r` / `R` | 画像のある文書では、画像を時計回り / 反時計回りに 90° 回す |
-| `R` / `Ctrl+R` / `F5` | 読み直す（画像のある文書では `Ctrl+R` か `F5`） |
-| `Ctrl` + `+` / `-` | 文字の拡大 / 縮小 |
-| `?` / `F1` | キー操作の一覧を出す（右上の `?` ボタンでも） |
-| `q` / `Ctrl+Q` | 終了 |
-| `Esc` | 検索をやめる / 横断検索の結果を閉じる（GUI 版では終了しません） |
-
-上の表の操作のうち名前の付いたもの（移動、検索、ページ、横スクロール、画像の回転、ブックマーク、ヘルプ、終了など）は、端末版と同じく設定ファイルの `[keys]` に従います。`W`、`P`、`+` / `-` / `0`、`Ctrl` のついたキー、`F3`、`F5`、`Shift+Space` は GUI 版だけのキーで、変えられません。
-
-### アイコン（Linux）
-
-Linux のデスクトップ（GNOME・KDE など）は、タスクバーやアプリ一覧のアイコンを `.desktop` ファイルから探します（Wayland ではアプリからウィンドウにアイコンを渡せません）。
-登録していないと、歯車などの汎用のアイコンになります。次のコマンドで、アイコンと `.desktop` ファイルを自分のホームに置きます。
-
-```sh
-wviewer --install-desktop
-```
-
-`~/.local/share/icons/hicolor/256x256/apps/wviewer.png` と `~/.local/share/applications/wviewer.desktop` を書き込みます。
-GNOME は `Exec=` のプログラムが `PATH` に見つからない `.desktop` を無視するので、`Exec=` には実行中の wviewer のフルパスを書きます。実行ファイルを移したら、もう一度実行してください。
-アイコンが変わらなければ一度ログアウトしてください。消すときは、この 2 つのファイルを削除します。
-Windows と macOS では、何もしなくても実行中のウィンドウ（タスクバー・Dock）にアイコンが出ます。
-
-### PDF のページ表示
-
-PDF のページは [pdfium](https://pdfium.googlesource.com/pdfium/)（Chrome の PDF 表示に使われているライブラリ）で描きます。
-Releases の GUI 入りの版には pdfium（`libpdfium.so` / `libpdfium.dylib` / `pdfium.dll`）を同梱しているので、`wviewer` と同じフォルダに置いたままにしてください。
-
-- 文書内検索の一致はページの上に色を付けて示し、`n` / `N` で順に移ります。横断検索の結果から開くと、そのページの一致箇所に移ります。
-- pdfium が見つからない時は、これまでどおり PDF の文字だけを表示します（下のステータス欄にそう出ます）。
-
-ソースからビルドした場合は、[pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases) から OS に合ったファイル
-（例: Linux は `pdfium-linux-x64.tgz`、Apple シリコンの Mac は `pdfium-mac-arm64.tgz`、Windows は `pdfium-win-x64.tgz`）を取って展開し、
-中の `lib/libpdfium.*`（Windows は `bin/pdfium.dll`）を次のどれかに置いてください。
-
-1. 環境変数 `WVIEWER_PDFIUM` で指定した場所（ファイルか、それを置いたフォルダ）
-2. `wviewer` の実行ファイルと同じフォルダ（`cargo run --release` なら `target/release/`）
-3. 設定ファイルと同じフォルダ（`wviewer --help` に場所が出ます）
-4. システムのライブラリの場所
-
-### HTML の表示
-
-`.html` / `.htm` / `.xhtml` のファイルは、OS に入っているブラウザのエンジンで表示します
-（Windows は WebView2、macOS は WKWebView、Linux は WebKitGTK）。CSS や画像などの相対パスもそのまま読み込みます。
-
-- ページの中のリンクをクリックすると、行き先を wviewer で開きます。手元のファイル（HTML・PDF・Markdown など）は一覧もそのフォルダに移り、
-  `#` 付きのリンクはその場所を表示します。Web のリンク（http / https / mailto）は、行き先の URL を見せて確かめてから OS のブラウザで開きます
-  （`Y` か「ブラウザで開く」で開き、`Enter` / `Esc` / `N` は開きません）。
-- 見るだけで何かが動いたり、外と通信したりしないよう、ページの中のスクリプトは動かさず、Web 上の画像や CSS も読み込みません
-  （手元のファイルの CSS や画像は読み込みます）。ページが勝手に Web へ移ったり、新しいウィンドウを開いたり、ダウンロードしたりもしません。
-  macOS 13 以前では Web 上の画像などを止められません（詳しくは [docs/DESIGN.ja.md](docs/DESIGN.ja.md#セキュリティ方針)）。
-- 文書内検索（`Ctrl+F` → `Enter`、`n` / `N`）はページの中を探して選びます。横断検索の結果から開くと、その語の箇所に移ります。
-- `Space` / `PageDown` などのキーでページを送れます。ページをクリックすると、キー入力はページの側（矢印でのスクロールなど）に移り、一覧をクリックすると戻ります。
-- `P` か右上の「見た目で表示」で、これまでどおりの文字（HTML のソース）の表示に切り替えられます。
-- Linux の WebView は X11 の窓にしか埋め込めないため、Wayland のデスクトップでは XWayland で起動して表示します（XWayland と `libxkbcommon-x11` が要ります。たいていのデスクトップには入っています）。
-  XWayland を使わず Wayland のまま起動したい時は、環境変数 `WVIEWER_WAYLAND=1` を付けます（HTML は文字で表示します）。
-- XWayland で起動できない時や、WebKitGTK（`libwebkit2gtk-4.1-0`）が入っていない時などは文字で表示します（下のステータス欄に理由が出ます）。
-- ページは表示中の時だけ動き、ほかのファイルに移ると止めます。
-
-### EPUB の表示
-
-EPUB（DRM のかかっていないもの）は、TUI では章ごとの文字で表示します（`[` / `]` で前後の章へ。ルビの読みは外します）。
-GUI では HTML と同じしくみで、章を本のとおりの見た目（CSS・画像・ルビ）で表示します。
-
-- 章の上の帯で、前後の章へ移ったり（`[` / `]` でも）、目次から章や節を選んだりできます。
-- 章の中のリンク（注や別の章へのリンク）も、そのまま本の中で移ります。
-- 横断検索の結果から開くと、その章の該当箇所に移って選びます。続きから読む位置は、章と章の中のスクロール位置を覚えます。
-- 表示のために一時フォルダへ展開し、終わる時に消します。DRM で保護された本は「表示できません」と出します。
-
-## 計画
-
-1. 技術選定と雛形づくり（Rust + ratatui）✓
-2. 共通ビューアの土台（中身による形式判定、検索、ページ移動、画面分割）✓
-3. 形式ごとの対応：CSV・Excel → Markdown → Word → PowerPoint → PDF、画像表示 ✓
-4. 仕上げ（設定ファイル、日本語の表示幅、配布用ビルド）✓
-
-## リリースの作り方
-
-`Cargo.toml` の `version` を上げてコミットし、同じ版のタグを push すると、GitHub Actions が各 OS 向けのバイナリを作り、Release を**下書き**で作ります。
-中身とチェックサムを確かめてから、GitHub の Releases の画面で「Publish release」を押して公開します。
-
-```sh
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-Release には各ファイルの SHA-256 を `SHA256SUMS.txt` として載せます。取ったファイルは次のように確かめられます。
+### 依存関係の点検
+
+CI は push のたびと毎週 1 度、[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) を実行します（規則は `deny.toml`）。
+既知の脆弱性や保守の終わった依存関係（RustSec）、`deny.toml` にないライセンス、crates.io 以外から来たクレートがあると失敗します。
+手元では `cargo install --locked cargo-deny` と `cargo deny check` で実行できます。ワークフローの GitHub Actions は
+コミットの SHA で固定し、Dependabot がそれとクレートを更新するプルリクエストを作ります。
+
+### リリースの作り方
+
+1. `Cargo.toml` の `version` を決め（例: `0.2.0`）、`cargo build` で `Cargo.lock` を合わせ、
+   [CHANGELOG.md](CHANGELOG.md) と [CHANGELOG.ja.md](CHANGELOG.ja.md) の「Unreleased」の節を `## 0.2.0` に変えて、
+   `main` にマージします。この節がリリースの本文になり、どちらかのファイルに節がなければリリースのワークフローは止まります。
+2. マージしたコミットにタグを付けて push します。
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+3. GitHub Actions が各 OS 向けのバイナリを作り、`SHA256SUMS.txt` と署名つきのビルド来歴（provenance）を付けて、
+   Release を**下書き**で作ります。
+4. 手動確認をしてその版のテストの記録を書き（[TESTING.ja.md](docs/TESTING.ja.md#テストの記録)）、
+   GitHub の Releases の画面で「Publish release」を押して公開します。
+
+取ったファイルは次のように確かめられます。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS.txt
-# リポジトリを公開した後は、GitHub Actions で作られたことも確かめられる（provenance）
+# GitHub Actions で作られたことも確かめられる（provenance）
 gh attestation verify wviewer-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wviewer
 ```
 
-依存のクレートは CI の `cargo deny`（規則は `deny.toml`）で、既知の脆弱性・保守終了・ライセンス・出どころを push ごとと毎週調べます。
+## このプロジェクトの作り方
 
-## 画像の表示方式
-
-起動時に端末へ問い合わせて、Kitty・Sixel・iTerm2・文字ブロックのどれで描くかを決めます。
-判定が合わない場合は `i` キーで切り替えるか、設定ファイルの `image` か環境変数で指定してください（環境変数が優先）。
-
-```sh
-WVIEWER_IMAGE=kitty wviewer   # kitty / sixel / iterm2 / blocks
-```
-
-`r` / `R` で画像を 90° ずつ回せます（キーは設定ファイルの `rotate_right` / `rotate_left` で変えられます）。
-写真に書かれた向き（EXIF の Orientation）は、開いた時に自動で反映します。
-
-tmux の中では、画像の表示がうまくいかないことがあります。
+wviewer は、Anthropic の生成 AI のコーディングツール [Claude Code](https://claude.com/claude-code) を使って開発しています。
+設計の判断はメンテナが行い、すべての変更をメンテナが確かめてからマージします。Claude と書いたコミットには
+`Co-Authored-By` の行でそう書いています。
 
 ## セキュリティ
 
