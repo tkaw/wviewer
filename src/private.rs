@@ -82,7 +82,7 @@ pub fn untrusted(path: &Path) -> Option<String> {
     None
 }
 
-/// Not checked on Windows yet ("Intended limits" in docs/DESIGN.md).
+/// Not checked on Windows yet ("Deliberate limits" in docs/DESIGN.md).
 #[cfg(not(unix))]
 pub fn untrusted(_path: &Path) -> Option<String> {
     None
