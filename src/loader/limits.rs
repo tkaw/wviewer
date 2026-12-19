@@ -7,6 +7,7 @@ use std::io::{Read, Seek};
 use std::path::Path;
 
 use super::LoadError;
+use crate::lang::pick;
 
 /// Maximum size read as an image file.
 pub const MAX_IMAGE_FILE: u64 = 256 << 20;
@@ -26,14 +27,18 @@ pub fn check_zip(path: &Path) -> Result<(), LoadError> {
 fn check_zip_reader<R: Read + Seek>(reader: R, max_total: u64) -> Result<(), LoadError> {
     let zip = zip::ZipArchive::new(reader).map_err(|e| LoadError::Broken(e.to_string()))?;
     if zip.len() > MAX_ZIP_ENTRIES {
-        return Err(LoadError::Broken(format!(
+        return Err(LoadError::Broken(tr!(
+            "Too many files inside ({}; the limit is {MAX_ZIP_ENTRIES})",
             "中のファイルが多すぎます（{} 個。上限は {MAX_ZIP_ENTRIES} 個）",
             zip.len()
         )));
     }
     let total = zip.decompressed_size().unwrap_or(u128::MAX);
     if total > u128::from(max_total) {
-        return Err(too_large("展開した大きさ", max_total));
+        return Err(too_large(
+            pick("Unpacked size", "展開した大きさ"),
+            max_total,
+        ));
     }
     Ok(())
 }
@@ -51,7 +56,8 @@ pub fn read_to_end_limited(r: impl Read, limit: u64, what: &str) -> Result<Vec<u
 }
 
 pub fn too_large(what: &str, limit: u64) -> LoadError {
-    LoadError::Broken(format!(
+    LoadError::Broken(tr!(
+        "{what} is too large (the limit is {} MiB; the file may be crafted)",
         "{what}が大きすぎます（上限は {} MiB。細工したファイルかもしれません）",
         limit >> 20
     ))

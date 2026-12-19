@@ -14,6 +14,8 @@ use ratatui::symbols::border;
 use ratatui_image::picker::ProtocolType;
 use serde::Deserialize;
 
+use crate::lang::pick;
+
 use crate::app::Key;
 
 /// Default config file, printed by `--print-config`.
@@ -39,6 +41,8 @@ pub struct Config {
     pub remember_position: bool,
     /// Color text files whose language is known (source code, config files)
     pub syntax_highlight: bool,
+    /// Language of on-screen text
+    pub language: crate::lang::Setting,
 }
 
 impl Default for Config {
@@ -54,6 +58,7 @@ impl Default for Config {
             image: ImageMode::Auto,
             remember_position: true,
             syntax_highlight: true,
+            language: crate::lang::Setting::Auto,
         }
     }
 }
@@ -223,14 +228,18 @@ pub fn load() -> (Config, Vec<String>) {
         Ok(text) => match crate::private::untrusted(&path) {
             Some(why) => (
                 Config::default(),
-                vec![format!("設定ファイルを使いません: {why}")],
+                vec![tr!(
+                    "Not using the config file: {why}",
+                    "設定ファイルを使いません: {why}"
+                )],
             ),
             None => parse(&text),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
         Err(e) => (
             Config::default(),
-            vec![format!(
+            vec![tr!(
+                "Cannot read the config file ({}): {e}",
                 "設定ファイルを読めません（{}）: {e}",
                 path.display()
             )],
@@ -260,6 +269,7 @@ struct RawDisplay {
     image: Option<String>,
     remember_position: Option<bool>,
     syntax_highlight: Option<bool>,
+    language: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,9 +289,16 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             let msg = e.message().to_owned();
             let at = e
                 .span()
-                .map(|s| format!("{}行目: ", text[..s.start].lines().count().max(1)))
+                .map(|s| {
+                    tr!(
+                        "line {}: ",
+                        "{}行目: ",
+                        text[..s.start].lines().count().max(1)
+                    )
+                })
                 .unwrap_or_default();
-            warnings.push(format!(
+            warnings.push(tr!(
+                "Error in the config file ({at}{msg}). Started with the defaults",
                 "設定ファイルの誤り（{at}{msg}）。既定値で起動しました"
             ));
             return (config, warnings);
@@ -293,7 +310,10 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
         None => {}
         Some("dual") => config.dual = true,
         Some("single") => config.dual = false,
-        Some(other) => warnings.push(format!("layout は dual か single です: {other}")),
+        Some(other) => warnings.push(tr!(
+            "layout must be dual or single: {other}",
+            "layout は dual か single です: {other}"
+        )),
     }
     if let Some(p) = d.file_pane_percent {
         config.file_pane_percent = p.clamp(10, 90);
@@ -313,10 +333,22 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     if let Some(v) = d.syntax_highlight {
         config.syntax_highlight = v;
     }
+    match d.language.as_deref() {
+        None | Some("auto") => {}
+        Some("en") => config.language = crate::lang::Setting::Fixed(crate::lang::Lang::En),
+        Some("ja") => config.language = crate::lang::Setting::Fixed(crate::lang::Lang::Ja),
+        Some(other) => warnings.push(tr!(
+            "language must be auto, en or ja: {other}",
+            "language は auto・en・ja のどれかです: {other}"
+        )),
+    }
     if let Some(v) = d.image {
         match parse_image_mode(&v) {
             Some(mode) => config.image = mode,
-            None => warnings.push(format!("image の値が分かりません: {v}")),
+            None => warnings.push(tr!(
+                "Unknown image value: {v}",
+                "image の値が分かりません: {v}"
+            )),
         }
     }
 
@@ -328,7 +360,10 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             value.parse::<Color>().map(Some)
         };
         let Ok(color) = parsed else {
-            warnings.push(format!("色の名前が分かりません: {name} = {value}"));
+            warnings.push(tr!(
+                "Unknown color name: {name} = {value}",
+                "色の名前が分かりません: {name} = {value}"
+            ));
             continue;
         };
         let c = &mut config.colors;
@@ -356,19 +391,28 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 &mut c.syntax[i]
             }
             _ => {
-                warnings.push(format!("知らない色の項目です: {name}"));
+                warnings.push(tr!(
+                    "Unknown color item: {name}",
+                    "知らない色の項目です: {name}"
+                ));
                 continue;
             }
         };
         match color {
             Some(color) => *slot = color,
-            None => warnings.push(format!("{name} に reverse は使えません")),
+            None => warnings.push(tr!(
+                "{name} cannot be reverse",
+                "{name} に reverse は使えません"
+            )),
         }
     }
 
     for (name, value) in &raw.keys {
         let Some(action) = action_from_name(name) else {
-            warnings.push(format!("知らない操作の名前です: {name}"));
+            warnings.push(tr!(
+                "Unknown action name: {name}",
+                "知らない操作の名前です: {name}"
+            ));
             continue;
         };
         let specs = match value {
@@ -379,7 +423,10 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
         for spec in specs {
             match KeyBinding::parse(&spec) {
                 Some(b) => bindings.push(b),
-                None => warnings.push(format!("キーの書き方が分かりません: {name} = \"{spec}\"")),
+                None => warnings.push(tr!(
+                    "Cannot read the key: {name} = \"{spec}\"",
+                    "キーの書き方が分かりません: {name} = \"{spec}\""
+                )),
             }
         }
         config.keys.bind(action, bindings);
@@ -652,16 +699,19 @@ impl KeyMap {
     /// Key hints shown on the status line.
     pub fn help(&self) -> String {
         let items: &[(&[Key], &str)] = &[
-            (&[Key::Help], "ヘルプ"),
-            (&[Key::Quit], "終了"),
-            (&[Key::SwitchFocus], "左右"),
-            (&[Key::ToggleLayout], "1/2画面"),
-            (&[Key::SearchStart], "検索"),
-            (&[Key::SearchNext, Key::SearchPrev], "次/前"),
-            (&[Key::Grep], "全体検索"),
-            (&[Key::Bookmarks], "ブックマーク"),
-            (&[Key::PrevPage, Key::NextPage], "ページ"),
-            (&[Key::ScrollLeft, Key::ScrollRight], "横"),
+            (&[Key::Help], pick("help", "ヘルプ")),
+            (&[Key::Quit], pick("quit", "終了")),
+            (&[Key::SwitchFocus], pick("pane", "左右")),
+            (&[Key::ToggleLayout], pick("layout", "1/2画面")),
+            (&[Key::SearchStart], pick("search", "検索")),
+            (
+                &[Key::SearchNext, Key::SearchPrev],
+                pick("next/prev", "次/前"),
+            ),
+            (&[Key::Grep], pick("grep", "全体検索")),
+            (&[Key::Bookmarks], pick("bookmarks", "ブックマーク")),
+            (&[Key::PrevPage, Key::NextPage], pick("page", "ページ")),
+            (&[Key::ScrollLeft, Key::ScrollRight], pick("side", "横")),
         ];
         items
             .iter()
@@ -712,6 +762,40 @@ mod tests {
         assert_eq!(
             KeyMap::default().help(),
             "?:ヘルプ q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク [/]:ページ </>:横"
+        );
+        assert_eq!(
+            crate::lang::with(crate::lang::Lang::En, || KeyMap::default().help()),
+            "?:help q:quit Tab:pane v:layout /:search n/N:next/prev F:grep b:bookmarks [/]:page </>:side"
+        );
+    }
+
+    #[test]
+    fn language_setting() {
+        use crate::lang::{Lang, Setting};
+        assert_eq!(parse("").0.language, Setting::Auto);
+        assert_eq!(
+            parse("[display]\nlanguage = \"auto\"").0.language,
+            Setting::Auto
+        );
+        assert_eq!(
+            parse("[display]\nlanguage = \"en\"").0.language,
+            Setting::Fixed(Lang::En)
+        );
+        assert_eq!(
+            parse("[display]\nlanguage = \"ja\"").0.language,
+            Setting::Fixed(Lang::Ja)
+        );
+        let (config, warnings) = crate::lang::with(Lang::En, || {
+            parse("[display]\nlanguage = \"fr\"\nlayout = \"wide\"")
+        });
+        assert_eq!(config.language, Setting::Auto);
+        assert!(
+            warnings.contains(&"layout must be dual or single: wide".to_owned()),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings.contains(&"language must be auto, en or ja: fr".to_owned()),
+            "{warnings:?}"
         );
     }
 

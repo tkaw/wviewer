@@ -29,7 +29,12 @@ pub fn create(prefix: &str) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
-    Err(last.unwrap_or_else(|| io::Error::other("一時フォルダを作れません")))
+    Err(last.unwrap_or_else(|| {
+        io::Error::other(tr!(
+            "Cannot create a temporary folder",
+            "一時フォルダを作れません"
+        ))
+    }))
 }
 
 /// A hard-to-guess number (the standard library's hash seed is random per run).

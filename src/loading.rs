@@ -48,7 +48,7 @@ impl Loader {
         std::thread::Builder::new()
             .name("loader".into())
             .spawn(move || worker(req_rx, upd_tx, worker_latest))
-            .expect("読み込みスレッドを起動できません");
+            .expect("cannot start the loading thread");
         Loader {
             requests,
             updates,

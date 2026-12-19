@@ -15,7 +15,12 @@ pub fn load(path: &Path, progress: Progress) -> Result<Document, LoadError> {
     std::panic::set_hook(Box::new(|_| {}));
     let result = catch_unwind(AssertUnwindSafe(|| extract(bytes, progress)));
     std::panic::set_hook(hook);
-    result.unwrap_or_else(|_| Err(LoadError::Broken("PDF の解析中にエラーが起きました".into())))
+    result.unwrap_or_else(|_| {
+        Err(LoadError::Broken(tr!(
+            "An error occurred while parsing the PDF",
+            "PDF の解析中にエラーが起きました"
+        )))
+    })
 }
 
 fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
@@ -35,7 +40,10 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
     for i in 0..count {
         let text = match doc.extract_text(i) {
             Ok(t) => clean(&t),
-            Err(e) => format!("（このページは読めませんでした: {e}）"),
+            Err(e) => tr!(
+                "(this page could not be read: {e})",
+                "（このページは読めませんでした: {e}）"
+            ),
         };
         pages.push(page(text, i, count));
         if !progress(&pages, Some((i + 1, count))) {
@@ -52,12 +60,14 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
 fn page(text: String, index: usize, count: usize) -> Page {
     let blocks = if text.is_empty() {
         // Pages without text (scanned images and so on)
-        vec![Block::Paragraph("（文字のないページ）".into())]
+        vec![Block::Paragraph(
+            crate::lang::pick("(page without text)", "（文字のないページ）").into(),
+        )]
     } else {
         vec![Block::Paragraph(text)]
     };
     Page {
-        title: Some(format!("ページ {}/{count}", index + 1)),
+        title: Some(tr!("Page {}/{count}", "ページ {}/{count}", index + 1)),
         blocks,
     }
 }
@@ -118,7 +128,7 @@ fn clean(text: &str) -> String {
         let line = line
             .trim_end()
             // Replace Symbol-font bullets (private use area)
-            .replace(['\u{f0b7}', '\u{f0a7}', '\u{f0d8}'], "・");
+            .replace(['\u{f0b7}', '\u{f0a7}', '\u{f0d8}'], crate::lang::bullet());
         if line.trim().is_empty() {
             blank += 1;
             // No more than one blank line in a row

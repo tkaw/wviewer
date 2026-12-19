@@ -190,9 +190,15 @@ fn wants_x11(set: impl Fn(&str) -> bool) -> bool {
 #[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
 fn wayland_reason() -> String {
     if std::env::var_os("WVIEWER_WAYLAND").is_some_and(|v| !v.is_empty()) {
-        "WVIEWER_WAYLAND が設定されているため、HTML は文字で表示します（外して起動すると見た目で表示します）".into()
+        tr!(
+            "WVIEWER_WAYLAND is set, so HTML is shown as text (start without it to show HTML rendered)",
+            "WVIEWER_WAYLAND が設定されているため、HTML は文字で表示します（外して起動すると見た目で表示します）"
+        )
     } else {
-        "XWayland（X11）で起動できないため、Wayland では HTML を文字で表示します（libxkbcommon-x11 と XWayland が要ります）".into()
+        tr!(
+            "Cannot start under XWayland (X11), so on Wayland HTML is shown as text (libxkbcommon-x11 and XWayland are needed)",
+            "XWayland（X11）で起動できないため、Wayland では HTML を文字で表示します（libxkbcommon-x11 と XWayland が要ります）"
+        )
     }
 }
 
@@ -226,7 +232,10 @@ mod stub {
     impl HtmlView {
         pub fn new() -> Self {
             HtmlView {
-                failed: Some("この版は HTML の見た目表示を含めずにビルドされています".into()),
+                failed: Some(tr!(
+                    "This build does not include rendered HTML display",
+                    "この版は HTML の見た目表示を含めずにビルドされています"
+                )),
             }
         }
         pub fn show(&mut self, _: &eframe::Frame, _: &egui::Context, _: &Path, _: egui::Rect) {}
@@ -471,8 +480,12 @@ mod imp {
                 }),
                 on_link: Box::new(move |url, user| navigate(url, user, &links, &page_y, &ctx_link)),
             };
-            WebView::new(lib, xlib_handle.window, url, bounds, handlers)
-                .map_err(|e| format!("WebView を作れません: {e}"))
+            WebView::new(lib, xlib_handle.window, url, bounds, handlers).map_err(|e| {
+                tr!(
+                    "Cannot create the WebView: {e}",
+                    "WebView を作れません: {e}"
+                )
+            })
         }
 
         #[cfg(not(target_os = "linux"))]
@@ -533,7 +546,12 @@ mod imp {
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_download_started_handler(|_, _| false)
                 .build_as_child(frame)
-                .map_err(|e| format!("WebView を作れません: {e}"))
+                .map_err(|e| {
+                    tr!(
+                        "Cannot create the WebView: {e}",
+                        "WebView を作れません: {e}"
+                    )
+                })
         }
 
         /// Add keys that reached the WebView to egui's input.

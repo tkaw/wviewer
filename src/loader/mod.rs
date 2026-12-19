@@ -35,13 +35,27 @@ impl std::fmt::Display for LoadError {
         match self {
             LoadError::Unsupported(
                 fmt @ (Format::Pdf | Format::Docx | Format::Xlsx | Format::Pptx),
-            ) => {
-                write!(f, "{} はまだ表示できません（対応予定）", fmt.label())
+            ) => f.write_str(&tr!(
+                "{} cannot be shown yet (planned)",
+                "{} はまだ表示できません（対応予定）",
+                fmt.label()
+            )),
+            LoadError::Unsupported(fmt) => f.write_str(&tr!(
+                "{} cannot be shown",
+                "{} は表示できません",
+                fmt.label()
+            )),
+            LoadError::Io(e) => {
+                f.write_str(&tr!("Failed to read: {e}", "読み込みに失敗しました: {e}"))
             }
-            LoadError::Unsupported(fmt) => write!(f, "{} は表示できません", fmt.label()),
-            LoadError::Io(e) => write!(f, "読み込みに失敗しました: {e}"),
-            LoadError::Broken(e) => write!(f, "ファイルを読めませんでした: {e}"),
-            LoadError::Cancelled => write!(f, "読み込みを中止しました"),
+            LoadError::Broken(e) => f.write_str(&tr!(
+                "Could not read the file: {e}",
+                "ファイルを読めませんでした: {e}"
+            )),
+            LoadError::Cancelled => f.write_str(crate::lang::pick(
+                "Loading cancelled",
+                "読み込みを中止しました",
+            )),
         }
     }
 }
@@ -150,7 +164,7 @@ fn image_file(path: &Path) -> Result<Document, LoadError> {
         images: vec![limits::read_to_end_limited(
             std::fs::File::open(path)?,
             limits::MAX_IMAGE_FILE,
-            "画像",
+            crate::lang::pick("Image", "画像"),
         )?],
     })
 }

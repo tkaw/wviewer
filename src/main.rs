@@ -1,3 +1,5 @@
+#[macro_use]
+mod lang;
 mod app;
 mod bookmarks;
 mod config;
@@ -28,28 +30,66 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use app::{App, BookmarkInput, SearchInput};
 
 fn main() -> std::io::Result<()> {
+    // The config file can fix the language, and its warnings are written in that language
+    lang::apply(lang::Setting::Auto);
+    let (mut cfg, mut warnings) = config::load();
+    if lang::apply(cfg.language) {
+        (cfg, warnings) = config::load();
+    }
     let arg = std::env::args_os().nth(1);
     match arg.as_deref().and_then(|a| a.to_str()) {
         Some("-h" | "--help") => {
-            println!("使い方: wviewer [ディレクトリ または ファイル]");
-            println!("        wviewer --gui [ディレクトリ または ファイル]   （ウィンドウで開く）");
-            println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
-            println!(
-                "        wviewer --grep 語 [ディレクトリ]   （中身を横断して検索し、一致した行を書き出す）"
-            );
-            println!("        wviewer --print-config   （既定の設定ファイルを書き出す）");
-            #[cfg(all(target_os = "linux", feature = "gui"))]
-            println!(
-                "        wviewer --install-desktop   （アイコンとアプリを Linux のデスクトップに登録する）"
-            );
-            println!("        wviewer --version");
+            if lang::is_ja() {
+                println!("使い方: wviewer [ディレクトリ または ファイル]");
+                println!(
+                    "        wviewer --gui [ディレクトリ または ファイル]   （ウィンドウで開く）"
+                );
+                println!("        wviewer --dump ファイル   （表示内容を標準出力に書き出す）");
+                println!(
+                    "        wviewer --grep 語 [ディレクトリ]   （中身を横断して検索し、一致した行を書き出す）"
+                );
+                println!("        wviewer --print-config   （既定の設定ファイルを書き出す）");
+                #[cfg(all(target_os = "linux", feature = "gui"))]
+                println!(
+                    "        wviewer --install-desktop   （アイコンとアプリを Linux のデスクトップに登録する）"
+                );
+            } else {
+                println!("Usage: wviewer [DIRECTORY or FILE]");
+                println!("       wviewer --gui [DIRECTORY or FILE]   (open in a window)");
+                println!(
+                    "       wviewer --dump FILE   (print what would be shown to standard output)"
+                );
+                println!(
+                    "       wviewer --grep TERM [DIRECTORY]   (search the contents of all files and print matching lines)"
+                );
+                println!("       wviewer --print-config   (print the default config file)");
+                #[cfg(all(target_os = "linux", feature = "gui"))]
+                println!(
+                    "       wviewer --install-desktop   (register the icon and app with the Linux desktop)"
+                );
+            }
+            println!("{}wviewer --version", lang::pick("       ", "        "));
             println!();
             match config::path() {
-                Some(p) => println!("設定ファイル: {}", p.display()),
-                None => println!("設定ファイル: （場所を決められません）"),
+                Some(p) => println!(
+                    "{} {}",
+                    lang::pick("Config file:", "設定ファイル:"),
+                    p.display()
+                ),
+                None => println!(
+                    "{}",
+                    lang::pick(
+                        "Config file: (location cannot be determined)",
+                        "設定ファイル: （場所を決められません）"
+                    )
+                ),
             }
             if let Some(p) = bookmarks::file_path() {
-                println!("ブックマーク: {}", p.display());
+                println!(
+                    "{} {}",
+                    lang::pick("Bookmarks:", "ブックマーク:"),
+                    p.display()
+                );
             }
             return Ok(());
         }
@@ -65,7 +105,6 @@ fn main() -> std::io::Result<()> {
         }
         _ => {}
     }
-    let (cfg, warnings) = config::load();
     config::install(cfg);
     if arg.as_deref().and_then(|a| a.to_str()) == Some("--dump") {
         for w in &warnings {
@@ -118,7 +157,10 @@ fn gui_main(start: PathBuf, warnings: &[String]) -> std::io::Result<()> {
         eprintln!("{w}");
     }
     if !start.exists() {
-        eprintln!("{} が見つかりません", start.display());
+        eprintln!(
+            "{}",
+            tr!("{} not found", "{} が見つかりません", start.display())
+        );
         std::process::exit(2);
     }
     if let Err(e) = gui::run(start) {
@@ -131,7 +173,11 @@ fn gui_main(start: PathBuf, warnings: &[String]) -> std::io::Result<()> {
 #[cfg(not(feature = "gui"))]
 fn gui_main(_start: PathBuf, _warnings: &[String]) -> std::io::Result<()> {
     eprintln!(
-        "この wviewer は GUI 版を含めずにビルドされています（cargo build --features gui で作れます）"
+        "{}",
+        lang::pick(
+            "This wviewer was built without the GUI (build it with cargo build --features gui)",
+            "この wviewer は GUI 版を含めずにビルドされています（cargo build --features gui で作れます）"
+        )
     );
     std::process::exit(2);
 }
@@ -139,7 +185,13 @@ fn gui_main(_start: PathBuf, _warnings: &[String]) -> std::io::Result<()> {
 /// Write the display contents to standard output as they are, without opening the TUI.
 fn dump(path: Option<std::ffi::OsString>) -> std::io::Result<()> {
     let Some(path) = path else {
-        eprintln!("--dump にはファイルを指定してください");
+        eprintln!(
+            "{}",
+            lang::pick(
+                "--dump needs a file",
+                "--dump にはファイルを指定してください"
+            )
+        );
         std::process::exit(2);
     };
     match loader::load(std::path::Path::new(&path)) {
@@ -174,7 +226,13 @@ fn grep_cli(
         .and_then(|q| q.into_string().ok())
         .filter(|q| !q.is_empty())
     else {
-        eprintln!("--grep には検索語を指定してください");
+        eprintln!(
+            "{}",
+            lang::pick(
+                "--grep needs a search term",
+                "--grep には検索語を指定してください"
+            )
+        );
         std::process::exit(2);
     };
     let root = dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -204,7 +262,14 @@ fn grep_cli(
         }
     }
     if g.truncated {
-        eprintln!("一致が {} 件を超えたので打ち切りました", grep::MAX_HITS);
+        eprintln!(
+            "{}",
+            tr!(
+                "Stopped after more than {} matches",
+                "一致が {} 件を超えたので打ち切りました",
+                grep::MAX_HITS
+            )
+        );
     }
     if printed == 0 {
         std::process::exit(1);

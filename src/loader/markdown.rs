@@ -105,7 +105,7 @@ impl Builder {
                         *n += 1;
                         format!("{}.", *n - 1)
                     }
-                    _ => "・".to_owned(),
+                    _ => crate::lang::bullet().to_owned(),
                 };
                 self.item_prefix = Some(format!("{}{marker} ", "  ".repeat(depth)));
             }
@@ -113,7 +113,7 @@ impl Builder {
                 self.flush();
                 self.table = Some(Vec::new());
             }
-            Tag::Image { .. } => self.text.push_str("[画像: "),
+            Tag::Image { .. } => self.text.push_str(crate::lang::pick("[image: ", "[画像: ")),
             _ => {}
         }
     }
@@ -268,6 +268,16 @@ let x = 1;
         assert_eq!(
             doc.pages[0].blocks,
             vec![Block::Paragraph("・ 一つ目\n  続き\n・ 二つ目".into())]
+        );
+        let doc = crate::lang::with(crate::lang::Lang::En, || {
+            parse("- one\n- two\n\n![x](a.png)\n")
+        });
+        assert_eq!(
+            doc.pages[0].blocks,
+            vec![
+                Block::Paragraph("• one\n• two".into()),
+                Block::Paragraph("[image: x]".into())
+            ]
         );
     }
 }

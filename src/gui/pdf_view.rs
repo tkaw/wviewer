@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use super::Gui;
 use super::pdf::{self, Response};
+use crate::lang::pick;
 use crate::loader::Format;
 
 /// Gap between pages.
@@ -342,7 +343,7 @@ impl Gui {
         let n = p.hits.len();
         if n == 0 {
             if p.hits_query == self.searched && !self.searched.is_empty() {
-                self.message = format!("「{}」は見つかりません", self.searched);
+                self.message = tr!("\"{}\" not found", "「{}」は見つかりません", self.searched);
             }
             return;
         }
@@ -411,12 +412,12 @@ impl Gui {
         let Some(sizes) = p.sizes.clone() else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("PDF を開いています…");
+                ui.label(pick("Opening the PDF…", "PDF を開いています…"));
             });
             return;
         };
         if sizes.is_empty() {
-            ui.label("ページがありません");
+            ui.label(pick("No pages", "ページがありません"));
             return;
         }
         // 1 point = 96/72 screen points (close to real size at 100%)
@@ -541,7 +542,7 @@ impl Gui {
                     painter.text(
                         rect.center_top() + vec2(0.0, 40.0),
                         egui::Align2::CENTER_CENTER,
-                        "描画中…",
+                        pick("Drawing…", "描画中…"),
                         egui::FontId::proportional(16.0),
                         Color32::GRAY,
                     );

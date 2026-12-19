@@ -9,10 +9,11 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::document::{Block, Document, IMAGE_PLACEHOLDER, Page};
+use crate::document::{Block, Document, Page, image_placeholder};
 
 use super::LoadError;
 use super::ooxml::{Node, Package, local, resolve, walk};
+use crate::lang::pick;
 
 /// Limits on the number and size of images included in text display (so large books stay light).
 const MAX_IMAGES: usize = 200;
@@ -86,7 +87,7 @@ pub fn load(path: &Path) -> Result<Document, LoadError> {
                             blocks.push(Block::Image(doc.images.len()));
                             doc.images.push(b);
                         }
-                        _ => blocks.push(Block::Paragraph(IMAGE_PLACEHOLDER.into())),
+                        _ => blocks.push(Block::Paragraph(image_placeholder().into())),
                     }
                 }
             }
@@ -97,7 +98,10 @@ pub fn load(path: &Path) -> Result<Document, LoadError> {
         });
     }
     if doc.pages.is_empty() {
-        return Err(LoadError::Broken("EPUB に章がありません".into()));
+        return Err(LoadError::Broken(tr!(
+            "The EPUB has no chapters",
+            "EPUB に章がありません"
+        )));
     }
     Ok(doc)
 }
@@ -143,7 +147,10 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Book, LoadError> {
         // Stop at the total limit even if the sizes written inside are lies
         let copied = std::io::copy(&mut entry.take(left + 1), &mut f)?;
         if copied > left {
-            return Err(too_large("展開した大きさ", MAX_ZIP_TOTAL));
+            return Err(too_large(
+                pick("Unpacked size", "展開した大きさ"),
+                MAX_ZIP_TOTAL,
+            ));
         }
         left -= copied;
     }
@@ -163,9 +170,12 @@ pub fn chapter_path(dest: &Path, chapter: &str) -> PathBuf {
 /// Read the package document and the contents.
 fn read_book<R: Read + Seek>(pkg: &mut Package<R>) -> Result<Book, LoadError> {
     check_drm(pkg)?;
-    let container = pkg
-        .read("META-INF/container.xml")?
-        .ok_or_else(|| LoadError::Broken("META-INF/container.xml がありません".into()))?;
+    let container = pkg.read("META-INF/container.xml")?.ok_or_else(|| {
+        LoadError::Broken(tr!(
+            "META-INF/container.xml is missing",
+            "META-INF/container.xml がありません"
+        ))
+    })?;
     let mut opf_path = None;
     let _ = walk(&container, |n| {
         if let Node::Start("rootfile", a) = n
@@ -174,11 +184,15 @@ fn read_book<R: Read + Seek>(pkg: &mut Package<R>) -> Result<Book, LoadError> {
             opf_path = a.get("full-path").cloned();
         }
     });
-    let opf_path =
-        opf_path.ok_or_else(|| LoadError::Broken("パッケージ文書がありません".into()))?;
-    let opf = pkg
-        .read(&decode(&opf_path))?
-        .ok_or_else(|| LoadError::Broken(format!("{opf_path} がありません")))?;
+    let opf_path = opf_path.ok_or_else(|| {
+        LoadError::Broken(tr!(
+            "The package document is missing",
+            "パッケージ文書がありません"
+        ))
+    })?;
+    let opf = pkg.read(&decode(&opf_path))?.ok_or_else(|| {
+        LoadError::Broken(tr!("{opf_path} is missing", "{opf_path} がありません"))
+    })?;
     let base = parent(&opf_path);
 
     let mut title = None;
@@ -278,7 +292,10 @@ fn check_drm<R: Read + Seek>(pkg: &mut Package<R>) -> Result<(), LoadError> {
 }
 
 fn drm_error() -> LoadError {
-    LoadError::Broken("DRM で保護された EPUB は表示できません".into())
+    LoadError::Broken(tr!(
+        "EPUBs protected by DRM cannot be shown",
+        "DRM で保護された EPUB は表示できません"
+    ))
 }
 
 /// EPUB 3 contents (nested `<ol>` inside `<nav epub:type="toc">`).
@@ -465,7 +482,7 @@ fn xhtml_blocks(xml: &str) -> Vec<Item> {
             "li" => {
                 s.flush();
                 s.text.push_str(&"  ".repeat(s.list.saturating_sub(1)));
-                s.text.push('・');
+                s.text.push_str(crate::lang::bullet());
             }
             n if is_block(n) => s.flush(),
             _ => {}

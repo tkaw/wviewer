@@ -1,5 +1,6 @@
 //! Detect the format from the file contents. The extension is used as a hint.
 
+use crate::lang::pick;
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::path::Path;
@@ -35,14 +36,14 @@ impl Format {
             Format::Xlsx => "Excel",
             Format::Pptx => "PowerPoint",
             Format::Epub => "EPUB",
-            Format::LegacyOffice => "旧形式のOffice文書",
-            Format::Zip => "ZIPアーカイブ",
+            Format::LegacyOffice => pick("Legacy Office document", "旧形式のOffice文書"),
+            Format::Zip => pick("ZIP archive", "ZIPアーカイブ"),
             Format::Csv => "CSV",
             Format::Tsv => "TSV",
             Format::Markdown => "Markdown",
-            Format::Image => "画像",
-            Format::Text => "テキスト",
-            Format::Binary => "バイナリ",
+            Format::Image => pick("Image", "画像"),
+            Format::Text => pick("Text", "テキスト"),
+            Format::Binary => pick("Binary", "バイナリ"),
         }
     }
 }
@@ -57,9 +58,10 @@ const OLE_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 pub fn detect(path: &Path) -> io::Result<Format> {
     // Pipes (FIFOs) and devices are not opened. Just opening them can hang, or reading may never end
     if !std::fs::metadata(path)?.is_file() {
-        return Err(io::Error::other(
+        return Err(io::Error::other(crate::lang::pick(
+            "Not a regular file, so not opened (a pipe, device or the like)",
             "ふつうのファイルではないので開きません（パイプやデバイスなど）",
-        ));
+        )));
     }
     let mut file = File::open(path)?;
     let mut head = Vec::with_capacity(SNIFF_LEN);

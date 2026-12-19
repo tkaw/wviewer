@@ -14,6 +14,7 @@ use ratatui_image::sliced::{SignedPosition, SlicedImage};
 use crate::app::{App, Focus};
 use crate::config;
 use crate::help;
+use crate::lang::pick;
 use crate::loader::Format;
 use crate::syntax;
 use crate::width;
@@ -56,8 +57,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         if app.search.input.is_some() || app.grep.input.is_some() || app.bookmark_name.is_some() {
             format!(" {info}")
         } else if app.bookmark_list.is_some() {
-            let hint =
-                "Enter:移動 Ins:追加 F2:名前 Del:外す C-↑/C-↓:並べ替え 文字:絞り込み Esc:閉じる";
+            let hint = pick(
+                "Enter:go Ins:add F2:rename Del:remove C-↑/C-↓:reorder type:filter Esc:close",
+                "Enter:移動 Ins:追加 F2:名前 Del:外す C-↑/C-↓:並べ替え 文字:絞り込み Esc:閉じる",
+            );
             if info.is_empty() {
                 format!(" {hint}")
             } else {
@@ -112,8 +115,14 @@ fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
         .borders(Borders::ALL)
         .border_set(cfg.glyphs().border)
         .border_style(Style::default().fg(cfg.colors.border_focused))
-        .title(" キー操作 ")
-        .title_bottom(Line::from(format!(" {close} か Esc で閉じる{more}")).right_aligned());
+        .title(pick(" Keys ", " キー操作 "))
+        .title_bottom(
+            Line::from(tr!(
+                " {close} or Esc to close{more}",
+                " {close} か Esc で閉じる{more}"
+            ))
+            .right_aligned(),
+        );
     let text: Vec<Line> = lines
         .iter()
         .skip(top)
@@ -245,7 +254,12 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     let colors = &config::get().colors;
     let g = &app.grep;
     let block = pane_block(
-        format!("全体検索「{}」 {}", g.query, g.root.display()),
+        tr!(
+            "Search all \"{}\" {}",
+            "全体検索「{}」 {}",
+            g.query,
+            g.root.display()
+        ),
         app.focus == Focus::Results,
     );
     let height = block.inner(area).height as usize;
@@ -301,9 +315,9 @@ fn draw_results(frame: &mut Frame, app: &App, area: Rect) {
     }
     if g.hits.is_empty() {
         let text = if g.searching() {
-            "検索中…"
+            pick("Searching…", "検索中…")
         } else {
-            "見つかりません"
+            pick("Not found", "見つかりません")
         };
         items.push(ListItem::new(text));
     }
@@ -322,9 +336,13 @@ fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
         return;
     };
     let title = if list.filter.is_empty() {
-        "ブックマーク".to_owned()
+        pick("Bookmarks", "ブックマーク").to_owned()
     } else {
-        format!("ブックマーク 絞り込み: {}", list.filter)
+        tr!(
+            "Bookmarks filter: {}",
+            "ブックマーク 絞り込み: {}",
+            list.filter
+        )
     };
     let block = pane_block(title, true);
     let height = block.inner(area).height as usize;
@@ -349,7 +367,7 @@ fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
             let dim = Style::default().fg(Color::DarkGray);
             if missing {
                 spans.push(Span::styled(label, dim));
-                spans.push(Span::styled("（見つかりません）", dim));
+                spans.push(Span::styled(pick("(not found)", "（見つかりません）"), dim));
             } else {
                 spans.push(Span::styled(label, Style::default().fg(colors.directory)));
                 if b.name.is_some() {
@@ -368,12 +386,17 @@ fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
         .highlight_style(selection_style(colors));
     if empty {
         let text = if app.bookmarks.items().is_empty() {
-            "ブックマークはありません（Insert でいまのフォルダを加えます）"
+            pick(
+                "No bookmarks (Insert adds the current folder)",
+                "ブックマークはありません（Insert でいまのフォルダを加えます）",
+            )
         } else {
-            "一致するものはありません"
+            pick("No matches", "一致するものはありません")
         };
-        list_widget =
-            List::new(vec![ListItem::new(text)]).block(pane_block("ブックマーク".to_owned(), true));
+        list_widget = List::new(vec![ListItem::new(text)]).block(pane_block(
+            pick("Bookmarks", "ブックマーク").to_owned(),
+            true,
+        ));
     }
     let mut state = ListState::default().with_selected((!empty).then_some(selected - top));
     frame.render_stateful_widget(list_widget, area, &mut state);
@@ -416,7 +439,13 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             Some(p) => {
                 frame.render_widget(SlicedImage::new(p, SignedPosition::from((0, 0))), inner)
             }
-            None => frame.render_widget(Paragraph::new("画像を表示できませんでした"), inner),
+            None => frame.render_widget(
+                Paragraph::new(pick(
+                    "Could not show the image",
+                    "画像を表示できませんでした",
+                )),
+                inner,
+            ),
         }
         return;
     }

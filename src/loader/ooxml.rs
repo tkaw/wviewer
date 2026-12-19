@@ -9,9 +9,10 @@ use std::path::Path;
 
 use quick_xml::events::{BytesStart, Event};
 
-use crate::document::{Block, Document, IMAGE_PLACEHOLDER, Page};
+use crate::document::{Block, Document, Page, image_placeholder};
 
 use super::LoadError;
+use crate::lang::pick;
 
 // ---------------------------------------------------------------------------
 // Shared parts
@@ -260,9 +261,12 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
         Some(xml) => style_names(&xml)?,
         None => HashMap::new(),
     };
-    let xml = pkg
-        .read("word/document.xml")?
-        .ok_or_else(|| LoadError::Broken("word/document.xml がありません".into()))?;
+    let xml = pkg.read("word/document.xml")?.ok_or_else(|| {
+        LoadError::Broken(tr!(
+            "word/document.xml is missing",
+            "word/document.xml がありません"
+        ))
+    })?;
 
     let mut out = DocxOut::default();
     let mut table = TableBuilder::default();
@@ -312,7 +316,7 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
                     let images = std::mem::take(&mut p.images);
                     if table.active() {
                         // Images inside tables are shown as text
-                        let marks = IMAGE_PLACEHOLDER.repeat(images.len());
+                        let marks = image_placeholder().repeat(images.len());
                         table.push_paragraph(format!("{}{marks}", p.text));
                     } else {
                         out.paragraph(p, &styles);
@@ -400,7 +404,11 @@ impl DocxOut {
         }
         let list_level = p.list_level.or_else(|| list_level_from_style(&style_name));
         match list_level {
-            Some(level) => self.lines.push(format!("{}・ {text}", "  ".repeat(level))),
+            Some(level) => self.lines.push(format!(
+                "{}{} {text}",
+                "  ".repeat(level),
+                crate::lang::bullet()
+            )),
             None => self.lines.push(text),
         }
     }
@@ -455,9 +463,12 @@ pub fn load_pptx(path: &Path) -> Result<Document, LoadError> {
 
 pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError> {
     let mut pkg = Package::new(reader)?;
-    let presentation = pkg
-        .read("ppt/presentation.xml")?
-        .ok_or_else(|| LoadError::Broken("ppt/presentation.xml がありません".into()))?;
+    let presentation = pkg.read("ppt/presentation.xml")?.ok_or_else(|| {
+        LoadError::Broken(tr!(
+            "ppt/presentation.xml is missing",
+            "ppt/presentation.xml がありません"
+        ))
+    })?;
     let rels = pkg.relationships("ppt/presentation.xml")?;
 
     // Slide order is the order of sldIdLst
@@ -509,20 +520,22 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
                 })
                 .collect();
             if !text.is_empty() {
-                slide
-                    .blocks
-                    .push(Block::Paragraph(format!("ノート: {}", text.join("\n"))));
+                slide.blocks.push(Block::Paragraph(tr!(
+                    "Notes: {}",
+                    "ノート: {}",
+                    text.join("\n")
+                )));
             }
         }
 
         let title = match &slide.title {
-            Some(t) => format!("スライド {} {t}", i + 1),
-            None => format!("スライド {}", i + 1),
+            Some(t) => tr!("Slide {} {t}", "スライド {} {t}", i + 1),
+            None => tr!("Slide {}", "スライド {}", i + 1),
         };
         if slide.blocks.is_empty() {
-            slide
-                .blocks
-                .push(Block::Paragraph("（文字のないスライド）".into()));
+            slide.blocks.push(Block::Paragraph(
+                pick("(slide without text)", "（文字のないスライド）").into(),
+            ));
         }
         pages.push(Page {
             title: Some(title),
@@ -603,7 +616,12 @@ fn parse_slide(xml: &str, notes: bool) -> Result<Slide, LoadError> {
                         && is_placeholder
                         && !matches!(placeholder.as_deref(), Some("title" | "ctrTitle"));
                     let line = if body {
-                        format!("{}・ {}", "  ".repeat(level), text.trim())
+                        format!(
+                            "{}{} {}",
+                            "  ".repeat(level),
+                            crate::lang::bullet(),
+                            text.trim()
+                        )
                     } else {
                         format!("{}{}", "  ".repeat(level), text.trim())
                     };

@@ -47,6 +47,9 @@ remember_position = true
 # ソースコードや設定ファイル（.rs .py .js .c .go .toml .json .yaml .sh など）に色を付ける。
 # 2 MiB を超えるファイルと、1行が 10,000 バイトを超えるファイルには付けません
 syntax_highlight = true
+# Language of on-screen text: "auto" (Japanese if the locale is Japanese, English otherwise), "en", "ja"
+# 画面の文言の言語: "auto"（ロケールが日本語なら日本語、ほかは英語）、"en"、"ja"
+language = "auto"
 
 [colors]
 # Colors can be names such as "red", "light blue" and "dark gray", "#rrggbb", or a number from 0 to 255

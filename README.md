@@ -223,7 +223,7 @@ keywords, types, function names and keys, tags and headings, and added and remov
   a background thread reads the file from the top. Until it gets there (for example right after jumping to the end of a large file),
   those lines are shown without color; it reads about 0.5 MB a second.
 - Files over 2 MiB, and files with a line longer than 10,000 bytes (such as minified JavaScript), are not colored, so the screen never has to wait.
-- The status line shows the language name in place of "テキスト" (text).
+- The status line shows the language name in place of "Text".
 - The TUI uses the terminal's own 16 colors, so it follows your terminal's theme.
   Change them under `[colors]` (`syntax_comment`, `syntax_string`, `syntax_constant`, `syntax_keyword`, `syntax_type`,
   `syntax_function`, `syntax_tag`, `syntax_inserted`, `syntax_deleted`), or turn coloring off with `syntax_highlight = false` under `[display]`.
@@ -245,6 +245,7 @@ show_hidden = true       # also list files starting with .
 tab_width = 4
 ambiguous_wide = true    # see "Display width of CJK text" below
 image = "blocks"         # auto / kitty / sixel / iterm2 / blocks / off
+language = "ja"          # on-screen text: auto / en / ja
 
 [colors]
 border_focused = "#ff8800"
@@ -256,6 +257,9 @@ page_down = ["Space", "C-f"]
 page_up = ["b", "C-b"]   # b pages up as in less (bookmarks then need another key)
 bookmarks = "m"
 ```
+
+On-screen text (status line, messages, help, `--help`, GUI labels) is in English, or in Japanese when the locale is Japanese
+(`LC_ALL`, `LC_MESSAGES` or `LANG` starting with `ja`, or the OS language on Windows and macOS). `language = "en"` or `"ja"` fixes it.
 
 Mistakes are reported in the status line at startup (on a syntax error, every item uses its default).
 

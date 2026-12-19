@@ -93,7 +93,7 @@ impl Renderer {
                 };
                 serve(&pdfium, req_rx, &send);
             })
-            .expect("PDF の描画スレッドを起動できません");
+            .expect("cannot start the PDF drawing thread");
         Renderer {
             requests,
             responses,
@@ -164,13 +164,17 @@ fn bind() -> Result<Pdfium, String> {
         candidates.push(Pdfium::pdfium_platform_library_name_at_path(&dir));
     }
     if let Some(path) = candidates.iter().find(|p| p.is_file()) {
-        return Pdfium::bind_to_library(path)
-            .map(Pdfium::new)
-            .map_err(|e| format!("{} を読み込めません: {e}", path.display()));
+        return Pdfium::bind_to_library(path).map(Pdfium::new).map_err(|e| {
+            tr!(
+                "Cannot load {}: {e}",
+                "{} を読み込めません: {e}",
+                path.display()
+            )
+        });
     }
     Pdfium::bind_to_system_library()
         .map(Pdfium::new)
-        .map_err(|_| "pdfium が見つかりません".to_owned())
+        .map_err(|_| tr!("pdfium not found", "pdfium が見つかりません"))
 }
 
 /// Pages searched at a time when searching all pages.
@@ -214,7 +218,7 @@ fn serve(pdfium: &Pdfium, requests: Receiver<Request>, send: &dyn Fn(Response) -
                     }
                     let opened = pdfium
                         .load_pdf_from_file(&path, None)
-                        .map_err(|e| format!("PDF を開けません: {e}"));
+                        .map_err(|e| tr!("Cannot open the PDF: {e}", "PDF を開けません: {e}"));
                     let sizes = opened.as_ref().map_err(Clone::clone).map(|d| {
                         let pages = d.pages();
                         (0..pages.len())

@@ -195,7 +195,7 @@ fn spawn(root: PathBuf, query: String) -> Job {
     std::thread::Builder::new()
         .name("grep".into())
         .spawn(move || run(&root, &query, &flag, &tx))
-        .expect("検索スレッドを起動できません");
+        .expect("cannot start the search thread");
     Job { events, cancel }
 }
 
