@@ -127,6 +127,7 @@ lib! {
     webkit_web_view_load_uri: fn(Ptr, *const c_char);
     webkit_web_view_get_uri: fn(Ptr) -> *const c_char;
     webkit_web_view_run_javascript: fn(Ptr, *const c_char, Ptr, Ptr, Ptr);
+    webkit_web_view_set_zoom_level: fn(Ptr, f64);
     webkit_navigation_policy_decision_get_navigation_action: fn(Ptr) -> Ptr;
     webkit_navigation_action_get_request: fn(Ptr) -> Ptr;
     webkit_uri_request_get_uri: fn(Ptr) -> *const c_char;
@@ -577,6 +578,11 @@ impl WebView {
                 (self.lib.gtk_widget_hide)(self.window);
             }
         }
+    }
+
+    /// Page zoom (1.0: normal). Kept when another page is loaded.
+    pub fn set_zoom(&self, zoom: f64) {
+        unsafe { (self.lib.webkit_web_view_set_zoom_level)(self.view, zoom) };
     }
 
     pub fn evaluate_script(&self, js: &str) {

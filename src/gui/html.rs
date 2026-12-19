@@ -240,6 +240,7 @@ mod stub {
         }
         pub fn show(&mut self, _: &eframe::Frame, _: &egui::Context, _: &Path, _: egui::Rect) {}
         pub fn hide(&mut self) {}
+        pub fn set_zoom(&mut self, _: f32) {}
         pub fn conceal(&mut self) {}
         pub fn find(&mut self, _: &str, _: bool) {}
         pub fn find_after_load(&mut self, _: &str, _: usize) {}
@@ -323,6 +324,9 @@ mod imp {
         inject: Arc<AtomicBool>,
         /// What to append after `#` next time it opens (the link destination)
         fragment: Option<(PathBuf, String)>,
+        /// Page zoom wanted, and the one last given to the WebView
+        zoom: f32,
+        applied_zoom: Option<f32>,
         #[cfg(target_os = "linux")]
         pump: Option<webkit::pump::Pump>,
         /// eframe's window (X11) and the connection used to take input back
@@ -357,6 +361,8 @@ mod imp {
                 restore_y: None,
                 inject: Arc::new(AtomicBool::new(false)),
                 fragment: None,
+                zoom: 1.0,
+                applied_zoom: None,
                 #[cfg(target_os = "linux")]
                 pump: None,
                 #[cfg(target_os = "linux")]
@@ -425,6 +431,15 @@ mod imp {
                 set_visible(webview, true);
                 self.visible = true;
             }
+            if self.applied_zoom != Some(self.zoom) {
+                set_zoom(webview, self.zoom);
+                self.applied_zoom = Some(self.zoom);
+            }
+        }
+
+        /// Page zoom (1.0: normal), given to the WebView when it is next shown.
+        pub fn set_zoom(&mut self, zoom: f32) {
+            self.zoom = zoom;
         }
 
         #[cfg(target_os = "linux")]
@@ -727,7 +742,8 @@ mod imp {
         use super::*;
         use crate::gui::webkit::Key;
 
-        /// Function that puts keys that reached the WebView into `keys`. Once the page is clicked, the page handles them.
+        /// Function that puts keys that reached the WebView into `keys`. Once the page is clicked, the page handles them
+        /// (except the keys in `viewer_key`).
         pub fn forward(
             ctx: &egui::Context,
             keys: &Rc<RefCell<Vec<egui::Event>>>,
@@ -737,7 +753,11 @@ mod imp {
             let has = Rc::clone(web_has_keys);
             let ctx = ctx.clone();
             Box::new(move |e: Key| {
-                if has.get() {
+                let key = egui_key(&e.name);
+                // Once the page is clicked it gets the keys, but the help key and zoom (+ - 0) still go to wviewer
+                if has.get()
+                    && !key.is_some_and(|k| crate::gui::viewer_key(k, e.ctrl, e.alt, e.shift))
+                {
                     return false;
                 }
                 let modifiers = egui::Modifiers {
@@ -748,7 +768,7 @@ mod imp {
                     command: e.ctrl,
                 };
                 let mut out = keys.borrow_mut();
-                if let Some(key) = egui_key(&e.name) {
+                if let Some(key) = key {
                     out.push(egui::Event::Key {
                         key,
                         physical_key: None,
@@ -779,9 +799,22 @@ mod imp {
                 "Page_Up" => "PageUp",
                 "space" => "Space",
                 "slash" => "Slash",
-                "plus" => "Plus",
+                "question" => "Questionmark",
+                "exclam" => "Exclamationmark",
+                "comma" => "Comma",
+                "period" => "Period",
+                // egui has no < > keys; with Shift they are read as < > again (key_code)
+                "less" => "Comma",
+                "greater" => "Period",
+                "colon" => "Colon",
+                "semicolon" => "Semicolon",
+                "backslash" => "Backslash",
+                "bar" => "Pipe",
+                "grave" => "Backtick",
+                "apostrophe" => "Quote",
+                "plus" | "KP_Add" => "Plus",
                 "equal" => "Equals",
-                "minus" => "Minus",
+                "minus" | "KP_Subtract" => "Minus",
                 "bracketleft" => "OpenBracket",
                 "bracketright" => "CloseBracket",
                 n if n.len() == 1 => return egui::Key::from_name(&n.to_ascii_uppercase()),
@@ -843,6 +876,10 @@ mod imp {
     fn set_visible(w: &WebView, visible: bool) {
         w.set_visible(visible);
     }
+    #[cfg(target_os = "linux")]
+    fn set_zoom(w: &WebView, zoom: f32) {
+        w.set_zoom(f64::from(zoom));
+    }
 
     #[cfg(target_os = "linux")]
     fn evaluate(w: &WebView, js: &str) {
@@ -864,6 +901,10 @@ mod imp {
     #[cfg(not(target_os = "linux"))]
     fn set_visible(w: &WebView, visible: bool) {
         let _ = w.set_visible(visible);
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn set_zoom(w: &WebView, zoom: f32) {
+        let _ = w.zoom(f64::from(zoom));
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1012,6 +1053,11 @@ mod imp {
             assert_eq!(egui_key("Page_Down"), Some(egui::Key::PageDown));
             assert_eq!(egui_key("j"), Some(egui::Key::J));
             assert_eq!(egui_key("slash"), Some(egui::Key::Slash));
+            // ? (the help key) and + - (zoom) must reach egui while the pointer is over a page
+            assert_eq!(egui_key("question"), Some(egui::Key::Questionmark));
+            assert_eq!(egui_key("plus"), Some(egui::Key::Plus));
+            assert_eq!(egui_key("KP_Subtract"), Some(egui::Key::Minus));
+            assert_eq!(egui_key("less"), Some(egui::Key::Comma));
             assert_eq!(egui_key("Down"), Some(egui::Key::ArrowDown));
         }
 

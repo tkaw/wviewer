@@ -375,13 +375,16 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
                 fixed(
                     "+ - 0",
                     pick(
-                        "PDF zoom in / zoom out / fit to width",
-                        "PDF の拡大 / 縮小 / 幅に合わせる",
+                        "Zoom in / zoom out / normal size (text, HTML, EPUB; PDF pages: 0 fits the width)",
+                        "拡大 / 縮小 / 元の大きさ（文字・HTML・EPUB。PDF のページでは 0 で幅に合わせる）",
                     ),
                 ),
                 e(
                     join(&[&c("+"), &c("-")]),
-                    pick("Larger / smaller text", "文字を大きく / 小さく"),
+                    pick(
+                        "Make the whole window (lists and buttons too) larger / smaller",
+                        "ウィンドウ全体（一覧やボタンも）を大きく / 小さく",
+                    ),
                 ),
                 e(
                     k(Key::RotateRight),
