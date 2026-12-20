@@ -175,7 +175,7 @@ wviewer が何をするかは **[仕様書](docs/SPEC.ja.md)** に詳しく書�
 - HTML と EPUB は OS に入っているブラウザのエンジンで見た目どおりに表示します。ただしページの中のスクリプトは動かさず、
   Web からは何も読み込みません（[GUI-3](docs/SPEC.ja.md#gui-3-html-の表示)、[GUI-4](docs/SPEC.ja.md#gui-4-epub-の表示)）。
   Web のリンクは本当の行き先を見せ、ブラウザを開く前に確かめます。
-- 罫線つきの表、折り返し、`+` / `-` での拡大縮小（HTML と EPUB も）、文字の選択とコピー、ドラッグ・アンド・ドロップ（[GUI-1](docs/SPEC.ja.md#gui-1-ウィンドウ)）。
+- 罫線つきの表、折り返し、`+` / `-` での拡大縮小（HTML と EPUB も）、長く読む時に `{` / `}` でウィンドウを暗くする機能、文字の選択とコピー、ドラッグ・アンド・ドロップ（[GUI-1](docs/SPEC.ja.md#gui-1-ウィンドウ)）。
 - Linux で HTML を表示するには WebKitGTK（`libwebkit2gtk-4.1-0`）が要り、なければ文字で表示します。Wayland の
   デスクトップでは XWayland で動きます。
 

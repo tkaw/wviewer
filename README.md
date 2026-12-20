@@ -178,7 +178,7 @@ every setting with its default, the files it writes, and the limits. For example
 - HTML and EPUB are shown as they look, with the browser engine that comes with the OS, but scripts in the page do not run
   and nothing is loaded from the web ([GUI-3](docs/SPEC.md#gui-3-html-view), [GUI-4](docs/SPEC.md#gui-4-epub-view)).
   A web link shows its real address and asks before the browser opens.
-- Tables with grid lines, wrapping, zoom with `+` / `-` (HTML and EPUB too), text selection and copying, and drag and drop ([GUI-1](docs/SPEC.md#gui-1-the-window)).
+- Tables with grid lines, wrapping, zoom with `+` / `-` (HTML and EPUB too), darkening the window with `{` / `}` for long reading, text selection and copying, and drag and drop ([GUI-1](docs/SPEC.md#gui-1-the-window)).
 - On Linux, HTML needs WebKitGTK (`libwebkit2gtk-4.1-0`); without it, HTML is shown as text. On a Wayland desktop
   the window runs under XWayland.
 

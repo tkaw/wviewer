@@ -379,6 +379,13 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
                         "拡大 / 縮小 / 元の大きさ（文字・HTML・EPUB。PDF のページでは 0 で幅に合わせる）",
                     ),
                 ),
+                fixed(
+                    "{ }",
+                    pick(
+                        "Darken / brighten the window (for long reading; click the % to go back to 100%)",
+                        "ウィンドウを暗く / 明るく（長く読む時に。% を押すと 100% に戻る）",
+                    ),
+                ),
                 e(
                     join(&[&c("+"), &c("-")]),
                     pick(

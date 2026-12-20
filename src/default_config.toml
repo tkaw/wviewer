@@ -50,6 +50,11 @@ syntax_highlight = true
 # Language of on-screen text: "auto" (Japanese if the locale is Japanese, English otherwise), "en", "ja"
 # 画面の文言の言語: "auto"（ロケールが日本語なら日本語、ほかは英語）、"en"、"ja"
 language = "auto"
+# Brightness of the window in the GUI at startup, in % (20 to 100). Lower it to darken the window
+# for reading for a long time. { and } (or the buttons at the top) change it while wviewer runs
+# GUI の起動時のウィンドウの明るさ（%、20〜100）。長く読む時に暗くしたければ下げる。
+# 動かしている間は { と }（または上のボタン）で変えられます
+brightness = 100
 
 [colors]
 # Colors can be names such as "red", "light blue" and "dark gray", "#rrggbb", or a number from 0 to 255

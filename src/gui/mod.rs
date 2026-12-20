@@ -232,6 +232,8 @@ struct Gui {
     zoom: f32,
     /// Item to keep at the top after the text size changed
     zoom_anchor: Option<usize>,
+    /// Brightness of the whole window (1.0: normal, smaller: darker). Starts from the config file
+    brightness: f32,
     pdf_scroll_to_hit: bool,
     /// Kept PDFs (the last viewed at the end)
     pdf_cache: Vec<pdf_view::PdfState>,
@@ -320,6 +322,7 @@ impl Gui {
             pdf_fit_zoom: 1.0,
             zoom: 1.0,
             zoom_anchor: None,
+            brightness: crate::config::get().brightness,
             pdf_scroll_to_hit: false,
             pdf_cache: Vec::new(),
             pdf_jump: None,
@@ -912,6 +915,8 @@ impl Gui {
                 Key::Plus | Key::Equals if !ctrl => self.zoom_step(true),
                 Key::Minus if !ctrl => self.zoom_step(false),
                 Key::Num0 if !ctrl => self.zoom_reset(),
+                Key::OpenCurlyBracket => self.brightness_step(false),
+                Key::CloseCurlyBracket => self.brightness_step(true),
                 // In documents without images, r / R also reload (Ctrl+R always does)
                 Key::R => self.reload(),
                 Key::Escape => {
@@ -1016,6 +1021,41 @@ impl Gui {
                 self.zoom_anchor = Some(self.top_item());
             }
             self.zoom = zoom;
+        }
+    }
+
+    /// { / }: make the whole window darker or brighter, for reading for a long time.
+    fn brightness_step(&mut self, brighter: bool) {
+        if let Some(b) = next_zoom(&BRIGHTNESS_STEPS, self.brightness, brighter) {
+            self.brightness = b;
+        }
+    }
+
+    /// Brightness buttons (right to left: brighter, level, darker).
+    fn brightness_buttons(&mut self, ui: &mut Ui) {
+        if ui
+            .small_button("＋")
+            .on_hover_text(pick("Brighter (})", "明るく (})"))
+            .clicked()
+        {
+            self.brightness_step(true);
+        }
+        if ui
+            .selectable_label(false, format!("☀ {:.0}%", self.brightness * 100.0))
+            .on_hover_text(pick(
+                "Brightness of the window. Click to go back to 100%",
+                "ウィンドウの明るさ。押すと 100% に戻る",
+            ))
+            .clicked()
+        {
+            self.brightness = 1.0;
+        }
+        if ui
+            .small_button("－")
+            .on_hover_text(pick("Darker ({)", "暗く ({)"))
+            .clicked()
+        {
+            self.brightness_step(false);
         }
     }
 
@@ -1213,6 +1253,9 @@ impl Gui {
                             "PDF をページのまま表示する / 文字だけを表示する (P)",
                         ));
                 }
+                ui.separator();
+                self.brightness_buttons(ui);
+                ui.separator();
                 let help_keys = crate::config::get()
                     .keys
                     .labels(crate::app::Key::Help)
@@ -2092,7 +2135,32 @@ impl eframe::App for Gui {
             .rect;
         self.place_html(&ctx, frame);
         self.track_pane(&ctx, list_rect, body_rect);
+        dim(&ctx, self.brightness);
     }
+}
+
+/// Darken the whole window (`brightness` below 1.0) with black laid over everything egui draws,
+/// popups and the key help included. The HTML / EPUB page is a separate native view, darkened by the page itself
+/// (`HtmlView::set_brightness`).
+fn dim(ctx: &egui::Context, brightness: f32) {
+    let alpha = dim_alpha(brightness);
+    if alpha == 0 {
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Debug,
+        egui::Id::unique("wviewer-dim"),
+    ))
+    .rect_filled(
+        ctx.content_rect(),
+        0.0,
+        egui::Color32::from_black_alpha(alpha),
+    );
+}
+
+/// Opacity (0–255) of the black laid over the window for `brightness` (1.0: none).
+fn dim_alpha(brightness: f32) -> u8 {
+    ((1.0 - brightness.clamp(0.0, 1.0)) * 255.0).round() as u8
 }
 
 impl Gui {
@@ -2280,6 +2348,7 @@ impl Gui {
             }
             (Some(rect), Some(path)) => {
                 self.html.set_zoom(self.zoom);
+                self.html.set_brightness(self.brightness);
                 self.html.show(frame, ctx, &path, rect);
                 if let Some(e) = &self.html.failed {
                     self.message = e.clone();
@@ -2469,11 +2538,22 @@ fn rotated_uvs(quarters: u8) -> [Pos2; 4] {
 }
 
 /// Action bound to the pressed key in the config file ([keys]).
-/// Keys that go to wviewer even while a rendered page has key input: the help key and zoom (+ - 0).
+/// Keys that go to wviewer even while a rendered page has key input: the help key, zoom (+ - 0)
+/// and brightness ({ }).
 #[cfg_attr(not(all(feature = "html", target_os = "linux")), allow(dead_code))]
 pub(crate) fn viewer_key(key: Key, ctrl: bool, alt: bool, shift: bool) -> bool {
     config_action(key, ctrl, alt, shift) == Some(crate::app::Key::Help)
-        || (!ctrl && !alt && matches!(key, Key::Plus | Key::Equals | Key::Minus | Key::Num0))
+        || (!ctrl
+            && !alt
+            && matches!(
+                key,
+                Key::Plus
+                    | Key::Equals
+                    | Key::Minus
+                    | Key::Num0
+                    | Key::OpenCurlyBracket
+                    | Key::CloseCurlyBracket
+            ))
 }
 
 fn config_action(key: Key, ctrl: bool, alt: bool, shift: bool) -> Option<crate::app::Key> {
@@ -2545,6 +2625,9 @@ fn key_code(key: Key, shift: bool) -> Option<ratatui::crossterm::event::KeyCode>
 const TEXT_ZOOM_STEPS: [f32; 12] = [
     0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
 ];
+
+/// Brightness levels that { / } step through (1.0: normal).
+const BRIGHTNESS_STEPS: [f32; 9] = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
 
 /// The next step above or below `current` (None at the end).
 fn next_zoom(steps: &[f32], current: f32, larger: bool) -> Option<f32> {
@@ -2703,7 +2786,21 @@ mod tests {
     }
 
     #[test]
+    fn brightness_steps_down_to_a_fifth_and_back_to_normal() {
+        assert_eq!(next_zoom(&BRIGHTNESS_STEPS, 1.0, false), Some(0.9));
+        assert_eq!(next_zoom(&BRIGHTNESS_STEPS, 1.0, true), None);
+        assert_eq!(next_zoom(&BRIGHTNESS_STEPS, 0.2, false), None);
+        // From a level set in the config file between steps
+        assert_eq!(next_zoom(&BRIGHTNESS_STEPS, 0.75, true), Some(0.8));
+        assert_eq!(dim_alpha(1.0), 0);
+        assert_eq!(dim_alpha(0.8), 51);
+        assert_eq!(dim_alpha(0.2), 204);
+    }
+
+    #[test]
     fn help_and_zoom_keys_reach_wviewer_from_a_page() {
+        assert!(viewer_key(Key::OpenCurlyBracket, false, false, true));
+        assert!(viewer_key(Key::CloseCurlyBracket, false, false, true));
         assert!(viewer_key(Key::Questionmark, false, false, true));
         assert!(viewer_key(Key::F1, false, false, false));
         assert!(viewer_key(Key::Plus, false, false, true));

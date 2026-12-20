@@ -161,6 +161,10 @@ release.
       (Linux, macOS).
 - [ ] **M-15** [FIND-2](SPEC.md#find-2-searching-across-files) `F` from `/` does not enter `/proc`, `/sys` or a mounted USB stick
       or network share (Linux).
+- [ ] **M-25** [GUI-1](SPEC.md#gui-1-the-window) In the GUI, `{` / `}` darken and brighten the list, a text file,
+      an image, a PDF page and an HTML and an EPUB page alike, also after
+      clicking the page and after moving to another chapter; a page opened
+      while dimmed is dimmed once it has loaded (Windows, macOS, Linux).
 
 ### Windows
 

@@ -212,6 +212,7 @@ defaults.
 | `>` / `<` (`Shift+L` / `Shift+H`) | Scroll right / left (wide tables) |
 | `P` | Toggle PDF page view and rendered HTML view / text view |
 | `+` / `-` / `0` | Zoom in / out / back to the normal size: text, rendered HTML and EPUB; a PDF page fits the width on `0` ([GUI-1](#gui-1-the-window)) |
+| `{` / `}` | Darken / brighten the whole window ([GUI-1](#gui-1-the-window)) |
 | `r` / `R` | In documents with an image, rotate it 90° clockwise / counterclockwise |
 | `R` / `Ctrl+R` / `F5` | Reload (`Ctrl+R` or `F5` in documents with an image) |
 | `Ctrl` + `+` / `-` | Make the whole window (lists and buttons too) larger / smaller |
@@ -219,8 +220,8 @@ defaults.
 | `q` / `Ctrl+Q` | Quit |
 | `Esc` | Stop searching / close search results (the GUI does not quit on `Esc`) |
 
-`W`, `P`, `+` / `-` / `0`, keys with `Ctrl`, `F3`, `F5` and `Shift+Space`
-are GUI-only and cannot be changed.
+`W`, `P`, `+` / `-` / `0`, `{` / `}`, keys with `Ctrl`, `F3`, `F5` and
+`Shift+Space` are GUI-only and cannot be changed.
 
 ## Formats
 
@@ -428,6 +429,15 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
   pages, from 50% to 300%. The size stays when another file is opened, and
   goes back to 100% when wviewer restarts. PDF pages have their own zoom
   ([GUI-2](#gui-2-pdf-page-view)).
+- `{` darkens and `}` brightens the whole window, in steps of 10% from 100%
+  down to 20%, for reading for a long time (also the `-` / `☀ 100%` / `+`
+  buttons at the top; clicking the percentage goes back to 100%). Text,
+  images, PDF pages, rendered HTML and EPUB pages, the lists and the buttons
+  all get darker alike: black is laid over the window, and over an HTML or
+  EPUB page by the page itself. The level stays when another file is
+  opened; `[display] brightness` sets the level at startup
+  ([CFG-2](#cfg-2-settings)). The TUI has no such setting: the terminal's
+  own colors and the screen's brightness decide it.
 - Text can be selected with the mouse and copied. A double-click on a table
   row copies it tab-separated.
 - Files and folders dropped on the window are opened.
@@ -465,7 +475,7 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 - The document search finds and selects text in the page.
 - `Space` / `PageDown` and similar keys scroll the page. Clicking the page
   sends key input to the page; clicking the file list brings it back. The
-  help key (`?` / `F1`) and `+` / `-` / `0` work even then.
+  help key (`?` / `F1`), `+` / `-` / `0` and `{` / `}` work even then.
 - `P` or "Show rendered" switches to the text view (the HTML source).
 - On Linux the WebView can only be embedded in an X11 window, so on a
   Wayland desktop wviewer starts under XWayland (needs XWayland and
@@ -564,6 +574,7 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 | `[display] remember_position` | `true` | Remember and restore the position in each file ([NAV-3](#nav-3-resuming-where-you-left-off)) |
 | `[display] syntax_highlight` | `true` | Color source code ([FMT-4](#fmt-4-source-code-in-color)) |
 | `[display] language` | `"auto"` | On-screen language: `"auto"`, `"en"`, `"ja"` ([SCR-2](#scr-2-language)) |
+| `[display] brightness` | `100` | GUI only: brightness of the window at startup, in % from 20 to 100; values outside are taken as 20 or 100 ([GUI-1](#gui-1-the-window)) |
 | `[colors] border` / `border_focused` | `"dark gray"` / `"cyan"` | Frames; the one of the pane that gets keys |
 | `[colors] directory` | `"blue"` | Folder names in the list |
 | `[colors] selection_fg` / `selection_bg` | `"reverse"` | The selected line (`"reverse"` is reverse video) |
