@@ -33,6 +33,9 @@ The first release.
 - In the GUI: PDF pages as they look (pdfium), HTML and EPUB as they look
   (the system WebView), tables with grid lines, zoom (`+` / `-` / `0` for
   text, HTML, EPUB and PDF pages), text selection and drag and drop.
+- In the GUI, `{` / `}` darken and brighten the whole window for long
+  reading, pages and images included; `[display] brightness` sets the
+  level at startup.
 - Large files show their first screen at once and load in the background.
 - A help screen (`?` / `F1`) with the keys in effect; every key can be
   changed in a TOML config file. Messages, help and the GUI in English or

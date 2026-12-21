@@ -241,6 +241,7 @@ mod stub {
         pub fn show(&mut self, _: &eframe::Frame, _: &egui::Context, _: &Path, _: egui::Rect) {}
         pub fn hide(&mut self) {}
         pub fn set_zoom(&mut self, _: f32) {}
+        pub fn set_brightness(&mut self, _: f32) {}
         pub fn conceal(&mut self) {}
         pub fn find(&mut self, _: &str, _: bool) {}
         pub fn find_after_load(&mut self, _: &str, _: usize) {}
@@ -327,6 +328,9 @@ mod imp {
         /// Page zoom wanted, and the one last given to the WebView
         zoom: f32,
         applied_zoom: Option<f32>,
+        /// Brightness wanted (1.0: normal), and the one last given to the loaded page
+        brightness: f32,
+        applied_brightness: Option<f32>,
         #[cfg(target_os = "linux")]
         pump: Option<webkit::pump::Pump>,
         /// eframe's window (X11) and the connection used to take input back
@@ -363,6 +367,8 @@ mod imp {
                 fragment: None,
                 zoom: 1.0,
                 applied_zoom: None,
+                brightness: 1.0,
+                applied_brightness: None,
                 #[cfg(target_os = "linux")]
                 pump: None,
                 #[cfg(target_os = "linux")]
@@ -444,6 +450,12 @@ mod imp {
         /// Page zoom (1.0: normal), given to the WebView when it is next shown.
         pub fn set_zoom(&mut self, zoom: f32) {
             self.zoom = zoom;
+        }
+
+        /// Brightness of the page (1.0: normal), given to the page once it is shown and loaded.
+        /// The WebView lies over egui's window, so egui's darkening does not reach it.
+        pub fn set_brightness(&mut self, brightness: f32) {
+            self.brightness = brightness;
         }
 
         #[cfg(target_os = "linux")]
@@ -715,6 +727,8 @@ mod imp {
             }
             if self.inject.swap(false, Ordering::Relaxed) {
                 self.eval(PAGE_JS);
+                // A new page: darken it again
+                self.applied_brightness = None;
                 if let Some((p, y)) = self.restore_y.take() {
                     if self.shown.as_ref() == Some(&p) {
                         self.eval(&format!("window.scrollTo(0, {y})"));
@@ -722,6 +736,13 @@ mod imp {
                         self.restore_y = Some((p, y));
                     }
                 }
+            }
+            if self.visible
+                && self.loaded.load(Ordering::Relaxed)
+                && self.applied_brightness != Some(self.brightness)
+            {
+                self.eval(&dim_js(self.brightness));
+                self.applied_brightness = Some(self.brightness);
             }
             if self.pending_find.is_some() && self.loaded.load(Ordering::Relaxed) && self.visible {
                 let (q, nth) = self.pending_find.take().unwrap();
@@ -821,6 +842,8 @@ mod imp {
                 "minus" | "KP_Subtract" => "Minus",
                 "bracketleft" => "OpenBracket",
                 "bracketright" => "CloseBracket",
+                "braceleft" => "OpenCurlyBracket",
+                "braceright" => "CloseCurlyBracket",
                 n if n.len() == 1 => return egui::Key::from_name(&n.to_ascii_uppercase()),
                 n => n,
             };
@@ -955,6 +978,30 @@ mod imp {
   }, { passive: true });
 })();"#;
 
+    /// Script that darkens the page: black laid over the whole page at `1 - brightness` opacity,
+    /// the same as egui lays over the rest of the window. It lets clicks and text selection through,
+    /// holds no text (so searching the page does not find it), and is removed at full brightness.
+    fn dim_js(brightness: f32) -> String {
+        let alpha = (1.0 - brightness.clamp(0.0, 1.0)).max(0.0);
+        format!(
+            r#"(function (a) {{
+  var d = document.getElementById('__wviewer_dim');
+  if (!(a > 0)) {{ if (d) d.remove(); return; }}
+  if (!d) {{
+    d = document.createElement('div');
+    d.id = '__wviewer_dim';
+    d.setAttribute('aria-hidden', 'true');
+    var p = {{ position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh', margin: '0',
+      padding: '0', border: '0', display: 'block', background: '#000', 'pointer-events': 'none',
+      'z-index': '2147483647' }};
+    for (var k in p) d.style.setProperty(k, p[k], 'important');
+    document.documentElement.appendChild(d);
+  }}
+  d.style.setProperty('opacity', String(a), 'important');
+}})({alpha:.3})"#
+        )
+    }
+
     /// When the page tries to navigate (messages from the page also arrive as navigation to `wviewer-…:`). true to stop it.
     ///
     /// Only local files (`file:`) and the empty page may be navigated to. Navigation out is stopped, and
@@ -1060,6 +1107,7 @@ mod imp {
             // ? (the help key) and + - (zoom) must reach egui while the pointer is over a page
             assert_eq!(egui_key("question"), Some(egui::Key::Questionmark));
             assert_eq!(egui_key("plus"), Some(egui::Key::Plus));
+            assert_eq!(egui_key("braceleft"), Some(egui::Key::OpenCurlyBracket));
             assert_eq!(egui_key("KP_Subtract"), Some(egui::Key::Minus));
             assert_eq!(egui_key("less"), Some(egui::Key::Comma));
             assert_eq!(egui_key("Down"), Some(egui::Key::ArrowDown));

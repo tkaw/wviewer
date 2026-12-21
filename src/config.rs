@@ -43,6 +43,8 @@ pub struct Config {
     pub syntax_highlight: bool,
     /// Language of on-screen text
     pub language: crate::lang::Setting,
+    /// Brightness of the GUI window at startup (1.0: normal, 0.2: darkest)
+    pub brightness: f32,
 }
 
 impl Default for Config {
@@ -59,6 +61,7 @@ impl Default for Config {
             remember_position: true,
             syntax_highlight: true,
             language: crate::lang::Setting::Auto,
+            brightness: 1.0,
         }
     }
 }
@@ -270,6 +273,7 @@ struct RawDisplay {
     remember_position: Option<bool>,
     syntax_highlight: Option<bool>,
     language: Option<String>,
+    brightness: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,6 +336,9 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     }
     if let Some(v) = d.syntax_highlight {
         config.syntax_highlight = v;
+    }
+    if let Some(v) = d.brightness {
+        config.brightness = f32::from(v.clamp(20, 100)) / 100.0;
     }
     match d.language.as_deref() {
         None | Some("auto") => {}
@@ -740,6 +747,7 @@ mod tests {
         assert_eq!(config.colors.border_focused, d.colors.border_focused);
         assert_eq!(config.colors.syntax, d.colors.syntax);
         assert_eq!(config.syntax_highlight, d.syntax_highlight);
+        assert_eq!(config.brightness, d.brightness);
         assert_eq!(config.keys.help(), d.keys.help());
         assert_eq!(
             config.keys.bindings.len(),
@@ -755,6 +763,15 @@ mod tests {
                 .unwrap();
             assert_eq!(got, keys, "{action:?}");
         }
+    }
+
+    #[test]
+    fn brightness_is_a_percentage_kept_between_20_and_100() {
+        let level = |text| parse(text).0.brightness;
+        assert_eq!(level("[display]\nbrightness = 80"), 0.8);
+        assert_eq!(level("[display]\nbrightness = 5"), 0.2);
+        assert_eq!(level("[display]\nbrightness = 150"), 1.0);
+        assert_eq!(level(""), 1.0);
     }
 
     #[test]
