@@ -231,7 +231,7 @@ defaults.
 | --- | --- |
 | Text (UTF-8, UTF-16, Shift_JIS, EUC-JP; detected automatically) | Text; CRLF is shown as LF |
 | Source code and config files | Text in color ([FMT-4](#fmt-4-source-code-in-color)) |
-| Markdown | Formatted: headings, lists, tables, code, quotes |
+| Markdown | Formatted: headings, lists, tables, code, quotes; in the GUI also math formulas ([FMT-6](#fmt-6-math-in-markdown)) |
 | CSV, TSV | A table with columns aligned by display width; long cells wrap inside the column |
 | Excel (.xlsx, .xls) | One table per sheet; dates and whole numbers as written in the cell |
 | Word (.docx) | Headings, lists, tables and embedded pictures |
@@ -306,6 +306,30 @@ document with one page shows no title.
   been read.
 - Up to 16 previews (128 MB) stay in memory, so going back to a file is
   instant. A file that changed on disk is read again.
+
+### FMT-6 Math in Markdown
+
+- LaTeX formulas in Markdown files are typeset in the GUI: `$...$` inside a
+  line, also in headings, lists, quotes and table cells, and `$$...$$` as
+  display math on lines of its own, centered (after the indent in a list or
+  quote).
+- The TUI, `--dump` and the search across files show and search the LaTeX
+  source, with its `$`. So does the search in the GUI: a formula whose source
+  matches is marked as a whole. Copying a selection copies the source.
+- Most of what KaTeX knows works: fractions, roots, sums and integrals,
+  matrices, `aligned` and `cases`, accents, colors, `\newcommand` within one
+  formula. `\ce` (chemistry), `\(...\)`, `\[...\]` and ` ```math ` blocks do not.
+- A formula that cannot be read stays as its source. So does one that is too
+  large (source over 16 KB, or more than 10,000 parts), one that holds
+  invisible or direction-changing characters, and any left over when the
+  formulas of a file take more than 3 seconds.
+- `$` is not math next to a space inside (`$5 and $10`), in prices
+  (`$5-$10`, `US$5, US$10`) and in shell variables (`$HOME/bin:$PATH`). `\$`
+  is always a plain `$`.
+- A formula wider than the window shrinks, down to 70%; beyond that, scroll
+  sideways as with wide tables. `+` / `-` zoom formulas with the text.
+- Everything needed, fonts included, is built in. Nothing is downloaded and
+  no script runs. HTML and EPUB pages are not affected.
 
 ## Moving around
 

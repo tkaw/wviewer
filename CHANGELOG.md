@@ -25,6 +25,8 @@ The first release.
   iTerm2 terminals, or as character blocks; rotation by 90° and the
   EXIF orientation.
 - Source code and config files in color (about 30 languages).
+- In the GUI, LaTeX math in Markdown (`$...$` and `$$...$$`) is typeset, also
+  in tables; copying gives the source. The terminal shows the source.
 - Search in a document, and across all files under a folder, including the
   text of Office files, PDF and EPUB (`F`, and `--grep` on the command
   line). `--dump` prints what would be shown.

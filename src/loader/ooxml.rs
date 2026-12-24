@@ -351,6 +351,7 @@ pub fn docx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
         }],
         encoding: None,
         images,
+        math: Vec::new(),
     })
 }
 
@@ -546,6 +547,7 @@ pub fn pptx_from_reader<R: Read + Seek>(reader: R) -> Result<Document, LoadError
         pages,
         encoding: None,
         images,
+        math: Vec::new(),
     })
 }
 

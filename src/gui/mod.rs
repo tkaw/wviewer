@@ -6,6 +6,7 @@
 mod bookmarks_view;
 mod epub_view;
 mod html;
+mod math;
 mod pdf;
 mod pdf_view;
 mod view;
@@ -150,8 +151,10 @@ struct Layout {
     tops: Vec<f32>,
     total: f32,
     content_width: f32,
-    /// Width of the widest table. Even when wrapping, horizontal scrolling reaches this width
+    /// Width of the widest table or formula. Even when wrapping, horizontal scrolling reaches this width
     table_width: f32,
+    /// Visible width when it was laid out
+    pane_width: f32,
 }
 
 struct Gui {
@@ -173,6 +176,10 @@ struct Gui {
     error: Option<String>,
     cache: Vec<(PathBuf, Format, Arc<View>)>,
     textures: HashMap<usize, TextureHandle>,
+    /// Parts of formulas drawn as pictures
+    outlines: math::Outlines,
+    /// The document shown, for copying formulas as their source
+    copy_view: Arc<std::sync::Mutex<Arc<View>>>,
     /// How many 90° clockwise turns to show the images of the current document with (reset to 0 when another file opens)
     image_rotation: u8,
     layout: Layout,
@@ -286,6 +293,8 @@ impl Gui {
             error: None,
             cache: Vec::new(),
             textures: HashMap::new(),
+            outlines: math::Outlines::default(),
+            copy_view: math::CopySource::register(ctx),
             image_rotation: 0,
             layout: Layout::default(),
             wrap: true,
@@ -514,6 +523,10 @@ impl Gui {
         self.start_syntax();
         self.generation += 1;
         self.textures.clear();
+        self.outlines.clear();
+        if let Ok(mut shown) = self.copy_view.lock() {
+            *shown = Arc::clone(&self.view);
+        }
         // A PDF in page view does not move when its text finishes loading
         if fresh && !self.pdf_active() {
             self.scroll_to_y = Some(0.0);
@@ -1629,6 +1642,11 @@ impl Gui {
             });
             return;
         }
+        if !self.view.formulas.is_empty() && !math::add_fonts(ui.ctx()) {
+            // The fonts come with the next frame
+            ui.ctx().request_repaint();
+            return;
+        }
         let style = Styles::new(ui, self.format == Some(Format::Text), self.zoom);
         let width = (ui.available_width() - style.scrollbar).max(100.0);
         let height = ui.available_height();
@@ -1730,7 +1748,11 @@ impl Gui {
     fn compute_layout(&mut self, ui: &Ui, style: &Styles, width: f32, height: f32) {
         let wrap = self.wrap_active();
         let key = (
-            if wrap { width.to_bits() } else { 0 },
+            if wrap || !self.view.formulas.is_empty() {
+                width.to_bits()
+            } else {
+                0
+            },
             wrap,
             self.generation,
             style.row.to_bits(),
@@ -1753,9 +1775,28 @@ impl Gui {
             .map(|t| t.widths.iter().map(|&w| style.col_width(w)).sum::<f32>())
             .fold(0.0, f32::max);
         let content_width = table_width.max(view.max_width as f32 * style.char_width + 16.0);
-        for item in &view.items {
+        // Formulas too wide even when shrunk are scrolled sideways, like tables
+        let mut formula_width = 0.0f32;
+        let mut height_of = |size: Vec2| {
+            formula_width = formula_width.max(size.x);
+            size.y
+        };
+        for (i, item) in view.items.iter().enumerate() {
             tops.push(y);
+            let math = view.math.get(&i);
             y += match &item.kind {
+                Kind::Text(s) if let Some(placed) = math => {
+                    let width = if wrap { width } else { f32::INFINITY };
+                    height_of(math_size(ui, &view, s, placed, &style.body, width))
+                }
+                Kind::Math(s) => {
+                    let placed = math.map_or(&[][..], Vec::as_slice);
+                    height_of(math_size(ui, &view, s, placed, &style.body, width)) + style.row * 0.4
+                }
+                Kind::Heading(level, s) if let Some(placed) = math => {
+                    let font = style.heading(*level);
+                    height_of(math_size(ui, &view, s, placed, &font, width)) + style.row * 0.4
+                }
                 Kind::Text(s) if wrap && !s.is_empty() => {
                     let job = text_job(
                         s,
@@ -1776,8 +1817,19 @@ impl Gui {
                 }
                 Kind::PageTitle(_) => style.row * 1.8,
                 Kind::Row { table, row } => {
-                    let lines = view.tables[*table].lines_of(*row);
-                    style.cell_height() + style.row * (lines - 1) as f32
+                    let t = &view.tables[*table];
+                    let height = style.cell_height() + style.row * (t.lines_of(*row) - 1) as f32;
+                    // A row is as tall as its tallest formula
+                    let columns = if t.math.is_empty() { 0 } else { t.widths.len() };
+                    let cells = t.rows.row(*row);
+                    (0..columns)
+                        .filter_map(|c| {
+                            let placed = t.math.get(&(*row, c))?;
+                            let s = cells.get(c)?;
+                            let (font, width) = (&style.body, f32::INFINITY);
+                            Some(math_size(ui, &view, s, placed, font, width).y + 8.0)
+                        })
+                        .fold(height, f32::max)
                 }
                 Kind::Image(i) => {
                     let size = view
@@ -1801,8 +1853,9 @@ impl Gui {
             key: Some(key),
             tops,
             total: y + style.row,
-            content_width,
-            table_width,
+            content_width: content_width.max(formula_width),
+            table_width: table_width.max(formula_width),
+            pane_width: width,
         };
     }
 
@@ -1829,7 +1882,62 @@ impl Gui {
                 visuals.selection.bg_fill,
             );
         }
+        if let Some(placed) = view.math.get(&i)
+            && let Some(s) = view.text_of(item)
+        {
+            let marks: Vec<_> = query
+                .map(|(q, _)| match_ranges(&s, q))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(from, to)| from..to)
+                .collect();
+            let (font, color, width, pad) = match &item.kind {
+                Kind::Heading(level, _) => (
+                    style.heading(*level),
+                    visuals.strong_text_color(),
+                    rect.width(),
+                    style.row * 0.2,
+                ),
+                Kind::Math(_) => (
+                    style.body.clone(),
+                    visuals.text_color(),
+                    self.layout.pane_width,
+                    style.row * 0.2,
+                ),
+                _ if self.wrap_active() => {
+                    (style.body.clone(), visuals.text_color(), rect.width(), 0.0)
+                }
+                _ => (style.body.clone(), visuals.text_color(), f32::INFINITY, 0.0),
+            };
+            let line = math::Line {
+                text: &s,
+                placed,
+                font: &font,
+                color,
+                width,
+                marks: (&marks, mark_bg),
+            };
+            let galley = line.layout(ui, &view.formulas);
+            let mut place = rect.shrink2(vec2(0.0, pad));
+            if matches!(item.kind, Kind::Math(_)) {
+                // Display math is centered in the visible width
+                place.min.x += ((width - galley.size().x) / 2.0).max(0.0);
+            }
+            put_left(ui, place, Label::new(Arc::clone(&galley)).selectable(true));
+            let painter = ui.painter();
+            line.paint(
+                painter,
+                ui,
+                &galley,
+                place.min,
+                &view.formulas,
+                &mut self.outlines,
+            );
+            return;
+        }
         match &item.kind {
+            // Always has a formula, drawn above
+            Kind::Math(_) => {}
             Kind::Text(s) => {
                 let wrap = self.wrap_active();
                 let get = |k: usize| match &view.items.get(k)?.kind {
@@ -1947,7 +2055,7 @@ impl Gui {
 
     #[allow(clippy::too_many_arguments)]
     fn paint_row(
-        &self,
+        &mut self,
         ui: &mut Ui,
         style: &Styles,
         view: &View,
@@ -1989,6 +2097,26 @@ impl Gui {
             let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cw, rect.height()));
             let lines = t.cell_lines(row, c);
             let clip = cell.shrink2(vec2(4.0, 0.0));
+            if let Some(placed) = t.math.get(&(row, c)) {
+                let line = math::Line {
+                    text: cells.get(c).unwrap_or(""),
+                    placed,
+                    font: &style.body,
+                    color: text_color,
+                    width: f32::INFINITY,
+                    marks: (&[], Color32::TRANSPARENT),
+                };
+                let galley = line.layout(ui, &view.formulas);
+                let y = cell.center().y - galley.size().y / 2.0;
+                let pos = pos2(clip.left(), y);
+                let painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
+                painter.galley(pos, Arc::clone(&galley), text_color);
+                let outlines = &mut self.outlines;
+                line.paint(&painter, ui, &galley, pos, &view.formulas, outlines);
+                painter.vline(x, rect.y_range(), stroke);
+                x += cw;
+                continue;
+            }
             if let [text] = lines.as_slice() {
                 if !text.is_empty() {
                     let galley =
@@ -2413,6 +2541,26 @@ impl Styles {
     fn cell_height(&self) -> f32 {
         self.row + 8.0
     }
+}
+
+/// Size of a line with formulas.
+fn math_size(
+    ui: &Ui,
+    view: &View,
+    text: &str,
+    placed: &[math::Placed],
+    font: &FontId,
+    width: f32,
+) -> Vec2 {
+    let line = math::Line {
+        text,
+        placed,
+        font,
+        color: ui.visuals().text_color(),
+        width,
+        marks: (&[], Color32::TRANSPARENT),
+    };
+    line.layout(ui, &view.formulas).size()
 }
 
 /// Place at the top left of `rect` (`Ui::put` centers).

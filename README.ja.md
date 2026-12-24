@@ -62,7 +62,8 @@ wviewer は、すぐに起動し、大きなファイルでも最初の画面を
     40 MB の CSV で最大メモリは 135 MB です（セルごとに文字列を持っていた時は 522 MB）。
   - Excel（.xlsx）は、シート全体のセルの表を作らずに、セルを読みながら表に足します。20 万行で最大 64 MB → 27 MB です。
 - **プログラムの大きさ**: Linux x86-64 の TUI 版（musl）は 10.4 MiB（10,926,048 バイト）のファイル一つです。
-  GUI 版（glibc）は 20.3 MiB（21,322,280 バイト）で、同梱の `libpdfium.so` が 7.9 MiB あります。
+  GUI 版（glibc）は 21.9 MiB（22,951,800 バイト、2026-12-24）で、同梱の `libpdfium.so` が 7.9 MiB あります。
+  数式の表示で 1.5 MiB 増えました（直前は 20.4 MiB）。うち 0.5 MiB はフォントです。TUI 版には入っていません。
   ソースコードの色付けでそれぞれ 0.5 MiB 増えました（直前は 9.9 MiB と 19.8 MiB）。言語の定義が 0.15 MiB、残りが syntect とその正規表現です。
   TUI 版のコードの約 3 分の 1 は PDF の読み込み（pdf_oxide）で、次が Rust の標準ライブラリと画像の読み込みです。
   PDF の読み込みが使うライブラリ（正規表現、フォント、暗号の解除など）はサイズ優先、ほかは速さ優先で最適化し、
@@ -223,7 +224,7 @@ src/
   bookmarks.rs, positions.rs, private.rs   保存する状態。自分だけが読めるように書き、信頼を確かめる
   sanitize.rs      制御文字や見えない文字の代わりの記号。tempdir.rs: 自分だけの一時フォルダ
   desktop.rs       Linux の .desktop の登録
-  gui/             GUI（egui）: view.rs は配置、pdf*.rs は PDF のページ（pdfium）、html.rs と webkit.rs は HTML（WebView）、
+  gui/             GUI（egui）: view.rs は配置、math.rs は数式（RaTeX）、pdf*.rs は PDF のページ（pdfium）、html.rs と webkit.rs は HTML（WebView）、
                    epub_view.rs、bookmarks_view.rs、worker.rs
 assets/            アイコンと TOML の構文定義。syntaxes.packdump は scripts/gen-syntaxes で作る
 scripts/           bench.py（速さとメモリ）、gen-syntaxes、render-icon.js
@@ -305,6 +306,8 @@ wviewer は、Anthropic の生成 AI のコーディングツール [Claude Code
 
 ソースコードの色付けに使う言語の定義は [sublimehq/Packages](https://github.com/sublimehq/Packages) のものです
 （syntect に同梱のもの。「複製・使用・改変・販売・配布を許諾する」という緩いライセンスです）。
+
+GUI 版で数式に使うフォントは [KaTeX](https://github.com/KaTeX/KaTeX) のものです（SIL Open Font License 1.1）。
 
 GUI 版の配布物に同梱している pdfium（[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries)）は、
 それ自身のライセンスに従います（同梱の `LICENSE-pdfium.txt` を見てください）。

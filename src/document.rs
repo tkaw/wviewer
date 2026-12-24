@@ -167,6 +167,24 @@ pub struct Document {
     pub encoding: Option<&'static str>,
     /// Embedded image data (the PNG, JPEG or other file contents as they are)
     pub images: Vec<Vec<u8>>,
+    /// Math formulas in the text of the first page (Markdown), in order. The text itself holds their source
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub math: Vec<MathSpan>,
+}
+
+/// Where a math formula is written in the text. Only the GUI typesets it; everything else
+/// (the TUI, searching, `--dump`) works on the source in the text.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct MathSpan {
+    /// Index into the page's `blocks`
+    pub block: usize,
+    /// Row and column when the block is a table
+    pub cell: Option<(usize, usize)>,
+    /// Bytes of the block's (or cell's) text, with the `$` or `$$` around the formula
+    pub range: std::ops::Range<usize>,
+    /// Display math (`$$...$$`), set larger and on lines of its own
+    pub display: bool,
 }
 
 /// Where one image in the document is shown.
@@ -558,6 +576,7 @@ mod tests {
             }],
             encoding: None,
             images: Vec::new(),
+            math: Vec::new(),
         };
         for text in [
             "一行目\n二行目\n",
@@ -583,6 +602,7 @@ mod tests {
             }],
             encoding: None,
             images: Vec::new(),
+            math: Vec::new(),
         };
         assert_eq!(doc.to_lines(), vec!["# 題名", "", "一行目", "二行目"]);
     }
@@ -599,6 +619,7 @@ mod tests {
             ],
             encoding: None,
             images: Vec::new(),
+            math: Vec::new(),
         };
         assert_eq!(
             doc.to_lines(),
