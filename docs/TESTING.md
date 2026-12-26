@@ -82,10 +82,10 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Source colors | `syntax.rs` (7) | languages by name, extension and first line; states carried across blocks; large files and long lines left plain |
 | Images | `images.rs` (6) | EXIF orientation, rotation, fitting without enlarging, huge and broken images |
 | Search across files | `grep.rs` (3) | case, snippets, extracted text in order |
-| Settings, help, language | `config.rs` (7), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
+| Settings, help, language | `config.rs` (8), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
 | Saved files | `bookmarks.rs` (6), `positions.rs` (2), `private.rs` (3), `tempdir.rs` (1), `preview_cache.rs` (2) | hand-editable bookmarks, bad entries refused, files others can change not used; positions merge and skip broken lines; private writes, read caps; new private temporary folders; cache invalidation |
 | Safe text | `sanitize.rs` (2) | disguises made visible, ordinary text left alone |
-| GUI | `gui/mod.rs` (8), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6) | keys and help follow the config, rotation, pictures never grow; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source |
+| GUI | `gui/mod.rs` (8), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6), `gui/pdf_layout.rs` (6) | keys and help follow the config, rotation, pictures never grow; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source; which PDF pages pair up, sides swapped, positions kept |
 | Desktop entry | `desktop.rs` (2) | `Exec=` quoting, icon and class |
 
 The numbers are the test counts when this document was written;
@@ -170,6 +170,10 @@ release.
       their own and in a table: they are readable in the dark and the light
       theme and at every zoom, sit on the line of the text, and copying the
       line gives the LaTeX source.
+- [ ] **M-27** [GUI-2](SPEC.md#gui-2-pdf-page-view) In the GUI, `D` shows a PDF two pages side by side, `X` swaps them and
+      `C` moves the pairs by one; the page being read stays in view each time,
+      also after zooming. `Space` moves by one pair, and search marks and
+      reopening the file land on the right page.
 
 ### Windows
 

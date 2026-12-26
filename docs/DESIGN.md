@@ -95,7 +95,7 @@ web link); `view.rs` lays out the document; `worker.rs` loads in the
 background. `math.rs` lays out the formulas of a Markdown file on that thread
 (RaTeX) and draws them over room left in the line; the loader only notes
 where they are (`MathSpan`). `pdf.rs` / `pdf_view.rs` draw PDF pages with pdfium, loaded at
-run time. `html.rs` shows HTML in the OS WebView (wry) with scripts off and
+run time; `pdf_layout.rs` decides which pages go side by side and where. `html.rs` shows HTML in the OS WebView (wry) with scripts off and
 network cut, and decides which navigation is allowed; `webkit.rs` loads
 WebKitGTK at run time on Linux; `epub_view.rs` shows EPUB chapters the same
 way from a private temporary folder ([`tempdir.rs`](../src/tempdir.rs)).
@@ -178,6 +178,7 @@ New entries go at the bottom. Old rows are not rewritten; add a row saying what 
 | 2026-12 | The WebView's size and place are set again every time it is shown, after it is shown (not only when the area changes), and the area given to it is cut to what egui shows | On Linux the WebView is a GTK window of its own: showing it again puts back the size GTK last knew, which undid a size set while it was hidden behind the contents list, the help or a dialog. egui cuts off a chapter bar that is too wide for a narrow window, but a native window is not cut off, so the page reached past the edge |
 | 2026-12 | The GUI darkens the whole window (`{` / `}`, `[display] brightness`) by laying black over it: over egui's drawing on the top layer, and over an HTML / EPUB page with a fixed, click-through element that wviewer's own script adds to the page. Not the screen's brightness, not each image's colors, and not in the TUI | One layer darkens text, images, PDF pages and the controls alike at no cost per item. The WebView is a native window above egui, so egui's layer cannot reach it; the page's own scripts stay off, only wviewer's script runs. Changing the screen's brightness needs OS rights and affects other apps. In a terminal the colors and the screen are the terminal's |
 | 2026-12 | Typeset math in Markdown in the GUI with RaTeX (a Rust port of KaTeX, with its fonts), drawn by egui. Not with KaTeX / MathJax in the WebView. The loader keeps the LaTeX source in the text and only notes where the formulas are. Chemistry (`\ce`) is left out | No JavaScript, nothing downloaded, and Markdown keeps working without a WebView. Search, line numbers, `--dump` and the TUI go on using the same text. Drawing glyphs and not pictures keeps formulas sharp at every zoom. `\ce` would add another version of the regex engine. The TUI build contains none of it |
+| 2026-12 | The two-page view (`D`, `X`, `C`) is for PDF pages in the GUI only. The first page stands alone by default, and `X` changes only which side a page is on: `]`, `[` and `Space` follow the reading order, and `←` / `→` keep their meaning (list / document). The state is kept for the session, with startup values in the config file, not per file | Only PDF has pages as pictures here; EPUB, Word and PowerPoint are shown as flowing content. A cover alone gives the pairs of the printed book. Keys that change meaning with the mode would break the keys shared with the terminal. The position file is not changed for a display setting |
 
 ## Keeping this document current
 

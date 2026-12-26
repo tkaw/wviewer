@@ -209,9 +209,12 @@ defaults.
 | `b` / `Shift+B` / `1`…`9` | Folder bookmarks: list / bookmark this folder / go to bookmark 1 to 9 |
 | `]` / `[` | Next / previous page (sheet, slide, chapter) |
 | `W` | Toggle wrapping |
-| `>` / `<` (`Shift+L` / `Shift+H`) | Scroll right / left (wide tables) |
+| `>` / `<` (`Shift+L` / `Shift+H`) | Scroll right / left (wide tables, zoomed PDF pages) |
 | `P` | Toggle PDF page view and rendered HTML view / text view |
-| `+` / `-` / `0` | Zoom in / out / back to the normal size: text, rendered HTML and EPUB; a PDF page fits the width on `0` ([GUI-1](#gui-1-the-window)) |
+| `+` / `-` / `0` | Zoom in / out / back to the normal size: text, rendered HTML and EPUB; PDF pages fit the window on `0` ([GUI-1](#gui-1-the-window)) |
+| `D` | PDF pages: two side by side / one ([GUI-2](#gui-2-pdf-page-view)) |
+| `X` | In the two-page view, swap the left and right pages |
+| `C` | In the two-page view, show the first page alone as a cover / pair it with the second |
 | `{` / `}` | Darken / brighten the whole window ([GUI-1](#gui-1-the-window)) |
 | `r` / `R` | In documents with an image, rotate it 90° clockwise / counterclockwise |
 | `R` / `Ctrl+R` / `F5` | Reload (`Ctrl+R` or `F5` in documents with an image) |
@@ -220,7 +223,7 @@ defaults.
 | `q` / `Ctrl+Q` | Quit |
 | `Esc` | Stop searching / close search results (the GUI does not quit on `Esc`) |
 
-`W`, `P`, `+` / `-` / `0`, `{` / `}`, keys with `Ctrl`, `F3`, `F5` and
+`W`, `P`, `D`, `X`, `C`, `+` / `-` / `0`, `{` / `}`, keys with `Ctrl`, `F3`, `F5` and
 `Shift+Space` are GUI-only and cannot be changed.
 
 ## Formats
@@ -474,7 +477,25 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 - PDF pages are drawn as they look with
   [pdfium](https://pdfium.googlesource.com/pdfium/). `P` switches between
   the page view and the text view; `+` / `-` / `0` zoom in, out and to the
-  width of the window.
+  width of the window. `>` / `<` scroll sideways when zoomed in. Zooming and
+  resizing the window keep the place in the page.
+- `D` (or the "Two pages" button) shows two pages side by side. `0` then
+  fits both pages in the window, height included. While a pair fits in the
+  window, `Space` / `PageDown` and `PageUp` move by one pair; `]` / `[`
+  always do. The status bar shows both page numbers (`2-3/10`).
+- `X` (or `⇄`) swaps the sides: the earlier page goes on the right, for
+  books in vertical Japanese and manga. The keys still follow the reading
+  order: `]` is always forward.
+- `C` (or "Cover") decides the pairs. On (the default), the first page
+  stands alone as a cover, then 2-3, 4-5 and so on; off, 1-2, 3-4 and so
+  on. A page more than 1.5 times as wide as the document's usual page is a
+  spread scanned as one page: it gets a row of its own and the pairs start
+  again after it.
+- These three settings stay when another file is opened, and go back to the
+  config file's `two_pages`, `right_to_left` and `cover_alone` when wviewer
+  restarts ([CFG-2](#cfg-2-settings)). They apply to PDF only: the other
+  formats and the terminal show flowing text or slides' contents, which
+  have no page picture to put side by side.
 - Document search matches are highlighted on the page and `n` / `N` step
   through them. Opening from [FIND-2](#find-2-searching-across-files)
   results jumps to the match on that page.
@@ -599,6 +620,9 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 | `[display] syntax_highlight` | `true` | Color source code ([FMT-4](#fmt-4-source-code-in-color)) |
 | `[display] language` | `"auto"` | On-screen language: `"auto"`, `"en"`, `"ja"` ([SCR-2](#scr-2-language)) |
 | `[display] brightness` | `100` | GUI only: brightness of the window at startup, in % from 20 to 100; values outside are taken as 20 or 100 ([GUI-1](#gui-1-the-window)) |
+| `[display] two_pages` | `false` | GUI only: show PDF pages two side by side at startup ([GUI-2](#gui-2-pdf-page-view)) |
+| `[display] right_to_left` | `false` | GUI only: in the two-page view, the earlier page on the right |
+| `[display] cover_alone` | `true` | GUI only: in the two-page view, the first page alone as a cover |
 | `[colors] border` / `border_focused` | `"dark gray"` / `"cyan"` | Frames; the one of the pane that gets keys |
 | `[colors] directory` | `"blue"` | Folder names in the list |
 | `[colors] selection_fg` / `selection_bg` | `"reverse"` | The selected line (`"reverse"` is reverse video) |

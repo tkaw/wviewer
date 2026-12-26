@@ -45,6 +45,12 @@ pub struct Config {
     pub language: crate::lang::Setting,
     /// Brightness of the GUI window at startup (1.0: normal, 0.2: darkest)
     pub brightness: f32,
+    /// PDF pages in the GUI at startup: two side by side
+    pub two_pages: bool,
+    /// Two pages side by side have the earlier page on the right
+    pub right_to_left: bool,
+    /// Two pages side by side start with the first page alone, as a cover
+    pub cover_alone: bool,
 }
 
 impl Default for Config {
@@ -62,6 +68,9 @@ impl Default for Config {
             syntax_highlight: true,
             language: crate::lang::Setting::Auto,
             brightness: 1.0,
+            two_pages: false,
+            right_to_left: false,
+            cover_alone: true,
         }
     }
 }
@@ -274,6 +283,9 @@ struct RawDisplay {
     syntax_highlight: Option<bool>,
     language: Option<String>,
     brightness: Option<u16>,
+    two_pages: Option<bool>,
+    right_to_left: Option<bool>,
+    cover_alone: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -339,6 +351,15 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     }
     if let Some(v) = d.brightness {
         config.brightness = f32::from(v.clamp(20, 100)) / 100.0;
+    }
+    if let Some(v) = d.two_pages {
+        config.two_pages = v;
+    }
+    if let Some(v) = d.right_to_left {
+        config.right_to_left = v;
+    }
+    if let Some(v) = d.cover_alone {
+        config.cover_alone = v;
     }
     match d.language.as_deref() {
         None | Some("auto") => {}
@@ -748,6 +769,9 @@ mod tests {
         assert_eq!(config.colors.syntax, d.colors.syntax);
         assert_eq!(config.syntax_highlight, d.syntax_highlight);
         assert_eq!(config.brightness, d.brightness);
+        assert_eq!(config.two_pages, d.two_pages);
+        assert_eq!(config.right_to_left, d.right_to_left);
+        assert_eq!(config.cover_alone, d.cover_alone);
         assert_eq!(config.keys.help(), d.keys.help());
         assert_eq!(
             config.keys.bindings.len(),
@@ -763,6 +787,14 @@ mod tests {
                 .unwrap();
             assert_eq!(got, keys, "{action:?}");
         }
+    }
+
+    #[test]
+    fn two_page_view_can_be_set() {
+        let (c, warnings) =
+            parse("[display]\ntwo_pages = true\nright_to_left = true\ncover_alone = false");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(c.two_pages && c.right_to_left && !c.cover_alone);
     }
 
     #[test]

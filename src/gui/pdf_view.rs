@@ -1,4 +1,5 @@
-//! PDF page view in the GUI. Page images drawn by pdfium are stacked vertically.
+//! PDF page view in the GUI. Page images drawn by pdfium are stacked vertically,
+//! one per row or two side by side (`pdf_layout.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -9,11 +10,10 @@ use eframe::egui::{
 
 use super::Gui;
 use super::pdf::{self, Response};
+use super::pdf_layout::{Arrangement, PAGE_GAP, PageLayout, Pairing};
 use crate::lang::pick;
 use crate::loader::Format;
 
-/// Gap between pages.
-const PAGE_GAP: f32 = 12.0;
 /// Pages whose textures are kept even off screen (before and after each).
 const KEEP_PAGES: usize = 4;
 /// Time after a cross-file search result is selected before the next result is read ahead (nothing is read while moving quickly).
@@ -38,9 +38,15 @@ pub(super) struct PdfState {
     /// false for search results covering only some pages
     hits_complete: bool,
     pub current_hit: Option<usize>,
-    /// Top of each page (total height at the end)
-    pub tops: Vec<f32>,
+    /// Which pages go side by side (made again when the arrangement changes)
+    pairing: Option<Pairing>,
+    pub layout: Option<PageLayout>,
     layout_key: Option<(u32, u32)>,
+    /// Vertical position when last drawn
+    shown_top: f32,
+    /// Page and position the view was kept at when the pages were last laid out again. While the reader has not moved,
+    /// this page is kept, so switching back and forth does not drift to the other page of a pair
+    anchor: Option<(usize, f32, f32)>,
     /// When matches arrive, go to the first match on or after this page
     pub hit_after: Option<usize>,
     /// Position when moving to another file (shown from here when coming back)
@@ -60,8 +66,11 @@ impl PdfState {
             hits_query: String::new(),
             hits_complete: false,
             current_hit: None,
-            tops: Vec::new(),
+            pairing: None,
+            layout: None,
             layout_key: None,
+            shown_top: 0.0,
+            anchor: None,
             hit_after: None,
             saved_top: None,
         }
@@ -71,12 +80,17 @@ impl PdfState {
         self.sizes.as_ref().map_or(0, Vec::len)
     }
 
-    /// Page at vertical position `y`.
+    /// Page at vertical position `y` (the earlier one of two side by side).
     pub fn page_at(&self, y: f32) -> usize {
-        self.tops
-            .partition_point(|&t| t <= y + 1.0)
-            .saturating_sub(1)
-            .min(self.page_count().saturating_sub(1))
+        self.pages_at(y).start
+    }
+
+    /// Pages in the row at vertical position `y`.
+    pub fn pages_at(&self, y: f32) -> std::ops::Range<usize> {
+        self.layout
+            .as_ref()
+            .and_then(|l| l.rows.get(l.row_at(y)))
+            .map_or(0..0, |r| r.first..r.first + r.count)
     }
 }
 
@@ -366,25 +380,107 @@ impl Gui {
         self.pdf.as_ref().map_or(0, |p| p.page_at(self.view_top))
     }
 
+    /// To the next (previous) page, or pair of pages.
     pub(super) fn pdf_jump_page(&mut self, forward: bool) {
-        let Some(p) = &self.pdf else {
+        let Some(l) = self.pdf.as_ref().and_then(|p| p.layout.as_ref()) else {
             return;
         };
-        let cur = p.page_at(self.view_top);
+        let cur = l.row_at(self.view_top);
         let target = if forward {
-            (cur + 1).min(p.page_count().saturating_sub(1))
-        } else if p.tops.get(cur).is_some_and(|&t| self.view_top > t + 4.0) {
+            (cur + 1).min(l.rows.len().saturating_sub(1))
+        } else if l.rows.get(cur).is_some_and(|r| self.view_top > r.top + 4.0) {
             cur
         } else {
             cur.saturating_sub(1)
         };
-        if let Some(&t) = p.tops.get(target) {
-            self.scroll_to_y = Some(t);
+        if let Some(r) = l.rows.get(target) {
+            self.scroll_to_y = Some(r.top);
+        }
+    }
+
+    /// Whether two pages are side by side and all of them is seen, so one screen down means the next pair.
+    pub(super) fn pdf_whole_spread(&self) -> bool {
+        self.pdf_active()
+            && self.pdf_pages.two_pages
+            && self
+                .pdf
+                .as_ref()
+                .and_then(|p| p.layout.as_ref())
+                .and_then(|l| l.rows.get(l.row_at(self.view_top)))
+                .is_some_and(|r| r.height <= self.view_height)
+    }
+
+    /// Whether PDF pages are side by side now, so the order and the cover can be changed.
+    fn spread_only(&mut self) -> bool {
+        if self.pdf_pages.two_pages {
+            return true;
+        }
+        self.message = pick(
+            "This works in the two-page view (D)",
+            "見開き表示 (D) の時に使えます",
+        )
+        .to_owned();
+        false
+    }
+
+    /// D: one page per row / two pages side by side.
+    pub(super) fn pdf_toggle_spread(&mut self) {
+        self.pdf_pages.two_pages = !self.pdf_pages.two_pages;
+        self.message.clear();
+    }
+
+    /// X: swap the left and right pages.
+    pub(super) fn pdf_swap_sides(&mut self) {
+        if self.spread_only() {
+            self.pdf_pages.right_to_left = !self.pdf_pages.right_to_left;
+        }
+    }
+
+    /// C: show the first page alone, or paired with the second.
+    pub(super) fn pdf_toggle_cover(&mut self) {
+        if self.spread_only() {
+            self.pdf_pages.cover_alone = !self.pdf_pages.cover_alone;
+        }
+    }
+
+    /// Buttons for the two-page view (right to left: cover, swap, two pages).
+    pub(super) fn pdf_spread_buttons(&mut self, ui: &mut Ui) {
+        if self.pdf_pages.two_pages {
+            if ui
+                .selectable_label(self.pdf_pages.cover_alone, pick("Cover", "表紙"))
+                .on_hover_text(pick(
+                    "Show the first page alone, as a cover. Changes which pages go side by side (C)",
+                    "先頭ページを表紙として1ページだけで表示する。組になるページが1つずれる (C)",
+                ))
+                .clicked()
+            {
+                self.pdf_toggle_cover();
+            }
+            if ui
+                .selectable_label(self.pdf_pages.right_to_left, "⇄")
+                .on_hover_text(pick(
+                    "Swap left and right: the earlier page on the right, for vertical Japanese and manga (X)",
+                    "左右を入れ替える。先のページを右に置く（縦書きの本や漫画など） (X)",
+                ))
+                .clicked()
+            {
+                self.pdf_swap_sides();
+            }
+        }
+        if ui
+            .selectable_label(self.pdf_pages.two_pages, pick("Two pages", "見開き"))
+            .on_hover_text(pick(
+                "Two pages side by side / one page (D)",
+                "2ページを左右に並べる / 1ページずつ (D)",
+            ))
+            .clicked()
+        {
+            self.pdf_toggle_spread();
         }
     }
 
     pub(super) fn pdf_zoom_step(&mut self, larger: bool) {
-        // When fitted to width, start from the current visible zoom
+        // When fitted to the window, start from the current visible zoom
         let current = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
         if let Some(z) = super::next_zoom(&ZOOM_STEPS, current, larger) {
             self.pdf_zoom = Some(z);
@@ -413,39 +509,78 @@ impl Gui {
         }
         // 1 point = 96/72 screen points (close to real size at 100%)
         const PT: f32 = 96.0 / 72.0;
-        let max_w = sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
-        let fit = (avail - 2.0 * PAGE_GAP) / (max_w * PT);
+        let how = self.pdf_pages;
+        if p.pairing.as_ref().is_none_or(|g| g.how() != how) {
+            p.pairing = Some(Pairing::new(&sizes, how));
+            p.layout_key = None;
+        }
+        let pairing = p.pairing.as_ref().unwrap();
+        let mut fit = (avail - 2.0 * PAGE_GAP) / (pairing.extent[0] * PT);
+        if how.two_pages {
+            // An open book is seen whole, not only as wide as the window
+            fit = fit.min((height - PAGE_GAP).max(100.0) / (pairing.extent[1] * PT));
+        }
         self.pdf_fit_zoom = fit;
         let scale = zoom.unwrap_or(fit) * PT;
-        self.pdf_render_width = (max_w * scale * ppp).round() as u32;
+        self.pdf_render_width = (pairing.page_width * scale * ppp).round() as u32;
         let key = (scale.to_bits(), avail.to_bits());
+        let mut start_x = None;
         if p.layout_key != Some(key) {
-            let mut y = PAGE_GAP;
-            p.tops.clear();
-            for s in &sizes {
-                p.tops.push(y);
-                y += s[1] * scale + PAGE_GAP;
+            let new = pairing.place(&sizes, scale, avail);
+            start_x = new.start_x(p.layout.as_ref());
+            // Stay at the same place in the same page when the size or the pairs change
+            if let Some(old) = &p.layout {
+                let y = self.scroll_to_y.unwrap_or(p.shown_top);
+                let (page, frac) = match p.anchor {
+                    Some((page, frac, at)) if (at - y).abs() < 1.0 => (page, frac),
+                    _ => old.position(y),
+                };
+                let y = new.offset(page, frac);
+                let y = y.clamp(0.0, (new.height - height).max(0.0));
+                p.anchor = Some((page, frac, y));
+                self.scroll_to_y = Some(y);
             }
-            p.tops.push(y);
+            p.layout = Some(new);
             p.layout_key = Some(key);
+            // egui springs back to the range of the last frame, which would undo a move past the end of the old layout
+            ui.spacing_mut().scroll.kinetic.rubber_band = false;
         }
-        let total = *p.tops.last().unwrap();
-        let content_w = (max_w * scale + 2.0 * PAGE_GAP).max(avail);
+        let layout = p.layout.as_ref().unwrap();
+        let (total, content_w) = (layout.height, layout.width);
+        let max_y = (total - height).max(0.0);
 
         let mut area = ScrollArea::both()
             .id_salt(("pdf", p.path.clone()))
             .auto_shrink(false);
+        if let Some(x) = self.scroll_to_x.take().or(start_x) {
+            area = area.horizontal_scroll_offset(x.clamp(0.0, (content_w - avail).max(0.0)));
+        }
+        // Scroll so that a match is seen
+        let to_hit = |area: ScrollArea, hit: pdf::Hit| {
+            // Two pages that fit in the window are shown whole, not cut to bring the match up
+            let row = layout.rows[layout.row_of(hit.page)];
+            if how.two_pages && content_w <= avail && row.height <= height {
+                return area.vertical_scroll_offset(layout.offset(hit.page, 0.0).min(max_y));
+            }
+            let [left, top, w, h] = layout.pages[hit.page];
+            let area = area.vertical_scroll_offset((top + hit.rect[1] * h - height * 0.3).max(0.0));
+            if content_w <= avail {
+                return area;
+            }
+            let x = left + hit.rect[0] * w;
+            area.horizontal_scroll_offset(if x > avail * 0.8 {
+                (x - avail * 0.3).min(content_w - avail)
+            } else {
+                0.0
+            })
+        };
         // Where to go: the match, then the item (position in text display), then the vertical position
         let hit_target = std::mem::take(&mut self.pdf_scroll_to_hit)
             .then(|| p.current_hit.map(|i| p.hits[i]))
             .flatten();
         if let Some(hit) = hit_target {
-            let y = p.tops[hit.page] + hit.rect[1] * sizes[hit.page][1] * scale;
-            area = area.vertical_scroll_offset((y - height * 0.3).max(0.0));
-            let x = PAGE_GAP + hit.rect[0] * sizes[hit.page][0] * scale;
-            if x > avail * 0.8 {
-                area = area.horizontal_scroll_offset(x - avail * 0.3);
-            }
+            self.scroll_to_y = None;
+            area = to_hit(area, hit);
         } else if let Some((page, rank)) = self.pdf_jump.take() {
             // Opened from cross-file search results: to the given match on that page
             self.scroll_to_item = None;
@@ -458,67 +593,69 @@ impl Gui {
                 .collect();
             if let Some(&i) = on_page.get(rank).or(on_page.last()) {
                 p.current_hit = Some(i);
-                let hit = p.hits[i];
-                let y = p.tops[page] + hit.rect[1] * sizes[page][1] * scale;
-                area = area.vertical_scroll_offset((y - height * 0.3).max(0.0));
+                area = to_hit(area, p.hits[i]);
             } else {
                 if !self.searched.is_empty() {
                     p.hit_after = Some(page);
                 }
-                area = area.vertical_scroll_offset(p.tops[page] - PAGE_GAP);
+                area = area.vertical_scroll_offset(layout.offset(page, 0.0));
             }
-        } else if let Some(y) = resume_pdf_offset(
-            &mut self.resume,
-            &self.view,
-            self.loading.is_some(),
-            &p.tops,
-        ) {
+        } else if let Some((page, frac)) =
+            resume_page(&mut self.resume, &self.view, self.loading.is_some())
+        {
             // To the earlier reading position
             self.scroll_to_item = None;
             self.scroll_to_y = None;
-            area = area.vertical_scroll_offset(y.clamp(0.0, (total - height).max(0.0)));
+            area = area.vertical_scroll_offset(layout.offset(page, frac).clamp(0.0, max_y));
         } else if let Some(item) = self.scroll_to_item.take() {
+            self.scroll_to_y = None;
             let page = self.view.page_of(item).min(sizes.len() - 1);
             super::trace(|| format!("pdf scroll to page {page}"));
             // If the page has matches, to the first one
             if let Some(i) = p.hits.iter().position(|h| h.page == page) {
                 p.current_hit = Some(i);
-                let hit = p.hits[i];
-                let y = p.tops[page] + hit.rect[1] * sizes[page][1] * scale;
-                area = area.vertical_scroll_offset((y - height * 0.3).max(0.0));
+                area = to_hit(area, p.hits[i]);
             } else {
                 if !self.searched.is_empty() && p.hits_query != self.searched {
                     p.hit_after = Some(page);
                 }
-                area = area.vertical_scroll_offset(p.tops[page] - PAGE_GAP);
+                area = area.vertical_scroll_offset(layout.offset(page, 0.0));
             }
         } else if let Some(y) = self.scroll_to_y.take() {
-            area = area.vertical_scroll_offset(y.clamp(0.0, (total - height).max(0.0)));
+            area = area.vertical_scroll_offset(y.clamp(0.0, max_y));
         }
 
         let renderer = &self.renderer;
         let out = area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(vec2(content_w, total));
             let origin = ui.min_rect().min;
-            let first = p.page_at(viewport.min.y);
-            let mut last = first;
+            let first_row = layout.row_at(viewport.min.y);
+            let last_row = layout.rows[first_row..]
+                .iter()
+                .take_while(|r| r.top <= viewport.max.y)
+                .count()
+                .max(1)
+                + first_row
+                - 1;
+            let first = layout.rows[first_row].first;
+            let last = layout.rows[last_row].first + layout.rows[last_row].count - 1;
             let visuals = ui.visuals().clone();
-            for (page, size) in sizes.iter().enumerate().skip(first) {
-                let top = p.tops[page];
-                if top > viewport.max.y {
-                    break;
-                }
-                last = page;
-                let w = size[0] * scale;
-                let h = size[1] * scale;
-                let x = ((content_w - w) / 2.0).max(PAGE_GAP);
-                let rect = Rect::from_min_size(origin + vec2(x, top), vec2(w, h));
-                let painter = ui.painter();
-                painter.rect_filled(
-                    rect.expand(1.0),
+            let rect_of = |page: usize| {
+                let [x, y, w, h] = layout.pages[page];
+                Rect::from_min_size(origin + vec2(x, y), vec2(w, h))
+            };
+            // Frames first, so the frame of one page does not cover the edge of the page beside it
+            for page in first..=last {
+                ui.painter().rect_filled(
+                    rect_of(page).expand(1.0),
                     0.0,
                     visuals.widgets.noninteractive.bg_stroke.color,
                 );
+            }
+            for page in first..=last {
+                let rect = rect_of(page);
+                let (w, h) = (rect.width(), rect.height());
+                let painter = ui.painter();
                 painter.rect_filled(rect, 0.0, Color32::WHITE);
                 let want = ((w * ppp).round() as u32).max(16);
                 let have = p.textures.get(&page).map(|(tw, _)| *tw);
@@ -568,9 +705,12 @@ impl Gui {
                     }
                 }
             }
-            // Draw the next page ahead too
-            let next = last + 1;
-            if next < sizes.len() && !p.textures.contains_key(&next) {
+            // Draw the next row ahead too
+            let ahead = layout.rows.get(last_row + 1);
+            for next in ahead.map_or(0..0, |r| r.first..r.first + r.count) {
+                if p.textures.contains_key(&next) {
+                    continue;
+                }
                 let want = ((sizes[next][0] * scale * ppp).round() as u32).max(16);
                 if p.pending.insert((next, want)) {
                     renderer.render(p.doc, next, want, false);
@@ -582,6 +722,9 @@ impl Gui {
         });
         self.view_top = out.state.clamped_offset().y;
         self.view_height = out.inner_rect.height();
+        self.view_left = out.state.clamped_offset().x;
+        self.view_width = out.inner_rect.width();
+        p.shown_top = self.view_top;
     }
 
     /// Item at the top in text display now.
@@ -594,36 +737,35 @@ impl Gui {
     }
 }
 
-/// Earlier reading position (vertical). None if it cannot be decided yet.
-fn resume_pdf_offset(
+/// The two-page view as set in the config file, at startup.
+pub(super) fn configured_pages() -> Arrangement {
+    let c = crate::config::get();
+    Arrangement {
+        two_pages: c.two_pages,
+        right_to_left: c.right_to_left,
+        cover_alone: c.cover_alone,
+    }
+}
+
+/// Earlier reading position (page and how far down it). None if it cannot be decided yet.
+fn resume_page(
     resume: &mut Option<crate::positions::Position>,
     view: &super::view::View,
     loading: bool,
-    tops: &[f32],
-) -> Option<f32> {
+) -> Option<(usize, f32)> {
     let r = (*resume)?;
-    let pages = tops.len().checked_sub(1).filter(|&n| n > 0)?;
-    let (page, frac) = match r.page {
-        Some(pf) => pf,
+    let found = match r.page {
+        Some(pf) => Some(pf),
         None if r.line > 0 => {
             // Position remembered in text display: wait until that page has been read
             let reached = view.items.last().is_some_and(|i| i.line >= r.line);
             if !reached && loading {
                 return None;
             }
-            (view.page_of(view.item_at_line(r.line)), 0.0)
+            Some((view.page_of(view.item_at_line(r.line)), 0.0))
         }
-        None => {
-            *resume = None;
-            return None;
-        }
+        None => None,
     };
     *resume = None;
-    let page = page.min(pages - 1);
-    let (top, bottom) = (tops[page], tops[page + 1]);
-    Some(if frac > 0.0 {
-        top + frac * (bottom - top)
-    } else {
-        top - PAGE_GAP
-    })
+    found
 }
