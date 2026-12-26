@@ -8,6 +8,7 @@ mod epub_view;
 mod html;
 mod math;
 mod pdf;
+mod pdf_layout;
 mod pdf_view;
 mod view;
 #[cfg(all(feature = "html", target_os = "linux"))]
@@ -231,9 +232,11 @@ struct Gui {
     pdf: Option<pdf_view::PdfState>,
     /// Whether to show PDFs as page images (false: text only)
     page_mode: bool,
-    /// PDF zoom (None: fit to width)
+    /// One page per row or two side by side, and in which order. Kept while other files are opened; starts from the config file
+    pdf_pages: pdf_layout::Arrangement,
+    /// PDF zoom (None: fit to the window)
     pdf_zoom: Option<f32>,
-    /// Zoom when fitted to width
+    /// Zoom when fitted to the window
     pdf_fit_zoom: f32,
     /// Size of text and rendered HTML / EPUB pages (1.0: normal). Kept while other files are opened
     zoom: f32,
@@ -327,6 +330,7 @@ impl Gui {
             pdfium: None,
             pdf: None,
             page_mode: true,
+            pdf_pages: pdf_view::configured_pages(),
             pdf_zoom: None,
             pdf_fit_zoom: 1.0,
             zoom: 1.0,
@@ -629,12 +633,10 @@ impl Gui {
             let Some(p) = &self.pdf else {
                 return;
             };
-            if p.tops.len() < 2 {
+            let Some(l) = p.layout.as_ref().filter(|l| !l.rows.is_empty()) else {
                 return;
-            }
-            let page = p.page_at(self.view_top);
-            let (top, bottom) = (p.tops[page], p.tops[page + 1]);
-            let frac = ((self.view_top - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+            };
+            let (page, frac) = l.position(self.view_top);
             let line = self
                 .view
                 .page_items
@@ -921,9 +923,13 @@ impl Gui {
             // GUI-only actions (fixed, cannot be changed)
             let page = self.page_height();
             match key {
+                Key::Space if shift && self.pdf_whole_spread() => self.pdf_jump_page(false),
                 Key::Space if shift => self.scroll_body(-page),
                 Key::W => self.wrap = !self.wrap,
                 Key::P => self.page_mode = !self.page_mode,
+                Key::D if !ctrl && self.pdf_active() => self.pdf_toggle_spread(),
+                Key::X if !ctrl && self.pdf_active() => self.pdf_swap_sides(),
+                Key::C if !ctrl && self.pdf_active() => self.pdf_toggle_cover(),
                 // Ctrl with these keys is egui's zoom of the whole window
                 Key::Plus | Key::Equals if !ctrl => self.zoom_step(true),
                 Key::Minus if !ctrl => self.zoom_step(false),
@@ -958,6 +964,9 @@ impl Gui {
             }
             A::Up => self.move_cursor(-1),
             A::Down => self.move_cursor(1),
+            A::PageUp | A::PageDown if self.pdf_whole_spread() => {
+                self.pdf_jump_page(action == A::PageDown)
+            }
             A::PageUp => self.scroll_body(-page),
             A::PageDown => self.scroll_body(page),
             A::Top => self.scroll_body(f32::NEG_INFINITY),
@@ -1019,7 +1028,7 @@ impl Gui {
         }
     }
 
-    /// 0: PDF pages fit the width; text and rendered pages go back to the normal size.
+    /// 0: PDF pages fit the window; text and rendered pages go back to the normal size.
     fn zoom_reset(&mut self) {
         if self.pdf_active() {
             self.pdf_zoom = None;
@@ -1223,15 +1232,26 @@ impl Gui {
                     {
                         self.pdf_zoom_step(true);
                     }
-                    if ui
-                        .selectable_label(
-                            self.pdf_zoom.is_none(),
-                            pick("Fit width", "幅に合わせる"),
+                    let (fit, hint) = if self.pdf_pages.two_pages {
+                        (
+                            pick("Fit", "全体"),
+                            pick(
+                                "Fit both pages in the window (0)",
+                                "見開きの全体をウィンドウに収める (0)",
+                            ),
                         )
-                        .on_hover_text(pick(
-                            "Fit the page width to the window (0)",
-                            "ページの幅をウィンドウに合わせる (0)",
-                        ))
+                    } else {
+                        (
+                            pick("Fit width", "幅に合わせる"),
+                            pick(
+                                "Fit the page width to the window (0)",
+                                "ページの幅をウィンドウに合わせる (0)",
+                            ),
+                        )
+                    };
+                    if ui
+                        .selectable_label(self.pdf_zoom.is_none(), fit)
+                        .on_hover_text(hint)
                         .clicked()
                     {
                         self.pdf_zoom = None;
@@ -1243,6 +1263,7 @@ impl Gui {
                     {
                         self.pdf_zoom_step(false);
                     }
+                    self.pdf_spread_buttons(ui);
                 } else {
                     if self.path.is_some() {
                         self.zoom_buttons(ui);
@@ -1392,8 +1413,16 @@ impl Gui {
             }
             if self.pdf_active() {
                 let pages = self.pdf.as_ref().map_or(0, |p| p.page_count());
-                if pages > 0 {
-                    ui.label(tr!("Page {}/{pages}", "{}/{pages} ページ", self.pdf_top_page() + 1));
+                let shown = self.pdf.as_ref().map(|p| p.pages_at(self.view_top));
+                if let Some(shown) = shown.filter(|_| pages > 0) {
+                    // Two pages side by side as "2-3"
+                    let first = shown.start + 1;
+                    let cur = if shown.len() > 1 {
+                        format!("{first}-{}", shown.end)
+                    } else {
+                        first.to_string()
+                    };
+                    ui.label(tr!("Page {cur}/{pages}", "{cur}/{pages} ページ"));
                 }
                 let zoom = self.pdf_zoom.unwrap_or(self.pdf_fit_zoom);
                 ui.label(format!("{:.0}%", zoom * 100.0));

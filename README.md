@@ -175,7 +175,7 @@ every setting with its default, the files it writes, and the limits. For example
 
 `wviewer --gui` (or `-g`) uses the same loading, search and keys in a window:
 
-- PDF pages are drawn as they look, with zoom ([GUI-2](docs/SPEC.md#gui-2-pdf-page-view)).
+- PDF pages are drawn as they look, with zoom, one by one or two side by side (left and right can be swapped) ([GUI-2](docs/SPEC.md#gui-2-pdf-page-view)).
 - HTML and EPUB are shown as they look, with the browser engine that comes with the OS, but scripts in the page do not run
   and nothing is loaded from the web ([GUI-3](docs/SPEC.md#gui-3-html-view), [GUI-4](docs/SPEC.md#gui-4-epub-view)).
   A web link shows its real address and asks before the browser opens.

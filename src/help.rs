@@ -373,10 +373,31 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
                     ),
                 ),
                 fixed(
+                    "D",
+                    pick(
+                        "PDF pages: two side by side / one",
+                        "PDF のページ: 見開き（2ページを左右に並べる）/ 1ページずつ",
+                    ),
+                ),
+                fixed(
+                    "X",
+                    pick(
+                        "Two pages: swap left and right (vertical Japanese, manga)",
+                        "見開き: 左右を入れ替える（縦書きの本や漫画など）",
+                    ),
+                ),
+                fixed(
+                    "C",
+                    pick(
+                        "Two pages: first page alone as a cover / paired with the second",
+                        "見開き: 先頭ページを表紙として単独で出す / 2ページ目と並べる",
+                    ),
+                ),
+                fixed(
                     "+ - 0",
                     pick(
-                        "Zoom in / zoom out / normal size (text, HTML, EPUB; PDF pages: 0 fits the width)",
-                        "拡大 / 縮小 / 元の大きさ（文字・HTML・EPUB。PDF のページでは 0 で幅に合わせる）",
+                        "Zoom in / zoom out / normal size (text, HTML, EPUB; PDF pages: 0 fits the window)",
+                        "拡大 / 縮小 / 元の大きさ（文字・HTML・EPUB。PDF のページでは 0 でウィンドウに合わせる）",
                     ),
                 ),
                 fixed(

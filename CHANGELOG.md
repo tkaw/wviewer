@@ -35,6 +35,10 @@ The first release.
 - In the GUI: PDF pages as they look (pdfium), HTML and EPUB as they look
   (the system WebView), tables with grid lines, zoom (`+` / `-` / `0` for
   text, HTML, EPUB and PDF pages), text selection and drag and drop.
+- In the GUI, PDF pages two side by side (`D`), with the left and right
+  pages swapped for vertical Japanese and manga (`X`) and the first page
+  alone as a cover or not (`C`). `[display] two_pages`, `right_to_left` and
+  `cover_alone` set how it starts.
 - In the GUI, `{` / `}` darken and brighten the whole window for long
   reading, pages and images included; `[display] brightness` sets the
   level at startup.
