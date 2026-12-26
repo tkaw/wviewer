@@ -17,7 +17,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"], optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
-quick-xml = "0.42"
+quick-xml = "0.43"
 # Math formulas in Markdown (GUI): LaTeX parsing and layout, and the KaTeX fonts. Without mhchem (`\ce`),
 # which would bring one more regex engine. Text in formulas is not trusted: src/gui/math.rs sets the limits
 ratex-katex-fonts = { version = "0.1.16", optional = true }
