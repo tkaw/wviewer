@@ -2745,6 +2745,11 @@ fn lookup_action(
     shift: bool,
 ) -> Option<crate::app::Key> {
     use ratatui::crossterm::event::KeyModifiers;
+    // The key map drops Shift on character keys, so Shift+Space would be found as Space (page down).
+    // It is a fixed key of the GUI (page up)
+    if key == Key::Space && shift && !ctrl && !alt {
+        return None;
+    }
     let code = key_code(key, shift)?;
     let mut mods = KeyModifiers::NONE;
     mods.set(KeyModifiers::CONTROL, ctrl);
@@ -2904,6 +2909,8 @@ mod tests {
         assert_eq!(at(Key::J, false), Some(Action::Down));
         assert_eq!(at(Key::ArrowUp, false), Some(Action::Up));
         assert_eq!(at(Key::Space, false), Some(Action::PageDown));
+        // Shift+Space is not Space: handle_keys pages up with it
+        assert_eq!(at(Key::Space, true), None);
         assert_eq!(at(Key::G, true), Some(Action::Bottom));
         assert_eq!(at(Key::Tab, false), Some(Action::SwitchFocus));
         assert_eq!(at(Key::V, false), Some(Action::ToggleLayout));
