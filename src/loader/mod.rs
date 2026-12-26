@@ -3,7 +3,7 @@
 mod detect;
 mod epub;
 mod limits;
-mod markdown;
+pub(crate) mod markdown;
 mod ooxml;
 mod pdf;
 mod table;
@@ -166,6 +166,7 @@ fn image_file(path: &Path) -> Result<Document, LoadError> {
             limits::MAX_IMAGE_FILE,
             crate::lang::pick("Image", "画像"),
         )?],
+        math: Vec::new(),
     })
 }
 

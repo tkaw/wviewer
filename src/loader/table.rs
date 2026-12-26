@@ -46,6 +46,7 @@ pub fn delimited_from_bytes(bytes: &[u8], delimiter: u8) -> Document {
         }],
         encoding: Some(encoding.name()),
         images: Vec::new(),
+        math: Vec::new(),
     }
 }
 
@@ -157,6 +158,7 @@ fn xlsx_sheets<RS: Read + Seek>(
         pages,
         encoding: None,
         images: Vec::new(),
+        math: Vec::new(),
     })
 }
 
@@ -293,6 +295,7 @@ where
         pages,
         encoding: None,
         images: Vec::new(),
+        math: Vec::new(),
     })
 }
 

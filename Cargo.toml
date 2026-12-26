@@ -18,6 +18,12 @@ pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"], optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.42"
+# Math formulas in Markdown (GUI): LaTeX parsing and layout, and the KaTeX fonts. Without mhchem (`\ce`),
+# which would bring one more regex engine. Text in formulas is not trusted: src/gui/math.rs sets the limits
+ratex-katex-fonts = { version = "0.1.16", optional = true }
+ratex-layout = { version = "0.1.16", default-features = false, optional = true }
+ratex-parser = { version = "0.1.16", default-features = false, optional = true }
+ratex-types = { version = "0.1.16", optional = true }
 ratatui = "0.30"
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -57,7 +63,7 @@ lto = "fat"
 codegen-units = 1
 
 # Dependencies built for size: regex, fonts, crypto and compression used by the PDF reader (pdf_oxide),
-# plus the Markdown and config readers. Only those whose load speed did not change when measured.
+# plus the Markdown, formula and config readers. Only those whose load speed did not change when measured.
 # Building pdf_oxide itself with "s" saves another 0.6 MiB but makes reading a 500-page PDF 6% slower.
 # Tables (calamine, csv), Office/EPUB zip and XML, text encodings, and image decoding and display
 # get slower with "s" (images by 20-30%), so they are not listed here
@@ -87,13 +93,18 @@ chrono.opt-level = "s"
 serde_json.opt-level = "s"
 cfb.opt-level = "s"
 pulldown-cmark.opt-level = "s"
+ratex-font.opt-level = "s"
+ratex-layout.opt-level = "s"
+ratex-lexer.opt-level = "s"
+ratex-parser.opt-level = "s"
+regex-lite.opt-level = "s"
 toml.opt-level = "s"
 toml_parser.opt-level = "s"
 
 [features]
 # GUI (wviewer --gui). Build with --no-default-features to leave it out
 default = ["gui", "html"]
-gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render"]
+gui = ["dep:eframe", "dep:egui_system_font_provider", "dep:pdfium-render", "dep:ratex-katex-fonts", "dep:ratex-layout", "dep:ratex-parser", "dep:ratex-types"]
 # Show HTML in a WebView in the GUI. On Linux, uses WebKitGTK (libwebkit2gtk-4.1-0) at run time if present,
 # and falls back to text otherwise. Build with --no-default-features --features gui to leave it out
 html = ["gui", "dep:wry", "dep:x11-dl", "dep:winit"]

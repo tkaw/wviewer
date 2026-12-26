@@ -73,7 +73,7 @@ cargo deny check                            # 依存関係（cargo-deny が要�
 |---|---|---|
 | TUI の流れ | `app.rs`（9） | 移動とプレビュー、画面の切り替えとスクロールの端、折り返す検索、ページ移動、横断検索からプレビューへ、ブックマークの追加・移動・名前の変更・並べ替え、続きから読む、プレビューのキャッシュ、Shift_JIS |
 | 描画（TUI） | `ui.rs`（10） | 2 画面と 1 画面、横スクロール時の全角文字、ファイルごとの横断検索の結果と下の方の結果、ブックマークの一覧、検索の印の下のソースコードの色、横スクロールする Excel、半ブロックの画像、ヘルプ |
-| 読み込み | `loader/detect.rs`（2）、`text.rs`（5）、`markdown.rs`（2）、`table.rs`（6）、`ooxml.rs`（3）、`pdf.rs`（5）、`epub.rs`（3）、`limits.rs`（2）、`mod.rs`（1） | 中身による判定。UTF-8・BOM・Shift_JIS・EUC-JP・CRLF。Markdown の要素。Shift_JIS の CSV、TSV、Excel の日付と流し読みのシート。Word と PowerPoint の構造。日本語の CID フォントの PDF、手早い最初のページ、取り消し、壊れた PDF。EPUB の章、展開、DRM。ZIP 爆弾。大きなテキストは頭から |
+| 読み込み | `loader/detect.rs`（2）、`text.rs`（5）、`markdown.rs`（5）、`table.rs`（6）、`ooxml.rs`（3）、`pdf.rs`（5）、`epub.rs`（3）、`limits.rs`（2）、`mod.rs`（1） | 中身による判定。UTF-8・BOM・Shift_JIS・EUC-JP・CRLF。Markdown の要素、数式、数式ではない値段。Shift_JIS の CSV、TSV、Excel の日付と流し読みのシート。Word と PowerPoint の構造。日本語の CID フォントの PDF、手早い最初のページ、取り消し、壊れた PDF。EPUB の章、展開、DRM。ZIP 爆弾。大きなテキストは頭から |
 | 文書のモデル | `document.rs`（9）、`width.rs`（5） | 行とページ、表示幅での表の列、セルの中の折り返し、タブ、全角文字と結合文字の切り詰めとそろえ |
 | ソースコードの色 | `syntax.rs`（7） | 名前・拡張子・1 行目での言語の選択。かたまりをまたぐ状態。大きなファイルと長い行は色なし |
 | 画像 | `images.rs`（6） | EXIF の向き、回転、拡大しない合わせ方、巨大な画像と壊れた画像 |
@@ -81,7 +81,7 @@ cargo deny check                            # 依存関係（cargo-deny が要�
 | 設定・ヘルプ・言語 | `config.rs`（7）、`help.rs`（8）、`lang.rs`（2） | 既定の設定ファイルが既定値と一致する。キーの書き方、利用者のキーが既定を置き換える。誤りは既定値へ。ヘルプはどの操作も 1 度ずつ今のキーで出し、英語のヘルプに日本語がない。ロケール |
 | 保存するファイル | `bookmarks.rs`（6）、`positions.rs`（2）、`private.rs`（3）、`tempdir.rs`（1）、`preview_cache.rs`（2） | 手で直せるブックマーク、悪い項目を断る、ほかの人が変えられるファイルを使わない。位置の合わせ込みと壊れた行の読み飛ばし。自分だけが読める書き込み、読む量の上限。新しい自分だけの一時フォルダ。キャッシュの読み直し |
 | 安全な文字 | `sanitize.rs`（2） | 偽装は見えるように、普通の文字はそのまま |
-| GUI | `gui/mod.rs`（8）、`gui/html.rs`（7）、`gui/view.rs`（2） | キーとヘルプが設定に従う、回転、画像を大きくしない。移動は手元のファイルだけ、リンク、URL のエスケープ、X11 / Wayland の選択。行番号が TUI と同じ、検索 |
+| GUI | `gui/mod.rs`（8）、`gui/html.rs`（7）、`gui/view.rs`（3）、`gui/math.rs`（6） | キーとヘルプが設定に従う、回転、画像を大きくしない。移動は手元のファイルだけ、リンク、URL のエスケープ、X11 / Wayland の選択。行番号が TUI と同じ、検索。数式の配置、読めない式は元の文字のまま、コピーは元の文字 |
 | デスクトップの登録 | `desktop.rs`（2） | `Exec=` のクォート、アイコンとクラス |
 
 数はこの文書を書いた時のテストの数です。今の一覧は `cargo test -- --list` で
@@ -110,6 +110,7 @@ cargo deny check                            # 依存関係（cargo-deny が要�
 | ブックマーク: 同じ確認、悪い項目は断る | `bookmarks::tests::untrusted_file_is_not_used`、`rejects_bad_entries`、`reads_hand_edits_and_keeps_tilde` | M-11 |
 | 巨大な設定・状態のファイルは読まない | `private::tests::reads_are_capped` | |
 | 色付けが画面を止めない | `syntax::tests::large_files_and_long_lines_are_left_plain` | |
+| 細工した数式で固まらず、落ちず、文字を隠さない | `gui::math::tests::formulas_that_cannot_be_shown_stay_as_source` | |
 | ブックマークと位置は自分だけのもの | `private::tests::writes_are_private`（Unix）、`positions::tests::positions_round_trip_and_merge` | |
 | サプライチェーン | CI の `deny` ジョブ。Actions を SHA で固定（人がレビューで確かめる） | M-23 |
 
@@ -156,6 +157,9 @@ CI ではテストできないものがあります。WebView、本物の端末�
       HTML と EPUB のページが同じように暗く / 明るくなる。ページをクリックした
       後も、別の章に移った後も同じ。暗くしたまま開いたページは、読み込みが終わると
       暗くなる（Windows、macOS、Linux）。
+- [ ] **M-26** [FMT-6](SPEC.ja.md#fmt-6-markdown-の数式) GUI で、文中・独立した行・表の中に数式のある Markdown が、暗い
+      配色と明るい配色のどちらでも、どの拡大率でも読め、文字の行とそろって
+      いる。行をコピーすると LaTeX の元の文字になる。
 
 ### Windows
 

@@ -40,6 +40,7 @@ fn document(text: Cow<'_, str>, encoding: &'static Encoding) -> Document {
         }],
         encoding: Some(encoding.name()),
         images: Vec::new(),
+        math: Vec::new(),
     }
 }
 

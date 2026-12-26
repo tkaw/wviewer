@@ -77,7 +77,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 |---|---|---|
 | TUI flows | `app.rs` (9) | moving and preview, layout toggle and scroll limits, search with wrap-around, page jumps, search across files then jump into the preview, bookmarks add / go / rename / reorder, resuming a file, the preview cache, Shift_JIS |
 | Drawing (TUI) | `ui.rs` (10) | two and one pane, wide characters when scrolled sideways, grep results by file and far down, the bookmark list, source colors under search marks, Excel with horizontal scroll, images as half blocks, the help overlay |
-| Loading | `loader/detect.rs` (2), `text.rs` (5), `markdown.rs` (2), `table.rs` (6), `ooxml.rs` (3), `pdf.rs` (5), `epub.rs` (3), `limits.rs` (2), `mod.rs` (1) | detection by content; UTF-8 / BOM / Shift_JIS / EUC-JP / CRLF; Markdown elements; CSV in Shift_JIS, TSV, Excel dates and streamed sheets; Word and PowerPoint structure; PDF with Japanese CID fonts, the quick first page, cancelling, a broken PDF; EPUB chapters, extraction, DRM; zip bombs; large text head first |
+| Loading | `loader/detect.rs` (2), `text.rs` (5), `markdown.rs` (5), `table.rs` (6), `ooxml.rs` (3), `pdf.rs` (5), `epub.rs` (3), `limits.rs` (2), `mod.rs` (1) | detection by content; UTF-8 / BOM / Shift_JIS / EUC-JP / CRLF; Markdown elements, formulas, and prices that are not formulas; CSV in Shift_JIS, TSV, Excel dates and streamed sheets; Word and PowerPoint structure; PDF with Japanese CID fonts, the quick first page, cancelling, a broken PDF; EPUB chapters, extraction, DRM; zip bombs; large text head first |
 | Document model | `document.rs` (9), `width.rs` (5) | lines and pages, table columns by display width, wrapping in cells, tabs, truncation and alignment of wide and combining characters |
 | Source colors | `syntax.rs` (7) | languages by name, extension and first line; states carried across blocks; large files and long lines left plain |
 | Images | `images.rs` (6) | EXIF orientation, rotation, fitting without enlarging, huge and broken images |
@@ -85,7 +85,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Settings, help, language | `config.rs` (7), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
 | Saved files | `bookmarks.rs` (6), `positions.rs` (2), `private.rs` (3), `tempdir.rs` (1), `preview_cache.rs` (2) | hand-editable bookmarks, bad entries refused, files others can change not used; positions merge and skip broken lines; private writes, read caps; new private temporary folders; cache invalidation |
 | Safe text | `sanitize.rs` (2) | disguises made visible, ordinary text left alone |
-| GUI | `gui/mod.rs` (8), `gui/html.rs` (7), `gui/view.rs` (2) | keys and help follow the config, rotation, pictures never grow; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find |
+| GUI | `gui/mod.rs` (8), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6) | keys and help follow the config, rotation, pictures never grow; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source |
 | Desktop entry | `desktop.rs` (2) | `Exec=` quoting, icon and class |
 
 The numbers are the test counts when this document was written;
@@ -115,6 +115,7 @@ table; adding a test for it is welcome.
 | Bookmarks: same check, bad entries refused | `bookmarks::tests::untrusted_file_is_not_used`, `rejects_bad_entries`, `reads_hand_edits_and_keeps_tilde` | M-11 |
 | Huge config and state files are not read | `private::tests::reads_are_capped` | |
 | The colorizer never stalls the screen | `syntax::tests::large_files_and_long_lines_are_left_plain` | |
+| A crafted formula does not hang, crash or hide characters | `gui::math::tests::formulas_that_cannot_be_shown_stay_as_source` | |
 | Bookmarks and positions are private | `private::tests::writes_are_private` (Unix); `positions::tests::positions_round_trip_and_merge` | |
 | Supply chain | CI `deny` job; Actions pinned to SHAs (reviewed by hand) | M-23 |
 
@@ -165,6 +166,10 @@ release.
       an image, a PDF page and an HTML and an EPUB page alike, also after
       clicking the page and after moving to another chapter; a page opened
       while dimmed is dimmed once it has loaded (Windows, macOS, Linux).
+- [ ] **M-26** [FMT-6](SPEC.md#fmt-6-math-in-markdown) In the GUI, a Markdown file with formulas in a line, on lines of
+      their own and in a table: they are readable in the dark and the light
+      theme and at every zoom, sit on the line of the text, and copying the
+      line gives the LaTeX source.
 
 ### Windows
 

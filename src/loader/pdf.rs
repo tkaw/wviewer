@@ -54,6 +54,7 @@ fn extract(bytes: Vec<u8>, progress: Progress) -> Result<Document, LoadError> {
         pages,
         encoding: None,
         images: Vec::new(),
+        math: Vec::new(),
     })
 }
 
