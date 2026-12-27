@@ -37,6 +37,7 @@ built and why is in [DESIGN.md](DESIGN.md); how it is tested is in
   - [NAV-1 File list and preview](#nav-1-file-list-and-preview)
   - [NAV-2 Folder bookmarks](#nav-2-folder-bookmarks)
   - [NAV-3 Resuming where you left off](#nav-3-resuming-where-you-left-off)
+  - [NAV-4 Recently viewed files](#nav-4-recently-viewed-files)
 - [Searching](#searching)
   - [FIND-1 Searching in a document](#find-1-searching-in-a-document)
   - [FIND-2 Searching across files](#find-2-searching-across-files)
@@ -179,6 +180,7 @@ given to another action is taken away from the action that had it.
 | `scroll_right` / `scroll_left` | `>` `L` / `<` `H` | Scroll horizontally |
 | `image_protocol` | `i` | Switch the image protocol (Kitty → Sixel → iTerm2 → character blocks) ([FMT-3](#fmt-3-images)) |
 | `rotate_right` / `rotate_left` | `r` / `R` | Rotate the image 90° clockwise / counterclockwise |
+| `recent` | `o` | List of recently viewed files ([NAV-4](#nav-4-recently-viewed-files)) |
 | `bookmarks` | `b` | List of folder bookmarks ([NAV-2](#nav-2-folder-bookmarks)) |
 | `add_bookmark` | `B` | Bookmark the current folder |
 | `bookmark_1` … `bookmark_9` | `1` … `9` | Go to bookmark 1 to 9 |
@@ -206,6 +208,7 @@ defaults.
 | `Ctrl+F` / `/` | Search in the document (`Enter` for next, `Shift+Enter` for previous) |
 | `n` / `N`, `F3` / `Shift+F3` | Next / previous match |
 | `Ctrl+Shift+F` / `F` | Search across files in the folder |
+| `o` | List of recently viewed files (the "Recent" tab) |
 | `b` / `Shift+B` / `1`…`9` | Folder bookmarks: list / bookmark this folder / go to bookmark 1 to 9 |
 | `]` / `[` | Next / previous page (sheet, slide, chapter) |
 | `W` | Toggle wrapping |
@@ -404,6 +407,37 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 - Up to the 1,000 most recently read files are kept in `positions.tsv`
   ([CFG-3](#cfg-3-files-wviewer-reads-and-writes)).
   `remember_position = false` turns this off.
+
+### NAV-4 Recently viewed files
+
+Go back to a file you read, wherever it is (TUI and GUI).
+
+- A file is listed once it has been shown for 10 seconds without a break.
+  Files only passed on the way through a folder, and files that cannot be
+  shown, are not. The time starts again when another file is shown.
+  `recent_seconds` changes the time ([CFG-2](#cfg-2-settings)).
+- `o` opens the list in place of the file list, most recently viewed first,
+  with the folder of each file. The selection starts on the file viewed
+  before the one shown now, so `o` and `Enter` go back to it.
+- In the list, typing narrows it (by name or path); `↑` / `↓` and `Enter`
+  open a file, with its folder in the file list and the keys in the
+  document. It opens where it was left ([NAV-3](#nav-3-resuming-where-you-left-off)).
+  Other keys:
+
+  | Key | Action |
+  | --- | --- |
+  | `Delete` | Remove the file from the list (the file itself is not touched) |
+  | `Esc` | Close |
+
+- A file that cannot be found (deleted, moved, or on a drive that is not
+  connected) stays in the list, dimmed and marked "not found".
+- In the GUI the list is the "Recent" tab of the left panel, with buttons
+  for the same actions; a double-click opens a file. Files inside an EPUB
+  are not listed on their own.
+- Up to 100 files are kept in `recent.txt`
+  ([CFG-3](#cfg-3-files-wviewer-reads-and-writes)). Delete that file to
+  clear the list, also while wviewer runs. `recent_seconds = 0` turns the
+  list off: nothing is recorded, and a list kept earlier is left as it is.
 
 ## Searching
 
@@ -619,6 +653,7 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
 | `[display] ambiguous_wide` | `false` | Draw lines and frames in ASCII for terminals that show ambiguous-width characters as double width ([SCR-4](#scr-4-display-width-of-cjk-text)) |
 | `[display] image` | `"auto"` | Image protocol: `"auto"`, `"kitty"`, `"sixel"`, `"iterm2"`, `"blocks"`, `"off"` ([FMT-3](#fmt-3-images)) |
 | `[display] remember_position` | `true` | Remember and restore the position in each file ([NAV-3](#nav-3-resuming-where-you-left-off)) |
+| `[display] recent_seconds` | `10` | List a file among the recent files once it has been shown for this many seconds, up to 3600; `0` keeps no history ([NAV-4](#nav-4-recently-viewed-files)) |
 | `[display] syntax_highlight` | `true` | Color source code ([FMT-4](#fmt-4-source-code-in-color)) |
 | `[display] language` | `"auto"` | On-screen language: `"auto"`, `"en"`, `"ja"` ([SCR-2](#scr-2-language)) |
 | `[display] brightness` | `100` | GUI only: brightness of the window at startup, in % from 20 to 100; values outside are taken as 20 or 100 ([GUI-1](#gui-1-the-window)) |
@@ -643,14 +678,15 @@ Colors are names such as `"red"`, `"light blue"` and `"dark gray"`,
 | Config | `~/.config/wviewer/config.toml` / `%APPDATA%\wviewer\config.toml` | Read only ([CFG-1](#cfg-1-how-the-config-file-is-read)) |
 | Bookmarks | `bookmarks.toml` next to the default config file (`WVIEWER_BOOKMARKS` sets another path; `WVIEWER_CONFIG` does not move it) | [NAV-2](#nav-2-folder-bookmarks) |
 | Positions | `~/.local/state/wviewer/positions.tsv` (under `$XDG_STATE_HOME` if set) / `%LOCALAPPDATA%\wviewer\positions.tsv` (`WVIEWER_POSITIONS` sets another path) | [NAV-3](#nav-3-resuming-where-you-left-off) |
+| Recent files | `recent.txt` next to `positions.tsv` (`WVIEWER_RECENT` sets another path) | [NAV-4](#nav-4-recently-viewed-files) |
 | EPUB for the GUI | a new folder with a random name in the system temporary folder | Removed when you are done with the book ([GUI-4](#gui-4-epub-view)) |
 | Desktop entry | see [GUI-5](#gui-5-icon-on-linux) | Only with `--install-desktop` |
 
-- The bookmarks and positions are lists of where your documents are, so
-  they are written for you alone (file 0600 and newly made folders 0700 on
+- The bookmarks, positions and recent files are lists of where your
+  documents are, so they are written for you alone (file 0600 and newly made folders 0700 on
   Unix), under another name and then renamed, so no half-written file is
   left.
-- The bookmarks get the same ownership check and 1 MiB cap as the config
+- The bookmarks and recent files get the same ownership check and 1 MiB cap as the config
   file; while the check fails they are neither read nor saved, and the
   status line says why.
 
@@ -661,6 +697,7 @@ Colors are names such as `"red"`, `"light blue"` and `"dark gray"`,
 | `WVIEWER_CONFIG` | Path of the config file |
 | `WVIEWER_BOOKMARKS` | Path of the bookmarks file |
 | `WVIEWER_POSITIONS` | Path of the positions file |
+| `WVIEWER_RECENT` | Path of the recent files list |
 | `WVIEWER_IMAGE` | Image protocol: `kitty`, `sixel`, `iterm2`, `blocks` (wins over `image`) |
 | `WVIEWER_PDFIUM` | Where pdfium is (the file or its folder) ([GUI-2](#gui-2-pdf-page-view)) |
 | `WVIEWER_WAYLAND` | `1`: keep the GUI on Wayland instead of XWayland; HTML is shown as text ([GUI-3](#gui-3-html-view)) |
@@ -680,9 +717,10 @@ Colors are names such as `"red"`, `"light blue"` and `"dark gray"`,
 | Source code colors | Files up to 2 MiB, lines up to 10,000 bytes; a 64-line block that took over 0.1 s stays plain | The screen never waits for the colorizer |
 | GUI wrapping | Documents up to 20,000 lines | Speed |
 | Search across files | 10,000 matches | Speed and memory |
-| Config and bookmark files | 1 MiB | A huge file must not stall startup |
+| Config, bookmark and recent files | 1 MiB | A huge file must not stall startup |
 | Bookmarks | 1,000 entries, names up to 100 characters | |
 | Positions remembered | 1,000 files | |
+| Recent files | 100 files | A list to choose from stays short |
 
 ## Keeping this document current
 

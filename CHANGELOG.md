@@ -10,6 +10,13 @@ first release.
 
 ## Unreleased
 
+### Features
+
+- Recently viewed files: `o` lists them (the "Recent" tab in the GUI), and
+  `Enter` opens one where you left it. A file is listed once it has been
+  shown for 10 seconds; `recent_seconds` changes the time, and `0` keeps no
+  history. The list is private to you.
+
 ### Fixes
 
 - In the GUI, the frame that marks where keys go is no longer drawn across

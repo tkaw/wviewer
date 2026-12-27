@@ -150,6 +150,7 @@ wviewer --print-config > ~/.config/wviewer/config.toml
 | `]` / `[` | 次 / 前のページ（シート、スライド、章）へ |
 | `>` / `<` | 横スクロール |
 | `i`、`r` / `R` | 画像の表示方式の切り替え、画像を回す |
+| `o` | 最近見たファイルの一覧 |
 | `b` / `B` / `1`〜`9` | フォルダのブックマーク: 一覧 / いまのフォルダを加える / 1〜9 番目へ移る（[wfiler](https://github.com/tkaw/wfiler) と同じ） |
 | `?` / `F1` | すべてのキーを出す |
 | `q` / `Esc` | 終了 |
@@ -162,7 +163,7 @@ wviewer が何をするかは **[仕様書](docs/SPEC.ja.md)** に詳しく書�
 - [キー](docs/SPEC.ja.md#キー): [TUI](docs/SPEC.ja.md#key-2-tui-のキー)、[GUI](docs/SPEC.ja.md#key-3-gui-のキー)、[キーの変え方](docs/SPEC.ja.md#key-1-キーの書き方と変え方)
 - [形式](docs/SPEC.ja.md#形式): [見分け方](docs/SPEC.ja.md#fmt-1-形式とその見分け方)、
   [画像](docs/SPEC.ja.md#fmt-3-画像)、[ソースコードの色付け](docs/SPEC.ja.md#fmt-4-ソースコードの色付け)、[大きなファイル](docs/SPEC.ja.md#fmt-5-大きなファイル)
-- [フォルダのブックマーク](docs/SPEC.ja.md#nav-2-フォルダのブックマーク)、[続きから読む](docs/SPEC.ja.md#nav-3-続きから読む)
+- [フォルダのブックマーク](docs/SPEC.ja.md#nav-2-フォルダのブックマーク)、[続きから読む](docs/SPEC.ja.md#nav-3-続きから読む)、[最近見たファイル](docs/SPEC.ja.md#nav-4-最近見たファイル)
 - [文書内の検索](docs/SPEC.ja.md#find-1-文書内の検索)と[横断検索](docs/SPEC.ja.md#find-2-横断検索)
 - [日本語の表示幅](docs/SPEC.ja.md#scr-4-日本語の表示幅)、[言語](docs/SPEC.ja.md#scr-2-言語)
 - [名前と本文の安全な表示](docs/SPEC.ja.md#safe-1-名前と本文を安全に表示する)、[Web へのリンク](docs/SPEC.ja.md#safe-2-web-へのリンク)
@@ -204,7 +205,7 @@ bookmarks = "m"
 
 書き間違いは起動時にステータス行で知らせます。ほかの利用者が書き換えられる設定ファイルと、1 MiB を超えるものは使わず、
 既定値で動いて理由を出します。
-すべての設定と既定値は [CFG-2](docs/SPEC.ja.md#cfg-2-設定項目)、wviewer が書き込むファイル（ブックマーク、読んだ位置）は
+すべての設定と既定値は [CFG-2](docs/SPEC.ja.md#cfg-2-設定項目)、wviewer が書き込むファイル（ブックマーク、読んだ位置、最近見たファイル）は
 [CFG-3](docs/SPEC.ja.md#cfg-3-wviewer-が読み書きするファイル) にあります。
 
 ## 構成
@@ -221,11 +222,11 @@ src/
   grep.rs          横断検索（TUI、GUI、--grep）
   config.rs        設定ファイルとキーの割り当て（default_config.toml が既定値で --print-config の中身）
   help.rs          ヘルプ画面。lang.rs: 英語か日本語か
-  bookmarks.rs, positions.rs, private.rs   保存する状態。自分だけが読めるように書き、信頼を確かめる
+  bookmarks.rs, positions.rs, recent.rs, private.rs   保存する状態。自分だけが読めるように書き、信頼を確かめる
   sanitize.rs      制御文字や見えない文字の代わりの記号。tempdir.rs: 自分だけの一時フォルダ
   desktop.rs       Linux の .desktop の登録
   gui/             GUI（egui）: view.rs は配置、math.rs は数式（RaTeX）、pdf*.rs は PDF のページ（pdfium）、html.rs と webkit.rs は HTML（WebView）、
-                   epub_view.rs、bookmarks_view.rs、worker.rs
+                   epub_view.rs、bookmarks_view.rs、recent_view.rs、worker.rs
 assets/            アイコンと TOML の構文定義。syntaxes.packdump は scripts/gen-syntaxes で作る
 scripts/           bench.py（速さとメモリ）、gen-syntaxes、render-icon.js
 tests/fixtures/    テスト用のファイルと、それを作ったスクリプト

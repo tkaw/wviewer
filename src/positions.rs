@@ -120,18 +120,7 @@ fn apply(entries: &mut Vec<(PathBuf, Position)>, key: &Path, pos: Option<Positio
 
 /// Default save location.
 fn file_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("WVIEWER_POSITIONS").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-    }?;
-    Some(base.join("wviewer").join("positions.tsv"))
+    crate::private::state_path("WVIEWER_POSITIONS", "positions.tsv")
 }
 
 /// Each line is "line, page, position in page, HTML scroll amount, path" separated by tabs.

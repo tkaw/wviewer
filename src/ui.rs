@@ -37,6 +37,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 .areas(main);
         if app.bookmark_list.is_some() {
             draw_bookmarks(frame, app, left);
+        } else if app.recent_list.is_some() {
+            draw_recent(frame, app, left);
         } else if app.grep.active {
             draw_results(frame, app, left);
         } else {
@@ -45,6 +47,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_preview(frame, app, right);
     } else if app.bookmark_list.is_some() {
         draw_bookmarks(frame, app, main);
+    } else if app.recent_list.is_some() {
+        draw_recent(frame, app, main);
     } else if app.focus == Focus::Results {
         draw_results(frame, app, main);
     } else {
@@ -53,24 +57,33 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let info = app.status_text();
     let help = cfg.keys.help();
-    let text =
-        if app.search.input.is_some() || app.grep.input.is_some() || app.bookmark_name.is_some() {
-            format!(" {info}")
-        } else if app.bookmark_list.is_some() {
-            let hint = pick(
+    let text = if app.search.input.is_some()
+        || app.grep.input.is_some()
+        || app.bookmark_name.is_some()
+    {
+        format!(" {info}")
+    } else if app.bookmark_list.is_some() || app.recent_list.is_some() {
+        let hint = if app.bookmark_list.is_some() {
+            pick(
                 "Enter:go Ins:add F2:rename Del:remove C-↑/C-↓:reorder type:filter Esc:close",
                 "Enter:移動 Ins:追加 F2:名前 Del:外す C-↑/C-↓:並べ替え 文字:絞り込み Esc:閉じる",
-            );
-            if info.is_empty() {
-                format!(" {hint}")
-            } else {
-                format!(" {info} {} {hint}", cfg.glyphs().vbar)
-            }
-        } else if info.is_empty() {
-            format!(" {help}")
+            )
         } else {
-            format!(" {info} {} {help}", cfg.glyphs().vbar)
+            pick(
+                "Enter:open Del:remove type:filter Esc:close",
+                "Enter:開く Del:外す 文字:絞り込み Esc:閉じる",
+            )
         };
+        if info.is_empty() {
+            format!(" {hint}")
+        } else {
+            format!(" {info} {} {hint}", cfg.glyphs().vbar)
+        }
+    } else if info.is_empty() {
+        format!(" {help}")
+    } else {
+        format!(" {info} {} {help}", cfg.glyphs().vbar)
+    };
     frame.render_widget(
         Paragraph::new(width::sanitize(&text, 1)).style(
             Style::default()
@@ -402,6 +415,68 @@ fn draw_bookmarks(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list_widget, area, &mut state);
 }
 
+/// List of recent files, most recently viewed first: the name, then the folder dimmed.
+/// Files that were not there when the list was opened are dimmed and marked "(not found)".
+fn draw_recent(frame: &mut Frame, app: &App, area: Rect) {
+    let colors = &config::get().colors;
+    let Some(list) = &app.recent_list else {
+        return;
+    };
+    let title = if list.filter.is_empty() {
+        pick("Recent files", "最近見たファイル").to_owned()
+    } else {
+        tr!(
+            "Recent files filter: {}",
+            "最近見たファイル 絞り込み: {}",
+            list.filter
+        )
+    };
+    let block = pane_block(title, true);
+    let height = (block.inner(area).height as usize).max(1);
+    let matches = list.matches();
+    if matches.is_empty() {
+        let text = if list.items.is_empty() {
+            tr!(
+                "No recent files (listed after {} seconds)",
+                "まだありません（{} 秒以上見ると載ります）",
+                config::get().recent_seconds
+            )
+        } else {
+            pick("No matches", "一致するものはありません").to_owned()
+        };
+        frame.render_widget(List::new(vec![ListItem::new(text)]).block(block), area);
+        return;
+    }
+    let selected = list.selected.min(matches.len() - 1);
+    let top = (selected + 1).saturating_sub(height);
+    let dim = Style::default().fg(Color::DarkGray);
+    let items: Vec<ListItem> = matches
+        .iter()
+        .skip(top)
+        .take(height)
+        .map(|f| {
+            let name = width::sanitize(&f.name(), 1);
+            let mut spans = Vec::new();
+            if f.missing {
+                spans.push(Span::styled(name, dim));
+                spans.push(Span::styled(pick("(not found)", "（見つかりません）"), dim));
+            } else {
+                spans.push(Span::raw(name));
+            }
+            spans.push(Span::styled(
+                format!("  {}", width::sanitize(&f.folder(), 1)),
+                dim,
+            ));
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+    let widget = List::new(items)
+        .block(block)
+        .highlight_style(selection_style(colors));
+    let mut state = ListState::default().with_selected(Some(selected - top));
+    frame.render_stateful_widget(widget, area, &mut state);
+}
+
 fn selection_style(colors: &config::Colors) -> Style {
     match (colors.selection_fg, colors.selection_bg) {
         (None, None) => Style::default().add_modifier(Modifier::REVERSED),
@@ -678,6 +753,36 @@ mod tests {
         assert!(screen.contains("（見つかりません）"), "{screen}");
         assert!(screen.contains("Enter:移動"), "{screen}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_recent_files_with_folders() {
+        let dir = crate::tempdir::create("wviewer-test").unwrap();
+        let dir = dir.canonicalize().unwrap();
+        for name in ["a.txt", "資料\u{202e}.txt", "gone.txt"] {
+            std::fs::write(dir.join(name), "x\n").unwrap();
+        }
+        let mut app = App::new(&dir).unwrap();
+        app.dual = false;
+        app.on_key(Key::Recent, 8);
+        let screen = render(&mut app, 100, 8);
+        assert!(screen.contains("10 秒以上見ると載ります"), "{screen}");
+
+        app.recent = crate::recent::Recent::at(None, Some(std::time::Duration::ZERO));
+        for name in ["a.txt", "資料\u{202e}.txt", "gone.txt"] {
+            app.recent.watch(Some(&dir.join(name)));
+            app.recent.note();
+        }
+        std::fs::remove_file(dir.join("gone.txt")).unwrap();
+        app.on_key(Key::Recent, 8);
+        let screen = render(&mut app, 100, 8);
+        let rows: Vec<&str> = screen.lines().collect();
+        assert!(rows[1].contains("gone.txt（見つかりません）"), "{screen}");
+        assert!(rows[2].contains("資料"), "{screen}");
+        assert!(!screen.contains('\u{202e}'), "{screen}");
+        assert!(rows[3].contains("a.txt") && rows[3].contains("wviewer-test"));
+        assert!(screen.contains("Enter:開く"), "{screen}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::loader::Format;
 use crate::loading::{Loaded, Loader, Update};
 use crate::positions::{Position, Positions};
 use crate::preview_cache::{Preview, PreviewCache};
+use crate::recent::{Recent, RecentList};
 use crate::syntax::Highlighter;
 
 /// How long to wait for loading to finish after a file is selected. Files that load faster
@@ -102,6 +103,10 @@ pub struct App {
     pub bookmark_list: Option<BookmarkList>,
     /// Bookmark name being typed
     pub bookmark_name: Option<BookmarkName>,
+    /// Recently viewed files
+    pub recent: Recent,
+    /// Open list of recent files (shown in place of the file list)
+    pub recent_list: Option<RecentList>,
 }
 
 /// State of the bookmark list.
@@ -122,7 +127,7 @@ pub struct BookmarkName {
     pub rename: bool,
 }
 
-/// Keys while the bookmark list is open.
+/// Keys while the bookmark list or the list of recent files is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BookmarkInput {
     /// Filter text
@@ -196,6 +201,8 @@ impl App {
             bookmarks: Bookmarks::load_default(),
             bookmark_list: None,
             bookmark_name: None,
+            recent: Recent::load_default(),
+            recent_list: None,
         };
         app.read_dir()?;
         if let Some(file) = file {
@@ -264,6 +271,8 @@ impl App {
     /// Load `path` into the preview. None clears the preview.
     fn open_preview(&mut self, path: Option<PathBuf>) {
         self.remember_position();
+        self.note_recent();
+        self.recent.watch(path.as_deref());
         self.stash_preview();
         self.jump_line = None;
         self.resume = path
@@ -361,6 +370,7 @@ impl App {
             self.loader.request(path);
         }
         let mut changed = self.wait_loading(Duration::ZERO);
+        self.note_recent();
         // What was shown uncolored can now be colored
         if let Some(h) = &mut self.syntax
             && h.ready()
@@ -421,6 +431,7 @@ impl App {
                             self.start_syntax();
                         }
                         Err(e) => {
+                            self.recent.watch(None);
                             self.syntax = None;
                             self.preview_lines = vec![e].into();
                         }
@@ -502,6 +513,123 @@ impl App {
     pub fn on_exit(&mut self) {
         self.remember_position();
         self.positions.save();
+        self.note_recent();
+    }
+
+    /// Add the file shown to the recent files if it has been shown long enough (not before anything of it was read).
+    fn note_recent(&mut self) {
+        if self.format.is_some() {
+            self.recent.note();
+        }
+    }
+
+    /// How long until the file shown is due for the recent files. None if there is nothing to wait for.
+    pub fn recent_wait(&self) -> Option<Duration> {
+        self.format.and_then(|_| self.recent.wait())
+    }
+
+    /// Open the list of recent files.
+    fn open_recent_list(&mut self) {
+        if !self.recent.enabled() {
+            self.message = pick(
+                "Recent files are off (recent_seconds in the config file)",
+                "最近見たファイルは記録しない設定です（設定ファイルの recent_seconds）",
+            )
+            .to_owned();
+            return;
+        }
+        let (list, problem) = self.recent.list(self.preview_path.as_deref());
+        if let Some(p) = problem {
+            self.message = p;
+        }
+        self.recent_list = Some(list);
+    }
+
+    /// Handle a key that arrived while the list of recent files is open. `height` is the number of rows in the list.
+    pub fn on_recent_input(&mut self, input: BookmarkInput, height: usize) {
+        let Some(list) = self.recent_list.as_mut() else {
+            return;
+        };
+        let page = height.max(1) as isize;
+        match input {
+            BookmarkInput::Char(c) => {
+                list.filter.push(c);
+                list.selected = 0;
+            }
+            BookmarkInput::Backspace => {
+                list.filter.pop();
+                list.selected = 0;
+            }
+            BookmarkInput::Up => list.step(-1),
+            BookmarkInput::Down => list.step(1),
+            BookmarkInput::PageUp => list.step(-page),
+            BookmarkInput::PageDown => list.step(page),
+            BookmarkInput::Top => list.step(isize::MIN),
+            BookmarkInput::Bottom => list.step(isize::MAX),
+            BookmarkInput::Close => self.recent_list = None,
+            BookmarkInput::Go => {
+                if let Some(path) = list.chosen() {
+                    self.recent_list = None;
+                    self.open_recent(&path);
+                }
+            }
+            BookmarkInput::Remove => {
+                if let Some(path) = list.chosen() {
+                    self.message = match self.recent.remove(&path) {
+                        Ok(()) => {
+                            list.items.retain(|f| f.path != path);
+                            tr!(
+                                "Removed from the recent files: {}",
+                                "最近見たファイルから外しました: {}",
+                                path.display()
+                            )
+                        }
+                        Err(e) => tr!(
+                            "Cannot save the recent files: {e}",
+                            "最近見たファイルを保存できません: {e}"
+                        ),
+                    };
+                }
+            }
+            // For bookmarks only
+            BookmarkInput::MoveUp
+            | BookmarkInput::MoveDown
+            | BookmarkInput::Add
+            | BookmarkInput::Rename => {}
+        }
+    }
+
+    /// Open a file from the list: show its folder with the file selected, and move to the preview.
+    fn open_recent(&mut self, path: &Path) {
+        let Some(dir) = path.parent().filter(|_| path.is_file()) else {
+            self.message = tr!("Not found: {}", "見つかりません: {}", path.display());
+            return;
+        };
+        let old = std::mem::replace(&mut self.dir, dir.to_path_buf());
+        if let Err(e) = self.read_dir() {
+            self.message = tr!("Cannot open: {e}", "開けません: {e}");
+            self.dir = old;
+            return;
+        }
+        self.selected = match self.entries.iter().position(|e| e.path == path) {
+            Some(i) => i,
+            // A hidden file is not listed, but was viewed and can be opened again
+            None => {
+                self.entries.push(Entry {
+                    name: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    path: path.to_path_buf(),
+                    is_dir: false,
+                });
+                self.entries.len() - 1
+            }
+        };
+        self.grep.active = false;
+        self.focus = Focus::Preview;
+        self.update_preview();
     }
 
     /// Show the match selected in the cross-file search results in the preview.
@@ -1114,6 +1242,7 @@ impl App {
             Key::CycleImageProtocol => self.images.cycle_protocol(),
             Key::RotateRight => self.images.rotate(Turn::Right),
             Key::RotateLeft => self.images.rotate(Turn::Left),
+            Key::Recent => self.open_recent_list(),
             Key::Bookmarks => self.open_bookmarks(),
             Key::AddBookmark => self.start_bookmark_name(self.dir.clone(), false),
             Key::GoBookmark(n) => match self.bookmarks.nth(n as usize) {
@@ -1170,6 +1299,8 @@ pub enum Key {
     RotateLeft,
     /// Open the key help
     Help,
+    /// List of recently viewed files
+    Recent,
     /// List of bookmarks
     Bookmarks,
     /// Bookmark the current folder
@@ -1252,6 +1383,62 @@ mod tests {
         std::fs::write(dir.join("b.pdf"), b"\x7fELF\x00").unwrap();
         let app = App::new(&dir).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn recent_files_are_listed_and_opened_again() {
+        let (dir, mut app) = setup("recent");
+        let dir = dir.canonicalize().unwrap();
+        std::fs::write(dir.join("sub").join(".note.txt"), "hidden\n").unwrap();
+        app.recent = Recent::at(None, Some(Duration::ZERO));
+        // a.txt is viewed; the unreadable b.pdf (a binary) is not recorded
+        app.on_key(Key::Down, 5);
+        app.on_key(Key::Down, 5);
+        assert_eq!(app.preview_path, Some(dir.join("a.txt")));
+        assert!(app.recent_wait().is_some());
+        app.poll_loading();
+        assert_eq!(app.recent_wait(), None);
+        app.on_key(Key::Down, 5);
+        assert_eq!(app.preview_path, Some(dir.join("b.pdf")));
+        app.poll_loading();
+        // A hidden file, viewed some other way
+        app.open_preview(Some(dir.join("sub").join(".note.txt")));
+        app.on_exit();
+
+        app.on_key(Key::Recent, 5);
+        let names: Vec<String> = (app.recent_list.as_ref().unwrap().items.iter())
+            .map(|f| f.name())
+            .collect();
+        assert_eq!(names, [".note.txt", "a.txt"]);
+        // Enter goes back to the file viewed before, in the preview
+        app.on_recent_input(BookmarkInput::Go, 5);
+        assert!(app.recent_list.is_none());
+        assert_eq!(app.preview_path, Some(dir.join("a.txt")));
+        assert_eq!(app.focus, Focus::Preview);
+        assert_eq!(app.selected_entry().unwrap().name, "a.txt");
+
+        // Filter, and open the hidden file in the other folder
+        app.on_key(Key::Recent, 5);
+        for c in "NOTE".chars() {
+            app.on_recent_input(BookmarkInput::Char(c), 5);
+        }
+        app.on_recent_input(BookmarkInput::Go, 5);
+        assert_eq!(app.dir, dir.join("sub"));
+        assert_eq!(app.preview_title(), ".note.txt");
+        assert_eq!(app.preview_lines.get(0), Some("hidden"));
+
+        // A file that is gone says so; Delete takes it off the list
+        std::fs::remove_file(dir.join("a.txt")).unwrap();
+        app.on_key(Key::Recent, 5);
+        let list = app.recent_list.as_ref().unwrap();
+        assert_eq!(list.chosen(), Some(dir.join("a.txt")));
+        assert!(list.matches()[list.selected].missing);
+        app.on_recent_input(BookmarkInput::Go, 5);
+        assert!(app.message.contains("見つかりません"), "{}", app.message);
+        app.on_key(Key::Recent, 5);
+        app.on_recent_input(BookmarkInput::Remove, 5);
+        assert_eq!(app.recent_list.as_ref().unwrap().items.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
