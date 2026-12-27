@@ -123,6 +123,13 @@ fn tui_groups() -> Vec<(&'static str, Vec<(Key, &'static str)>)> {
             ],
         ),
         (
+            pick("Recent files", "最近見たファイル"),
+            vec![(
+                Key::Recent,
+                pick("List of recently viewed files", "最近見たファイルの一覧"),
+            )],
+        ),
+        (
             pick("Bookmarks", "ブックマーク"),
             vec![
                 (
@@ -192,6 +199,27 @@ fn bookmark_list_entries(move_keys: &str) -> Vec<Entry> {
     ]
 }
 
+/// Keys that work only inside the list of recent files (fixed, cannot be changed).
+fn recent_list_entries() -> Vec<Entry> {
+    vec![
+        fixed(
+            pick("(characters)", "（文字）"),
+            pick(
+                "In the list: filter by path (Enter opens the file)",
+                "一覧の中: パスで絞り込む（Enter でそのファイルを開く）",
+            ),
+        ),
+        fixed(
+            "Delete",
+            pick(
+                "In the list: remove from the list (the file stays)",
+                "一覧の中: 一覧から外す（ファイルはそのまま）",
+            ),
+        ),
+        fixed("Esc", pick("Close the list", "一覧を閉じる")),
+    ]
+}
+
 /// Keys that go to bookmarks 1-9. Shown together as "1-9" when left at the defaults.
 pub fn go_bookmark_keys(keys: &KeyMap) -> String {
     let per: Vec<Vec<String>> = (1..=9).map(|n| keys.labels(Key::GoBookmark(n))).collect();
@@ -228,6 +256,12 @@ pub fn tui(keys: &KeyMap) -> Vec<Section> {
                 .collect(),
         })
         .collect();
+    if let Some(recent) = sections
+        .iter_mut()
+        .find(|s| s.title == pick("Recent files", "最近見たファイル"))
+    {
+        recent.entries.extend(recent_list_entries());
+    }
     if let Some(bm) = sections
         .iter_mut()
         .find(|s| s.title == pick("Bookmarks", "ブックマーク"))
@@ -429,6 +463,18 @@ pub fn gui(keys: &KeyMap) -> Vec<Section> {
                     ),
                 ),
             ],
+        },
+        Section {
+            title: pick("Recent files", "最近見たファイル"),
+            entries: std::iter::once(e(
+                k(Key::Recent),
+                pick(
+                    "List of recently viewed files (the \"Recent\" tab on the left)",
+                    "最近見たファイルの一覧（左の「最近」タブ）",
+                ),
+            ))
+            .chain(recent_list_entries())
+            .collect(),
         },
         Section {
             title: pick("Bookmarks", "ブックマーク"),

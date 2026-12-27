@@ -55,8 +55,8 @@ config file and SECURITY.md hold both languages in one file.
 
 To try a config file without changing your own, name it in
 `WVIEWER_CONFIG`: `WVIEWER_CONFIG=/tmp/wviewer-test.toml cargo run`. The
-bookmarks and the positions still go to the usual places unless
-`WVIEWER_BOOKMARKS` and `WVIEWER_POSITIONS` name others
+bookmarks, the positions and the recent files still go to the usual places
+unless `WVIEWER_BOOKMARKS`, `WVIEWER_POSITIONS` and `WVIEWER_RECENT` name others
 ([CFG-3](docs/SPEC.md#cfg-3-files-wviewer-reads-and-writes)).
 
 ## Before opening a pull request

@@ -80,12 +80,13 @@ Walks the folder on a thread (not across disks, not through folder links),
 loads each file with the same loaders, and searches the displayed text.
 The TUI, the GUI and `--grep` share it.
 
-### Settings and saved state ([`config.rs`](../src/config.rs), [`private.rs`](../src/private.rs), [`bookmarks.rs`](../src/bookmarks.rs), [`positions.rs`](../src/positions.rs), [`lang.rs`](../src/lang.rs), [`help.rs`](../src/help.rs))
+### Settings and saved state ([`config.rs`](../src/config.rs), [`private.rs`](../src/private.rs), [`bookmarks.rs`](../src/bookmarks.rs), [`positions.rs`](../src/positions.rs), [`recent.rs`](../src/recent.rs), [`lang.rs`](../src/lang.rs), [`help.rs`](../src/help.rs))
 
 `config.rs` parses the config and the key map (the defaults are the text of
 `default_config.toml`, checked by a test). `private.rs` holds the trust
-check, the 1 MiB cap and private writes used by the config, bookmarks and
-positions. `lang.rs` picks English or Japanese; `help.rs` builds the help
+check, the 1 MiB cap and private writes used by the config, bookmarks,
+positions and recent files. `recent.rs` times the file shown, for the TUI and
+the GUI alike, and holds the list both draw. `lang.rs` picks English or Japanese; `help.rs` builds the help
 screen of both front ends from the key map.
 
 ### GUI ([`gui/`](../src/gui/))
@@ -99,7 +100,8 @@ run time; `pdf_layout.rs` decides which pages go side by side and where. `html.r
 network cut, and decides which navigation is allowed; `webkit.rs` loads
 WebKitGTK at run time on Linux; `epub_view.rs` shows EPUB chapters the same
 way from a private temporary folder ([`tempdir.rs`](../src/tempdir.rs)).
-`bookmarks_view.rs` is the bookmark tab. [`desktop.rs`](../src/desktop.rs)
+`bookmarks_view.rs` is the bookmark tab, `recent_view.rs` the recent files
+tab. [`desktop.rs`](../src/desktop.rs)
 writes the Linux `.desktop` file.
 
 ## Safety policy
@@ -135,10 +137,11 @@ writes the Linux `.desktop` file.
 | Control characters and escape sequences in file names or content control the terminal. Right-to-left overrides (making `fdp.exe` look like `exe.pdf`), invisible characters or tag characters disguise names and text or hide instructions | They are replaced with visible stand-ins (␛, `<U+202E>` and so on). The rules are the same as wfiler's, so ordinary uses such as emoji sequences, ZWJ / ZWNJ in Arabic script and variation selectors for kanji are kept. Such names get a red `!` in the list. Applied to the TUI and GUI lists, document text, table cells, search results, the EPUB table of contents, the status bar and the URL in the confirmation | `src/sanitize.rs`, `src/width.rs` (`sanitize`, `flatten`), `src/ui.rs`, `src/gui/mod.rs` |
 | Another user changes the config file to change wviewer's behavior | On Unix the config file is used only if it and the folders above it belong to you or root and others cannot write to them (as OpenSSH and wfiler do; sticky folders are fine). Otherwise the defaults are used and the reason is shown | `src/private.rs` (`untrusted`), `src/config.rs` |
 | Another user edits the bookmark file to point a bookmark somewhere else, or puts control characters in a bookmark name | `bookmarks.toml` gets the same ownership check as the config file; while it fails, bookmarks are neither read nor saved and the reason is shown. Names lose control characters and are cut to 100 characters, and are shown with invisible characters as stand-ins. Paths with control characters, relative paths and more than 1,000 entries are refused | `src/bookmarks.rs`, `src/ui.rs`, `src/gui/bookmarks_view.rs` |
+| Another user edits the list of recent files so that an entry opens something else | `recent.txt` gets the same ownership check as the config file; while it fails, it is neither read nor written and the list says why. Relative paths and paths with control characters are skipped, and names are shown with invisible characters as stand-ins | `src/recent.rs`, `src/ui.rs`, `src/gui/recent_view.rs` |
 | A huge config or state file makes wviewer hang | Only up to 1 MiB is read | `src/private.rs` (`read`) |
 | A source file crafted to make the colorizer's regular expressions backtrack for a long time freezes the screen | Coloring is read in a background thread. Files over 2 MiB and lines over 10,000 bytes are not colored, fancy-regex stops at its backtracking limit, and a 64-line block that took the background thread over 0.1 s is shown without color instead of being read again for the screen | `src/syntax.rs` |
 | A formula in a Markdown file is crafted to expand without end, nest deeply or grow huge, or hides characters | Macro expansion, nesting and size are limited by the formula library (RaTeX) and by wviewer (16 KB of source, 10,000 parts, 1,000 em, 3 seconds for a file), on the loading thread; a panic in the library is caught. A formula over a limit, or with invisible or direction-changing characters, is shown as its source with stand-ins | `src/gui/math.rs` |
-| Other users read the resume-position file or the bookmarks (lists of where your documents are) | They are written so only you can read and write them (file 0600 and newly created folders 0700 on Unix). They are written under another name and then renamed, so no half-written file is left | `src/private.rs` (`write`), `src/positions.rs`, `src/bookmarks.rs` |
+| Other users read the resume-position file, the bookmarks or the recent files (lists of where your documents are) | They are written so only you can read and write them (file 0600 and newly created folders 0700 on Unix). They are written under another name and then renamed, so no half-written file is left | `src/private.rs` (`write`), `src/positions.rs`, `src/bookmarks.rs`, `src/recent.rs` |
 | Tampered releases or dependency crates, hijacked GitHub Actions | Releases carry SHA-256 checksums (`SHA256SUMS.txt`) and, for the public repository, signed provenance. `cargo deny` checks known vulnerabilities, unmaintained crates, licenses and sources (crates.io only) on every push and weekly. Actions are pinned to commit SHAs and updated by Dependabot. Workflow tokens are read-only; only the job that creates the release can write. Builds use `--locked` | `deny.toml`, `.github/workflows/`, `.github/dependabot.yml` |
 
 ### Deliberate limits
@@ -179,6 +182,7 @@ New entries go at the bottom. Old rows are not rewritten; add a row saying what 
 | 2026-12 | The GUI darkens the whole window (`{` / `}`, `[display] brightness`) by laying black over it: over egui's drawing on the top layer, and over an HTML / EPUB page with a fixed, click-through element that wviewer's own script adds to the page. Not the screen's brightness, not each image's colors, and not in the TUI | One layer darkens text, images, PDF pages and the controls alike at no cost per item. The WebView is a native window above egui, so egui's layer cannot reach it; the page's own scripts stay off, only wviewer's script runs. Changing the screen's brightness needs OS rights and affects other apps. In a terminal the colors and the screen are the terminal's |
 | 2026-12 | Typeset math in Markdown in the GUI with RaTeX (a Rust port of KaTeX, with its fonts), drawn by egui. Not with KaTeX / MathJax in the WebView. The loader keeps the LaTeX source in the text and only notes where the formulas are. Chemistry (`\ce`) is left out | No JavaScript, nothing downloaded, and Markdown keeps working without a WebView. Search, line numbers, `--dump` and the TUI go on using the same text. Drawing glyphs and not pictures keeps formulas sharp at every zoom. `\ce` would add another version of the regex engine. The TUI build contains none of it |
 | 2026-12 | The two-page view (`D`, `X`, `C`) is for PDF pages in the GUI only. The first page stands alone by default, and `X` changes only which side a page is on: `]`, `[` and `Space` follow the reading order, and `←` / `→` keep their meaning (list / document). The state is kept for the session, with startup values in the config file, not per file | Only PDF has pages as pictures here; EPUB, Word and PowerPoint are shown as flowing content. A cover alone gives the pairs of the printed book. Keys that change meaning with the mode would break the keys shared with the terminal. The position file is not changed for a display setting |
+| 2026-12 | Recently viewed files (`o`) are recorded only after being shown for `recent_seconds` (10) without a break, up to 100, in a file of their own (`recent.txt`) that gets the ownership check of the bookmarks. `0` turns it off. The open list does not change while files are recorded | Moving through a folder previews every file on the way, so recording each one would bury the files that were read. The positions file cannot serve: it forgets files left at the top and cannot be turned off separately. The history names what was read, so it is private and easy to clear or turn off; and since choosing an entry opens it, others must not be able to write entries. A list that reordered itself would make Enter open another file |
 
 ## Keeping this document current
 

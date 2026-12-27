@@ -75,17 +75,17 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 
 | Area | Modules (tests) | Main points |
 |---|---|---|
-| TUI flows | `app.rs` (9) | moving and preview, layout toggle and scroll limits, search with wrap-around, page jumps, search across files then jump into the preview, bookmarks add / go / rename / reorder, resuming a file, the preview cache, Shift_JIS |
-| Drawing (TUI) | `ui.rs` (10) | two and one pane, wide characters when scrolled sideways, grep results by file and far down, the bookmark list, source colors under search marks, Excel with horizontal scroll, images as half blocks, the help overlay |
+| TUI flows | `app.rs` (10) | moving and preview, layout toggle and scroll limits, search with wrap-around, page jumps, search across files then jump into the preview, bookmarks add / go / rename / reorder, recent files listed and opened again, resuming a file, the preview cache, Shift_JIS |
+| Drawing (TUI) | `ui.rs` (11) | two and one pane, wide characters when scrolled sideways, grep results by file and far down, the bookmark list, the recent files, source colors under search marks, Excel with horizontal scroll, images as half blocks, the help overlay |
 | Loading | `loader/detect.rs` (2), `text.rs` (5), `markdown.rs` (5), `table.rs` (6), `ooxml.rs` (3), `pdf.rs` (5), `epub.rs` (3), `limits.rs` (2), `mod.rs` (1) | detection by content; UTF-8 / BOM / Shift_JIS / EUC-JP / CRLF; Markdown elements, formulas, and prices that are not formulas; CSV in Shift_JIS, TSV, Excel dates and streamed sheets; Word and PowerPoint structure; PDF with Japanese CID fonts, the quick first page, cancelling, a broken PDF; EPUB chapters, extraction, DRM; zip bombs; large text head first |
 | Document model | `document.rs` (9), `width.rs` (5) | lines and pages, table columns by display width, wrapping in cells, tabs, truncation and alignment of wide and combining characters |
 | Source colors | `syntax.rs` (7) | languages by name, extension and first line; states carried across blocks; large files and long lines left plain |
 | Images | `images.rs` (6) | EXIF orientation, rotation, fitting without enlarging, huge and broken images |
 | Search across files | `grep.rs` (3) | case, snippets, extracted text in order |
-| Settings, help, language | `config.rs` (8), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
-| Saved files | `bookmarks.rs` (6), `positions.rs` (2), `private.rs` (3), `tempdir.rs` (1), `preview_cache.rs` (2) | hand-editable bookmarks, bad entries refused, files others can change not used; positions merge and skip broken lines; private writes, read caps; new private temporary folders; cache invalidation |
+| Settings, help, language | `config.rs` (10), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
+| Saved files | `bookmarks.rs` (6), `positions.rs` (2), `recent.rs` (5), `private.rs` (3), `tempdir.rs` (1), `preview_cache.rs` (2) | hand-editable bookmarks, bad entries refused, files others can change not used; positions merge and skip broken lines; recent files only after a while, merged, capped, cleared by deleting the file; private writes, read caps; new private temporary folders; cache invalidation |
 | Safe text | `sanitize.rs` (2) | disguises made visible, ordinary text left alone |
-| GUI | `gui/mod.rs` (13), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6), `gui/pdf_layout.rs` (6) | keys and help follow the config, rotation, pictures never grow, config warnings in the status bar, the focus frame below dialogs; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source; which PDF pages pair up, sides swapped, positions kept |
+| GUI | `gui/mod.rs` (13), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6), `gui/pdf_layout.rs` (6), `gui/recent_view.rs` (1) | keys and help follow the config, rotation, pictures never grow, config warnings in the status bar, the focus frame below dialogs; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source; which PDF pages pair up, sides swapped, positions kept; recent files listed and opened |
 | Desktop entry | `desktop.rs` (2) | `Exec=` quoting, icon and class |
 
 The numbers are the test counts when this document was written;
@@ -113,10 +113,11 @@ table; adding a test for it is welcome.
 | Names and text shown safely | `sanitize::tests::disguises_are_made_visible`, `ordinary_text_is_left_alone`; `document::tests::single_paragraph_is_kept_as_is_unless_it_needs_sanitizing` | M-4 |
 | A config file others can change is not used | `private::tests::others_must_not_be_able_to_change_settings` (Unix); `config::tests::syntax_errors_fall_back_to_defaults`; `gui::tests::config_warnings_are_shown_in_the_status_bar` | M-7 |
 | Bookmarks: same check, bad entries refused | `bookmarks::tests::untrusted_file_is_not_used`, `rejects_bad_entries`, `reads_hand_edits_and_keeps_tilde` | M-11 |
+| Recent files: same check, bad lines skipped | `recent::tests::history_others_can_change_is_neither_used_nor_overwritten`, `bad_lines_are_skipped` | M-28 |
 | Huge config and state files are not read | `private::tests::reads_are_capped` | |
 | The colorizer never stalls the screen | `syntax::tests::large_files_and_long_lines_are_left_plain` | |
 | A crafted formula does not hang, crash or hide characters | `gui::math::tests::formulas_that_cannot_be_shown_stay_as_source` | |
-| Bookmarks and positions are private | `private::tests::writes_are_private` (Unix); `positions::tests::positions_round_trip_and_merge` | |
+| Bookmarks, positions and recent files are private | `private::tests::writes_are_private` (Unix); `positions::tests::positions_round_trip_and_merge` | |
 | Supply chain | CI `deny` job; Actions pinned to SHAs (reviewed by hand) | M-23 |
 
 ## Manual checks before a release
@@ -174,6 +175,10 @@ release.
       `C` moves the pairs by one; the page being read stays in view each time,
       also after zooming. `Space` moves by one pair, and search marks and
       reopening the file land on the right page.
+- [ ] **M-28** [NAV-4](SPEC.md#nav-4-recently-viewed-files) A file shown for 10 seconds in the TUI is in the GUI's "Recent" tab
+      and the other way round, one passed quickly is not, and `o` then
+      `Enter` goes back to the file before; `recent.txt` is readable by you
+      only (Linux, macOS).
 
 ### Windows
 

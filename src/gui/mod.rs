@@ -10,6 +10,7 @@ mod math;
 mod pdf;
 mod pdf_layout;
 mod pdf_view;
+mod recent_view;
 mod view;
 #[cfg(all(feature = "html", target_os = "linux"))]
 mod webkit;
@@ -132,7 +133,7 @@ struct Entry {
 /// What receives key input (same idea as Focus in the terminal version).
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 enum Pane {
-    /// The list on the left (files, search results, bookmarks)
+    /// The list on the left (files, search results, bookmarks, recent files)
     List,
     /// The body on the right
     Body,
@@ -143,6 +144,7 @@ enum LeftTab {
     Files,
     Grep,
     Bookmarks,
+    Recent,
 }
 
 /// Vertical positions of the items. Measured again only when the width or the document changes.
@@ -276,6 +278,9 @@ struct Gui {
     bm_tab: bookmarks_view::BookmarkTab,
     /// Bookmark name being typed
     bm_name: Option<bookmarks_view::NameEdit>,
+    /// Recently viewed files
+    recent: crate::recent::Recent,
+    recent_tab: recent_view::RecentTab,
 }
 
 impl Gui {
@@ -353,6 +358,8 @@ impl Gui {
             bookmarks: crate::bookmarks::Bookmarks::load_default(),
             bm_tab: Default::default(),
             bm_name: None,
+            recent: crate::recent::Recent::load_default(),
+            recent_tab: Default::default(),
         };
         gui.open_path(start);
         // After opening, because opening a folder clears the message
@@ -470,6 +477,8 @@ impl Gui {
             return;
         }
         self.remember_position();
+        self.note_recent();
+        self.watch_recent(&path);
         self.stash_pdf(&path);
         if self.path.as_ref() != Some(&path) {
             self.image_rotation = 0;
@@ -719,6 +728,7 @@ impl Gui {
                 Update::Done(Err(e)) => {
                     self.loading = None;
                     self.error = Some(e);
+                    self.recent.watch(None);
                     self.jump_line = None;
                     self.set_view_empty();
                 }
@@ -911,7 +921,7 @@ impl Gui {
                 self.show_help = true;
                 continue;
             }
-            if self.bookmark_key(key, ctrl, alt, typing) {
+            if self.bookmark_key(key, ctrl, alt, typing) || self.recent_key(key, typing) {
                 continue;
             }
             if typing {
@@ -1015,6 +1025,7 @@ impl Gui {
             A::RotateRight | A::RotateLeft => return false,
             // The GUI has no terminal image protocol
             A::CycleImageProtocol => return false,
+            A::Recent => self.open_recent_list(),
             A::Bookmarks => self.open_bookmarks(),
             A::AddBookmark => self.add_bookmark(),
             A::GoBookmark(n) => self.go_bookmark_number(n),
@@ -1161,10 +1172,13 @@ impl Gui {
             LeftTab::Bookmarks => {
                 self.bookmark_key(Key::Enter, false, false, false);
             }
+            LeftTab::Recent => {
+                self.recent_key(Key::Enter, false);
+            }
         }
     }
 
-    /// Back: from the body to the list, from search results or bookmarks to the file list, from the file list to the parent folder.
+    /// Back: from the body to the list, from search results, bookmarks or recent files to the file list, from the file list to the parent folder.
     fn back(&mut self) {
         if self.pane == Pane::Body && self.show_left {
             self.pane = Pane::List;
@@ -1195,6 +1209,10 @@ impl Gui {
                     Key::ArrowDown
                 };
                 self.bookmark_key(key, false, false, false);
+            }
+            LeftTab::Recent => {
+                self.recent_tab.list.step(delta);
+                self.recent_tab.scroll = true;
             }
             LeftTab::Grep => {
                 if self.grep.hits.is_empty() {
@@ -1496,7 +1514,9 @@ impl Gui {
     }
 
     fn left_panel(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            // Close together, so the four tabs fit on one line at the default width
+            ui.spacing_mut().item_spacing.x = 3.0;
             ui.selectable_value(&mut self.tab, LeftTab::Files, pick("Files", "ファイル"));
             let label = if self.grep.query.is_empty() {
                 pick("Results", "検索結果").to_owned()
@@ -1530,12 +1550,28 @@ impl Gui {
             {
                 self.open_bookmarks();
             }
+            if ui
+                .selectable_label(self.tab == LeftTab::Recent, pick("Recent", "最近"))
+                .on_hover_text(tr!(
+                    "Recently viewed files ({})",
+                    "最近見たファイル ({})",
+                    crate::config::get()
+                        .keys
+                        .label(crate::app::Key::Recent)
+                        .unwrap_or_else(|| pick("(none)", "（なし）").to_owned())
+                ))
+                .clicked()
+                && self.tab != LeftTab::Recent
+            {
+                self.open_recent_list();
+            }
         });
         ui.separator();
         match self.tab {
             LeftTab::Files => self.file_list(ui),
             LeftTab::Grep => self.grep_list(ui),
             LeftTab::Bookmarks => self.bookmark_list(ui),
+            LeftTab::Recent => self.recent_list(ui),
         }
     }
 
@@ -2220,6 +2256,7 @@ impl eframe::App for Gui {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.remember_position();
         self.positions.save();
+        self.note_recent();
         self.epub_cleanup();
     }
 
@@ -2250,6 +2287,9 @@ impl eframe::App for Gui {
         let ctx = ui.ctx().clone();
         self.poll();
         self.poll_pdf(&ctx);
+        if let Some(wait) = self.note_recent() {
+            ctx.request_repaint_after(wait);
+        }
         self.prefetch_next_hit();
         if self.hit_selected_at.is_some() {
             ctx.request_repaint_after(Duration::from_millis(160));
@@ -2293,7 +2333,7 @@ impl eframe::App for Gui {
         let list_rect = self.show_left.then(|| {
             egui::Panel::left("left")
                 .resizable(true)
-                .default_size(280.0)
+                .default_size(310.0)
                 .show(ui, |ui| self.left_panel(ui))
                 .response
                 .rect

@@ -39,6 +39,8 @@ pub struct Config {
     pub image: ImageMode,
     /// Remember the last read position of each file and show it from there next time
     pub remember_position: bool,
+    /// List a file among the recent files once it has been shown for this many seconds (0: keep no history)
+    pub recent_seconds: u16,
     /// Color text files whose language is known (source code, config files)
     pub syntax_highlight: bool,
     /// Language of on-screen text
@@ -65,6 +67,7 @@ impl Default for Config {
             ambiguous_wide: false,
             image: ImageMode::Auto,
             remember_position: true,
+            recent_seconds: 10,
             syntax_highlight: true,
             language: crate::lang::Setting::Auto,
             brightness: 1.0,
@@ -280,6 +283,7 @@ struct RawDisplay {
     ambiguous_wide: Option<bool>,
     image: Option<String>,
     remember_position: Option<bool>,
+    recent_seconds: Option<u16>,
     syntax_highlight: Option<bool>,
     language: Option<String>,
     brightness: Option<u16>,
@@ -345,6 +349,9 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     }
     if let Some(v) = d.remember_position {
         config.remember_position = v;
+    }
+    if let Some(v) = d.recent_seconds {
+        config.recent_seconds = v.min(3600);
     }
     if let Some(v) = d.syntax_highlight {
         config.syntax_highlight = v;
@@ -499,6 +506,7 @@ pub(crate) const ACTIONS: &[(&str, Key)] = &[
     ("rotate_right", Key::RotateRight),
     ("rotate_left", Key::RotateLeft),
     ("help", Key::Help),
+    ("recent", Key::Recent),
     ("bookmarks", Key::Bookmarks),
     ("add_bookmark", Key::AddBookmark),
     ("bookmark_1", Key::GoBookmark(1)),
@@ -657,6 +665,7 @@ impl Default for KeyMap {
             (Key::RotateRight, &["r"]),
             (Key::RotateLeft, &["R"]),
             (Key::Help, &["?", "F1"]),
+            (Key::Recent, &["o"]),
             (Key::Bookmarks, &["b"]),
             (Key::AddBookmark, &["B"]),
             (Key::GoBookmark(1), &["1"]),
@@ -738,6 +747,7 @@ impl KeyMap {
             ),
             (&[Key::Grep], pick("grep", "全体検索")),
             (&[Key::Bookmarks], pick("bookmarks", "ブックマーク")),
+            (&[Key::Recent], pick("recent", "最近")),
             (&[Key::PrevPage, Key::NextPage], pick("page", "ページ")),
             (&[Key::ScrollLeft, Key::ScrollRight], pick("side", "横")),
         ];
@@ -769,6 +779,7 @@ mod tests {
         assert_eq!(config.colors.syntax, d.colors.syntax);
         assert_eq!(config.syntax_highlight, d.syntax_highlight);
         assert_eq!(config.brightness, d.brightness);
+        assert_eq!(config.recent_seconds, d.recent_seconds);
         assert_eq!(config.two_pages, d.two_pages);
         assert_eq!(config.right_to_left, d.right_to_left);
         assert_eq!(config.cover_alone, d.cover_alone);
@@ -807,14 +818,22 @@ mod tests {
     }
 
     #[test]
+    fn recent_files_time_can_be_set_or_turned_off() {
+        let seconds = |text| parse(text).0.recent_seconds;
+        assert_eq!(seconds("[display]\nrecent_seconds = 0"), 0);
+        assert_eq!(seconds("[display]\nrecent_seconds = 30"), 30);
+        assert_eq!(seconds("[display]\nrecent_seconds = 60000"), 3600);
+    }
+
+    #[test]
     fn default_help_text() {
         assert_eq!(
             KeyMap::default().help(),
-            "?:ヘルプ q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク [/]:ページ </>:横"
+            "?:ヘルプ q:終了 Tab:左右 v:1/2画面 /:検索 n/N:次/前 F:全体検索 b:ブックマーク o:最近 [/]:ページ </>:横"
         );
         assert_eq!(
             crate::lang::with(crate::lang::Lang::En, || KeyMap::default().help()),
-            "?:help q:quit Tab:pane v:layout /:search n/N:next/prev F:grep b:bookmarks [/]:page </>:side"
+            "?:help q:quit Tab:pane v:layout /:search n/N:next/prev F:grep b:bookmarks o:recent [/]:page </>:side"
         );
     }
 

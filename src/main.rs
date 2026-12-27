@@ -16,6 +16,7 @@ mod loading;
 mod positions;
 mod preview_cache;
 mod private;
+mod recent;
 mod sanitize;
 mod syntax;
 mod tempdir;
@@ -88,6 +89,13 @@ fn main() -> std::io::Result<()> {
                 println!(
                     "{} {}",
                     lang::pick("Bookmarks:", "ブックマーク:"),
+                    p.display()
+                );
+            }
+            if let Some(p) = recent::file_path() {
+                println!(
+                    "{} {}",
+                    lang::pick("Recent files:", "最近見たファイル:"),
                     p.display()
                 );
             }
@@ -296,6 +304,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
         if app.busy() && !event::poll(LOADING_POLL)? {
             continue;
         }
+        // Wake up once when the file shown becomes due for the recent files
+        if let Some(wait) = app.recent_wait()
+            && !event::poll(wait.max(LOADING_POLL))?
+        {
+            continue;
+        }
         let ev = event::read()?;
         dirty = true;
         if let Event::Key(key) = ev {
@@ -329,6 +343,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Resul
                 if let Some(input) = map_bookmark_input(key.code, key.modifiers) {
                     app.on_bookmark_input(input, height);
                 }
+            } else if app.recent_list.is_some() {
+                if let Some(input) = map_bookmark_input(key.code, key.modifiers) {
+                    app.on_recent_input(input, height);
+                }
             } else if let Some(k) = config::get().keys.lookup(key.code, key.modifiers) {
                 app.on_key(k, height);
             }
@@ -348,7 +366,7 @@ fn map_search_input(code: KeyCode) -> Option<SearchInput> {
     })
 }
 
-/// Keys while the bookmark list is open (same as wfiler).
+/// Keys while the bookmark list (same as wfiler) or the list of recent files is open.
 fn map_bookmark_input(code: KeyCode, mods: KeyModifiers) -> Option<BookmarkInput> {
     let moving = mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     Some(match code {

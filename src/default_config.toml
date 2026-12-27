@@ -42,6 +42,13 @@ image = "auto"
 # ファイルごとに最後に読んだ位置（スクロール位置、PDF のページなど）を覚え、次に開いた時にそこから表示する
 # 覚えた位置は ~/.local/state/wviewer/positions.tsv（Windows は %LOCALAPPDATA%\wviewer\positions.tsv）
 remember_position = true
+# List a file among the recent files (o) once it has been shown for this many seconds (up to 3600).
+# 0 keeps no history. The list is kept in ~/.local/state/wviewer/recent.txt (Windows: %LOCALAPPDATA%\wviewer\recent.txt);
+# delete that file to clear it
+# この秒数以上続けて表示したファイルを、最近見たファイルの一覧（o）に載せる（3600 まで）。
+# 0 なら記録しない。一覧は ~/.local/state/wviewer/recent.txt（Windows は %LOCALAPPDATA%\wviewer\recent.txt）。
+# このファイルを消せば記録も消えます
+recent_seconds = 10
 # Color source code and config files (.rs .py .js .c .go .toml .json .yaml .sh and more).
 # Files over 2 MiB, and files with a line over 10,000 bytes, are not colored
 # ソースコードや設定ファイル（.rs .py .js .c .go .toml .json .yaml .sh など）に色を付ける。
@@ -132,6 +139,7 @@ image_protocol = ["i"]
 rotate_right = ["r"]         # Rotate an image 90° clockwise (GUI too) / 画像を時計回りに 90° 回す（GUI 版でも効きます）
 rotate_left = ["R"]          # Rotate an image 90° counterclockwise / 画像を反時計回りに 90° 回す
 help = ["?", "F1"]           # Show the list of keys (GUI too) / キー操作の一覧を出す（GUI 版でも効きます）
+recent = ["o"]               # List of recently viewed files (GUI too) / 最近見たファイルの一覧（GUI 版でも効きます）
 bookmarks = ["b"]            # List of folder bookmarks (GUI too) / フォルダのブックマークの一覧（GUI 版でも効きます）
 add_bookmark = ["B"]         # Bookmark the current folder / いまのフォルダをブックマークに加える
 bookmark_1 = ["1"]           # Go to bookmark 1 to 9 / 1〜9 番目のブックマークへ移る

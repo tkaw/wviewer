@@ -1,4 +1,4 @@
-//! Reading and writing private config and state files (`config.toml`, `positions.tsv`).
+//! Reading and writing private config and state files (`config.toml`, `positions.tsv`, `recent.txt`).
 //!
 //! - Reads are size-limited (no hang on huge files).
 //! - A config file that other users can modify is not used (same idea as OpenSSH; wfiler's `trust.rs`).
@@ -8,10 +8,27 @@
 //!   so other users cannot see where the documents read are.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Maximum size read for config and state files.
 pub const MAX_SIZE: u64 = 1 << 20;
+
+/// Where the state file `name` is kept: `$XDG_STATE_HOME/wviewer/` on Linux and macOS (default `~/.local/state/wviewer/`),
+/// `%LOCALAPPDATA%\wviewer\` on Windows. The environment variable `var` can name the file directly.
+pub fn state_path(var: &str, name: &str) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(var).filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+    }?;
+    Some(base.join("wviewer").join(name))
+}
 
 /// Read `path` up to `MAX_SIZE`. Error if it is too large.
 pub fn read(path: &Path) -> io::Result<String> {

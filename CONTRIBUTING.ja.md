@@ -52,8 +52,8 @@ SECURITY.md は 1 つのファイルに両方の言語を書いています。
    遅くなります。
 
 自分の設定を変えずに別の設定ファイルを試すには、`WVIEWER_CONFIG` で指定します:
-`WVIEWER_CONFIG=/tmp/wviewer-test.toml cargo run`。ブックマークと位置は、
-`WVIEWER_BOOKMARKS` と `WVIEWER_POSITIONS` で別の場所を指定しない限り、いつもの
+`WVIEWER_CONFIG=/tmp/wviewer-test.toml cargo run`。ブックマーク・位置・
+最近見たファイルは、`WVIEWER_BOOKMARKS`・`WVIEWER_POSITIONS`・`WVIEWER_RECENT` で別の場所を指定しない限り、いつもの
 場所に保存されます（[CFG-3](docs/SPEC.ja.md#cfg-3-wviewer-が読み書きするファイル)）。
 
 ## プルリクエストを出す前に
