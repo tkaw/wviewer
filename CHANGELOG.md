@@ -5,10 +5,10 @@
 What changed in each release of wviewer. The newest release comes first.
 The section for a version is also the text of its GitHub release.
 
-Nothing has been published yet: the `v0.1.0` draft made on 2026-12-12 was
-never released, so everything below goes into the first release.
+The `v0.1.0` draft made on 2026-12-12 was never published, so 0.2.0 is the
+first release.
 
-## Unreleased
+## 0.2.0
 
 The first release.
 
