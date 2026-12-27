@@ -1,6 +1,6 @@
 [package]
 name = "wviewer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Lightweight read-only TUI/GUI document viewer for PDF, Word, Excel, PowerPoint, EPUB, CSV and Markdown"
 repository = "https://github.com/tkaw/wviewer"
