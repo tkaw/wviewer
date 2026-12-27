@@ -85,7 +85,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Settings, help, language | `config.rs` (8), `help.rs` (8), `lang.rs` (2) | the default config file matches the defaults; key specs, user keys replacing defaults; errors fall back; help lists every action once with the keys in effect, English help has no Japanese; locale tags |
 | Saved files | `bookmarks.rs` (6), `positions.rs` (2), `private.rs` (3), `tempdir.rs` (1), `preview_cache.rs` (2) | hand-editable bookmarks, bad entries refused, files others can change not used; positions merge and skip broken lines; private writes, read caps; new private temporary folders; cache invalidation |
 | Safe text | `sanitize.rs` (2) | disguises made visible, ordinary text left alone |
-| GUI | `gui/mod.rs` (8), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6), `gui/pdf_layout.rs` (6) | keys and help follow the config, rotation, pictures never grow; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source; which PDF pages pair up, sides swapped, positions kept |
+| GUI | `gui/mod.rs` (13), `gui/html.rs` (7), `gui/view.rs` (3), `gui/math.rs` (6), `gui/pdf_layout.rs` (6) | keys and help follow the config, rotation, pictures never grow, config warnings in the status bar, the focus frame below dialogs; navigation stays on local files, links, URL escaping, X11 / Wayland choice; line numbers match the TUI, find; formulas laid out, bad ones left as source, copied as source; which PDF pages pair up, sides swapped, positions kept |
 | Desktop entry | `desktop.rs` (2) | `Exec=` quoting, icon and class |
 
 The numbers are the test counts when this document was written;
@@ -111,7 +111,7 @@ table; adding a test for it is welcome.
 | Pipes and devices are never opened | none | M-14 |
 | Search across files stays on its disk and skips folder links | none | M-15 |
 | Names and text shown safely | `sanitize::tests::disguises_are_made_visible`, `ordinary_text_is_left_alone`; `document::tests::single_paragraph_is_kept_as_is_unless_it_needs_sanitizing` | M-4 |
-| A config file others can change is not used | `private::tests::others_must_not_be_able_to_change_settings` (Unix); `config::tests::syntax_errors_fall_back_to_defaults` | M-7 |
+| A config file others can change is not used | `private::tests::others_must_not_be_able_to_change_settings` (Unix); `config::tests::syntax_errors_fall_back_to_defaults`; `gui::tests::config_warnings_are_shown_in_the_status_bar` | M-7 |
 | Bookmarks: same check, bad entries refused | `bookmarks::tests::untrusted_file_is_not_used`, `rejects_bad_entries`, `reads_hand_edits_and_keeps_tilde` | M-11 |
 | Huge config and state files are not read | `private::tests::reads_are_capped` | |
 | The colorizer never stalls the screen | `syntax::tests::large_files_and_long_lines_are_left_plain` | |
@@ -146,8 +146,8 @@ release.
       page does not move it.
 - [ ] **M-6** ★ [SAFE-2](SPEC.md#safe-2-links-to-the-web) Clicking a web link in that page shows the URL and asks;
       `Enter` and `Esc` do not open the browser, `Y` does.
-- [ ] **M-7** ★ [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message
-      (Linux: `chmod o+w config.toml`).
+- [ ] **M-7** ★ [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message,
+      in the TUI and in the GUI (Linux: `chmod o+w config.toml`).
 - [ ] **M-8** ★ [SCR-2](SPEC.md#scr-2-language) `language = "ja"` / `"en"`: the status line, help and GUI labels
       are fully in that language.
 - [ ] **M-9** [GUI-2](SPEC.md#gui-2-pdf-page-view) In the GUI, a PDF is drawn as pages; zoom, `P` and search highlights work.

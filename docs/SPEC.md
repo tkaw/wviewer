@@ -465,6 +465,8 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
   opened; `[display] brightness` sets the level at startup
   ([CFG-2](#cfg-2-settings)). The TUI has no such setting: the terminal's
   own colors and the screen's brightness decide it.
+- A message too long for the status bar is cut with `…`; pointing at it shows
+  all of it. The key hints at the right are left out when there is no room.
 - Text can be selected with the mouse and copied. A double-click on a table
   row copies it tab-separated.
 - Files and folders dropped on the window are opened.
@@ -595,8 +597,8 @@ as [wfiler](https://github.com/tkaw/wfiler) (TUI and GUI).
   `wviewer --print-config` prints every setting with an explanation, in
   English and Japanese.
 - Only the settings to change need to be written. Mistakes are reported in
-  the status line at startup (and on standard error for `--dump` and
-  `--gui`). A bad value, key or color keeps that setting's default; a TOML
+  the status line at startup (with `--gui` also on standard error, with
+  `--dump` only there). A bad value, key or color keeps that setting's default; a TOML
   syntax error or an unknown setting name makes every setting use its
   default.
 - A config file that other users can change is not used: on Linux and

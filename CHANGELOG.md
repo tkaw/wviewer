@@ -8,6 +8,16 @@ The section for a version is also the text of its GitHub release.
 The `v0.1.0` draft made on 2026-12-12 was never published, so 0.2.0 is the
 first release.
 
+## Unreleased
+
+### Fixes
+
+- In the GUI, the frame that marks where keys go is no longer drawn across
+  the key help and other dialogs.
+- In the GUI, problems with the config file, such as one that is not used
+  because other users can change it, are shown in the status bar, not only
+  on standard error. Long messages no longer overlap the key hints there.
+
 ## 0.2.0
 
 The first release.

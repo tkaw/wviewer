@@ -81,7 +81,7 @@ cargo deny check                            # 依存関係（cargo-deny が要�
 | 設定・ヘルプ・言語 | `config.rs`（8）、`help.rs`（8）、`lang.rs`（2） | 既定の設定ファイルが既定値と一致する。キーの書き方、利用者のキーが既定を置き換える。誤りは既定値へ。ヘルプはどの操作も 1 度ずつ今のキーで出し、英語のヘルプに日本語がない。ロケール |
 | 保存するファイル | `bookmarks.rs`（6）、`positions.rs`（2）、`private.rs`（3）、`tempdir.rs`（1）、`preview_cache.rs`（2） | 手で直せるブックマーク、悪い項目を断る、ほかの人が変えられるファイルを使わない。位置の合わせ込みと壊れた行の読み飛ばし。自分だけが読める書き込み、読む量の上限。新しい自分だけの一時フォルダ。キャッシュの読み直し |
 | 安全な文字 | `sanitize.rs`（2） | 偽装は見えるように、普通の文字はそのまま |
-| GUI | `gui/mod.rs`（8）、`gui/html.rs`（7）、`gui/view.rs`（3）、`gui/math.rs`（6）、`gui/pdf_layout.rs`（6） | キーとヘルプが設定に従う、回転、画像を大きくしない。移動は手元のファイルだけ、リンク、URL のエスケープ、X11 / Wayland の選択。行番号が TUI と同じ、検索。数式の配置、読めない式は元の文字のまま、コピーは元の文字。PDF のどのページが組になるか、左右の入れ替え、位置を保つ |
+| GUI | `gui/mod.rs`（13）、`gui/html.rs`（7）、`gui/view.rs`（3）、`gui/math.rs`（6）、`gui/pdf_layout.rs`（6） | キーとヘルプが設定に従う、回転、画像を大きくしない、設定ファイルの警告をステータス欄に出す、枠をダイアログより下に描く。移動は手元のファイルだけ、リンク、URL のエスケープ、X11 / Wayland の選択。行番号が TUI と同じ、検索。数式の配置、読めない式は元の文字のまま、コピーは元の文字。PDF のどのページが組になるか、左右の入れ替え、位置を保つ |
 | デスクトップの登録 | `desktop.rs`（2） | `Exec=` のクォート、アイコンとクラス |
 
 数はこの文書を書いた時のテストの数です。今の一覧は `cargo test -- --list` で
@@ -106,7 +106,7 @@ cargo deny check                            # 依存関係（cargo-deny が要�
 | パイプやデバイスを開かない | なし | M-14 |
 | 横断検索はディスクの外に出ず、フォルダへのリンクをたどらない | なし | M-15 |
 | 名前と本文を安全に表示する | `sanitize::tests::disguises_are_made_visible`、`ordinary_text_is_left_alone`、`document::tests::single_paragraph_is_kept_as_is_unless_it_needs_sanitizing` | M-4 |
-| ほかの人が変えられる設定ファイルは使わない | `private::tests::others_must_not_be_able_to_change_settings`（Unix）、`config::tests::syntax_errors_fall_back_to_defaults` | M-7 |
+| ほかの人が変えられる設定ファイルは使わない | `private::tests::others_must_not_be_able_to_change_settings`（Unix）、`config::tests::syntax_errors_fall_back_to_defaults`、`gui::tests::config_warnings_are_shown_in_the_status_bar` | M-7 |
 | ブックマーク: 同じ確認、悪い項目は断る | `bookmarks::tests::untrusted_file_is_not_used`、`rejects_bad_entries`、`reads_hand_edits_and_keeps_tilde` | M-11 |
 | 巨大な設定・状態のファイルは読まない | `private::tests::reads_are_capped` | |
 | 色付けが画面を止めない | `syntax::tests::large_files_and_long_lines_are_left_plain` | |
@@ -139,7 +139,7 @@ CI ではテストできないものがあります。WebView、本物の端末�
 - [ ] **M-6** ★ [SAFE-2](SPEC.ja.md#safe-2-web-へのリンク) そのページの Web のリンクをクリックすると URL を見せて確かめる。
       `Enter` と `Esc` ではブラウザが開かず、`Y` で開く。
 - [ ] **M-7** ★ [CFG-1](SPEC.ja.md#cfg-1-設定ファイルの読み方) ほかの利用者が書き込める設定ファイルは、メッセージを出して
-      使わない（Linux: `chmod o+w config.toml`）。
+      使わない。TUI と GUI の両方で（Linux: `chmod o+w config.toml`）。
 - [ ] **M-8** ★ [SCR-2](SPEC.ja.md#scr-2-言語) `language = "ja"` / `"en"` で、ステータス行・ヘルプ・GUI の表示が
       すべてその言語になる。
 - [ ] **M-9** [GUI-2](SPEC.ja.md#gui-2-pdf-のページ表示) GUI で PDF がページとして描かれ、拡大縮小・`P`・検索の色付けが効く。
