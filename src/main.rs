@@ -163,7 +163,7 @@ fn gui_main(start: PathBuf, warnings: &[String]) -> std::io::Result<()> {
         );
         std::process::exit(2);
     }
-    if let Err(e) = gui::run(start) {
+    if let Err(e) = gui::run(start, warnings) {
         eprintln!("{e}");
         std::process::exit(1);
     }

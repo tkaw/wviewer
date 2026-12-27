@@ -64,12 +64,12 @@ fn app_icon() -> Arc<egui::IconData> {
     })
 }
 
-/// Start the GUI. `start` is a directory or a file.
-pub fn run(start: PathBuf) -> Result<(), String> {
+/// Start the GUI. `start` is a directory or a file. `warnings` (problems with the config file) are shown in the status bar.
+pub fn run(start: PathBuf, warnings: &[String]) -> Result<(), String> {
     // On Linux Wayland the HTML WebView cannot be embedded, so start under XWayland (X11).
     // If X11 cannot be reached, start again on Wayland (HTML is shown as text)
     if html::prefer_x11() {
-        match run_with(start.clone(), true) {
+        match run_with(start.clone(), warnings, true) {
             Err(e) => trace(|| {
                 tr!(
                     "Cannot start on X11, starting on Wayland: {e}",
@@ -79,10 +79,11 @@ pub fn run(start: PathBuf) -> Result<(), String> {
             ok => return ok,
         }
     }
-    run_with(start, false)
+    run_with(start, warnings, false)
 }
 
-fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
+fn run_with(start: PathBuf, warnings: &[String], _x11: bool) -> Result<(), String> {
+    let warnings = warnings.join(" / ");
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -111,7 +112,7 @@ fn run_with(start: PathBuf, _x11: bool) -> Result<(), String> {
             cc.egui_ctx.add_font_provider(Arc::new(
                 egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
             ));
-            Ok(Box::new(Gui::new(&cc.egui_ctx, &start)))
+            Ok(Box::new(Gui::new(&cc.egui_ctx, &start, warnings)))
         }),
     )
     .map_err(|e| {
@@ -278,7 +279,7 @@ struct Gui {
 }
 
 impl Gui {
-    fn new(ctx: &egui::Context, start: &Path) -> Self {
+    fn new(ctx: &egui::Context, start: &Path, warnings: String) -> Self {
         let ctx2 = ctx.clone();
         let ctx3 = ctx.clone();
         let mut gui = Gui {
@@ -354,6 +355,10 @@ impl Gui {
             bm_name: None,
         };
         gui.open_path(start);
+        // After opening, because opening a folder clears the message
+        if !warnings.is_empty() {
+            gui.message = warnings;
+        }
         gui
     }
 
@@ -1462,15 +1467,23 @@ impl Gui {
                 ui.label(pick("(not wrapped: too many lines)", "（行が多いので折り返していません）"));
             }
             if !self.message.is_empty() {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    crate::width::sanitize(&self.message, 1),
-                );
+                // Cut with "…" if it does not fit; the whole text is then shown on hover
+                let text = RichText::new(crate::width::sanitize(&self.message, 1))
+                    .color(ui.visuals().warn_fg_color);
+                ui.add(egui::Label::new(text).truncate());
             }
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                // Same hints as the terminal status line (keys from the config file)
-                ui.weak(tr!("{} W:wrap", "{} W:折り返し", crate::config::get().keys.help()));
-            });
+            // Same hints as the terminal status line (keys from the config file).
+            // Left out when there is no room, so they are not drawn over the message
+            let hints = tr!("{} W:wrap", "{} W:折り返し", crate::config::get().keys.help());
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let width = ui
+                .painter()
+                .layout_no_wrap(hints.clone(), font, Color32::WHITE)
+                .size()
+                .x;
+            if width <= ui.available_width() {
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| ui.weak(hints));
+            }
         });
     }
 
@@ -2320,6 +2333,22 @@ fn dim_alpha(brightness: f32) -> u8 {
     ((1.0 - brightness.clamp(0.0, 1.0)) * 255.0).round() as u8
 }
 
+/// Thin frame around the side that keys act on. Above the panels, but below the key help, dialogs and popups
+/// (`Order::Foreground`), so it is not drawn across them.
+fn pane_frame(ctx: &egui::Context, rect: Rect) {
+    let color = ctx.global_style().visuals.selection.bg_fill;
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::unique("pane-focus"),
+    ))
+    .rect_stroke(
+        rect.shrink(1.0),
+        0.0,
+        egui::Stroke::new(2.0, color),
+        egui::StrokeKind::Inside,
+    );
+}
+
 impl Gui {
     /// Point key input at the side clicked, and show the side keys act on with a thin frame.
     fn track_pane(&mut self, ctx: &egui::Context, list: Option<Rect>, body: Rect) {
@@ -2345,17 +2374,7 @@ impl Gui {
             Pane::List => list,
             Pane::Body => body,
         };
-        let color = ctx.global_style().visuals.selection.bg_fill;
-        ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("pane-focus"),
-        ))
-        .rect_stroke(
-            rect.shrink(1.0),
-            0.0,
-            egui::Stroke::new(2.0, color),
-            egui::StrokeKind::Inside,
-        );
+        pane_frame(ctx, rect);
     }
 
     /// Ask whether a web link in the page may be opened in the browser.
@@ -2859,6 +2878,83 @@ fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Texts drawn by one pass of the status bar in a window `width` wide, with where they are.
+    fn status_bar_texts(gui: &mut Gui, ctx: &egui::Context, width: f32) -> Vec<(String, Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 100.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| gui.status_bar(ui));
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.rows.iter().map(|r| r.text()).collect(),
+                    t.visual_bounding_rect(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn config_warnings_are_shown_in_the_status_bar() {
+        let dir = crate::tempdir::create("wviewer-test").unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let warning = "Not using the config file: reason";
+        for start in [&dir, &file] {
+            let ctx = egui::Context::default();
+            let mut gui = Gui::new(&ctx, start, warning.to_owned());
+            let wide = status_bar_texts(&mut gui, &ctx, 3000.0);
+            assert!(wide.iter().any(|(t, _)| t == warning), "{wide:?}");
+            assert!(
+                wide.iter().any(|(t, _)| t.contains("W:折り返し")),
+                "{wide:?}"
+            );
+            // Without room, the key hints go and the message is not covered
+            let narrow = status_bar_texts(&mut gui, &ctx, 400.0);
+            assert!(
+                narrow.iter().any(|(t, _)| t.starts_with("Not using")),
+                "{narrow:?}"
+            );
+            assert!(
+                !narrow.iter().any(|(t, _)| t.contains("W:折り返し")),
+                "{narrow:?}"
+            );
+            assert!(narrow.iter().all(|(_, r)| r.right() <= 400.0), "{narrow:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pane_frame_is_drawn_below_dialogs() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 200.0));
+        let mut shapes = Vec::new();
+        // The second pass, because egui only measures a new dialog in the first
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::Modal::new(egui::Id::unique("test-dialog")).show(ui.ctx(), |ui| {
+                    ui.label("dialog");
+                });
+                pane_frame(ui.ctx(), rect);
+            });
+            out.textures_delta.clear();
+            shapes = std::mem::take(&mut out.shapes);
+        }
+        // Shapes come in the order they are painted
+        let frame = shapes.iter().position(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.rect == rect.shrink(1.0)),
+        );
+        let dialog = shapes
+            .iter()
+            .position(|s| matches!(&s.shape, egui::Shape::Text(_)));
+        assert!(frame.is_some() && dialog.is_some());
+        assert!(frame < dialog, "{frame:?} {dialog:?}");
+    }
 
     #[test]
     fn app_icon_decodes() {
