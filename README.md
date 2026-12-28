@@ -6,6 +6,10 @@ A lightweight, read-only TUI document viewer for PDF, Word, Excel, PowerPoint, E
 The two-pane UI shows a file list on the left and a preview on the right, and can switch to a single pane.
 Start it with `wviewer --gui` to use the same features in a window (GUI) (see below).
 
+The code of this app is generated with Claude Code, Anthropic's generative AI coding tool.
+The maintainer decides the features and the direction, and checks that the app works.
+See [How this project is made](#how-this-project-is-made).
+
 > In development. It currently shows text, Markdown, CSV and TSV, Excel (.xlsx / .xls), Word (.docx), PowerPoint (.pptx), PDF, EPUB (without DRM) and images (PNG, JPEG, GIF, BMP, WebP).
 > Pictures embedded in Word and PowerPoint files are shown too: directly in Kitty, WezTerm, iTerm2 and Sixel-capable terminals, and drawn with character blocks elsewhere.
 > The text encoding (UTF-8, Shift_JIS, EUC-JP, UTF-16) is detected automatically.
@@ -298,9 +302,9 @@ gh attestation verify wviewer-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo tka
 
 ## How this project is made
 
-wviewer is developed with [Claude Code](https://claude.com/claude-code), Anthropic's generative AI coding tool.
-The maintainer makes the design decisions and reviews and merges every change; commits written with Claude
-say so in a `Co-Authored-By` line.
+The code of wviewer is generated with [Claude Code](https://claude.com/claude-code), Anthropic's generative AI coding tool.
+The maintainer decides the features and the direction, checks that the app works, and merges the changes.
+Commits written with Claude say so in a `Co-Authored-By` line.
 
 ## Security
 
