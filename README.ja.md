@@ -6,6 +6,10 @@ PDF・Word・Excel・PowerPoint・EPUB・CSV・Markdown を閲覧専用で表示
 左にファイル一覧、右にプレビューを並べる2画面UIで、1画面表示にも切り替えられます。
 `wviewer --gui` で起動すると、同じ機能をウィンドウ（GUI）で使えます（下記）。
 
+このアプリのコードは、Claude Code（Anthropic の生成 AI によるコーディングツール）で生成しています。
+機能や方針の判断と動作確認は、メンテナが行っています。
+詳しくは[このプロジェクトの作り方](#このプロジェクトの作り方)をご覧ください。
+
 > 開発中です。現在はテキスト、Markdown、CSV・TSV、Excel（.xlsx / .xls）、Word（.docx）、PowerPoint（.pptx）、PDF、EPUB（DRM なし）、画像（PNG・JPEG・GIF・BMP・WebP）を表示できます。
 > Word・PowerPoint に埋め込まれた図も表示します。Kitty・WezTerm・iTerm2・Sixel 対応端末ではそのまま、それ以外の端末では文字ブロックで描きます。
 > テキストの文字コード（UTF-8・Shift_JIS・EUC-JP・UTF-16）は自動で判定します。
@@ -293,8 +297,8 @@ gh attestation verify wviewer-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo tka
 
 ## このプロジェクトの作り方
 
-wviewer は、Anthropic の生成 AI のコーディングツール [Claude Code](https://claude.com/claude-code) を使って開発しています。
-設計の判断はメンテナが行い、すべての変更をメンテナが確かめてからマージします。Claude と書いたコミットには
+wviewer のコードは [Claude Code](https://claude.com/claude-code)（Anthropic の生成 AI によるコーディングツール）で生成しています。
+機能や方針の判断、動作確認、変更のマージはメンテナが行っています。Claude と書いたコミットには
 `Co-Authored-By` の行でそう書いています。
 
 ## セキュリティ
